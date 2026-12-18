@@ -822,15 +822,9 @@ async function loadReserved(env: Env, circleId: string): Promise<ReservedOut[]> 
 
 type StaleReaction = { id: string; seq: number; meta: string }
 
-/** Drop one member's reactions from everyone else's messages in the circle. */
-async function stripMemberReactions(env: Env, circleId: string, memberId: string): Promise<StaleReaction[]> {
+function stripReactionsFromRows(rows: Array<{ id: string; seq: number; meta: string }>, memberId: string): StaleReaction[] {
   const stale: StaleReaction[] = []
-  const rows = await env.DB.prepare(
-    'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
-  )
-    .bind(circleId, memberId, `%${memberId}%`)
-    .all<{ id: string; seq: number; meta: string }>()
-  for (const row of rows.results || []) {
+  for (const row of rows) {
     let meta: Record<string, any>
     try {
       meta = row.meta ? JSON.parse(row.meta) : {}
@@ -843,6 +837,16 @@ async function stripMemberReactions(env: Env, circleId: string, memberId: string
     }
   }
   return stale
+}
+
+/** Drop one member's reactions from everyone else's messages in the circle. */
+async function stripMemberReactions(env: Env, circleId: string, memberId: string): Promise<StaleReaction[]> {
+  const rows = await env.DB.prepare(
+    'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
+  )
+    .bind(circleId, memberId, `%${memberId}%`)
+    .all<{ id: string; seq: number; meta: string }>()
+  return stripReactionsFromRows(rows.results || [], memberId)
 }
 
 /* ------------------------------------------------------------------ */
@@ -1066,10 +1070,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     // Small or undecodable sources (a tiny PNG, AVIF, HEIC) keep working by
-    // falling back to the full image rather than showing a broken candidate.
-    const original = await env.FILES.get(key)
-    if (!original) return fail('not_found', 404)
-    return thumbResponse(original, 'original', width)
+    // falling back to the full image already read above, rather than a second
+    // R2 fetch for the same bytes.
+    return new Response(thumbBody(bytes), {
+      status: 200,
+      headers: thumbHeaders(full.httpMetadata?.contentType || 'image/jpeg', bytes.byteLength, 'original', width),
+    })
   }
 
   /* ---- creating and joining a circle (no session yet) ---- */
@@ -1788,41 +1794,62 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const ref = await tokenRef(req)
     if (!ref) return fail('unauthorized', 401)
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
-    const now = Date.now()
-    const parts = await env.DB.batch([
-      env.DB.prepare(AUTH_SQL).bind(ref.hash),
-      env.DB.prepare(
-        `SELECT * FROM messages WHERE id = ? AND circle_id = ${CIRCLE_BY_SESSION}`,
-      ).bind(id, ref.hash),
-      allowBySessionStmt(env, ref.hash, 'react:', 120, 60_000, now, {
-        sql: 'EXISTS (SELECT 1 FROM messages WHERE id = ? AND circle_id = m.circle_id)',
-        value: id,
-      }),
-    ])
-    const session = resolveAuth(env, ctx, ref, parts[0])
-    if (!session) return fail('unauthorized', 401)
-    const row = resultRows<MessageRow>(parts[1])[0]
-    if (!row) return fail('not_found', 404)
-    const allowRow = resultRows<{ n: number }>(parts[2])[0]
-    if (!allowRow || allowRow.n > 120) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const emoji = String(body?.emoji || '')
-    if (!REACTIONS.has(emoji)) return fail('invalid_emoji')
+    const validEmoji = REACTIONS.has(emoji)
+    const now = Date.now()
+    const cutoff = now - SESSION_TTL
+    // One atomic UPDATE toggles this member's reaction in place. The batch
+    // still resolves auth, the message and the rate limit in one round trip;
+    // the guarded UPDATE runs before the allow statement increments.
+    const base = `CASE WHEN json_valid(meta) AND json_type(meta) = 'object'
+      THEN CASE WHEN json_type(meta, '$.reactions') = 'object' THEN meta ELSE json_set(meta, '$.reactions', json('{}')) END
+      ELSE json_set('{}', '$.reactions', json('{}')) END`
+    const actor = '(SELECT member_id FROM actor)'
+    const rowStmt = env.DB.prepare(
+      `SELECT id, seq FROM messages WHERE id = ? AND circle_id = ${CIRCLE_BY_SESSION}`,
+    ).bind(id, ref.hash)
+    const allowStmt = allowBySessionStmt(env, ref.hash, 'react:', 120, 60_000, now, {
+      sql: 'EXISTS (SELECT 1 FROM messages WHERE id = ? AND circle_id = m.circle_id)',
+      value: id,
+    })
+    const parts: D1Result[] = validEmoji
+      ? await env.DB.batch([
+          env.DB.prepare(AUTH_SQL).bind(ref.hash),
+          rowStmt,
+          env.DB.prepare(
+            `WITH actor AS (
+               SELECT mem.id AS member_id, mem.circle_id AS circle_id
+               FROM sessions s JOIN members mem ON mem.id = s.member_id
+               WHERE s.token_hash = ? AND s.created_at >= ? AND mem.removed_at IS NULL
+             )
+             UPDATE messages SET meta = CASE
+               WHEN json_extract(${base}, '$.reactions.' || ${actor}) = ?
+                 THEN json_remove(${base}, '$.reactions.' || ${actor})
+               ELSE json_set(${base}, '$.reactions.' || ${actor}, ?)
+             END
+             WHERE id = ? AND circle_id = (SELECT circle_id FROM actor)
+               AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'react:' || ${actor} AND reset_at > ? AND n >= ?)
+             RETURNING meta`,
+          ).bind(ref.hash, cutoff, emoji, emoji, id, now, 120),
+          allowStmt,
+        ])
+      : await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), rowStmt, allowStmt])
+    const session = resolveAuth(env, ctx, ref, parts[0])
+    if (!session) return fail('unauthorized', 401)
+    const row = resultRows<{ id: string; seq: number }>(parts[1])[0]
+    if (!row) return fail('not_found', 404)
+    const allowRow = resultRows<{ n: number }>(parts[validEmoji ? 3 : 2])[0]
+    if (!allowRow || allowRow.n > 120) return fail('rate_limited', 429)
+    if (!validEmoji) return fail('invalid_emoji')
+    const updated = resultRows<{ meta: string }>(parts[2])[0]
+    if (!updated) throw new Error('reaction update returned no row')
     let meta: Record<string, any> = {}
     try {
-      meta = row.meta ? JSON.parse(row.meta) : {}
+      meta = updated.meta ? JSON.parse(updated.meta) : {}
     } catch {
-      meta = {}
+      meta = { reactions: {} }
     }
-    const reactions: Record<string, string> =
-      meta.reactions && typeof meta.reactions === 'object' ? meta.reactions : {}
-    if (reactions[session.member.id] === emoji) delete reactions[session.member.id]
-    else reactions[session.member.id] = emoji
-    meta.reactions = reactions
-    const packed = JSON.stringify(meta).slice(0, 2000)
-    await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ? AND circle_id = ?')
-      .bind(packed, id, session.circle.id)
-      .run()
     publish(env, ctx, session.circle.id, 'msg.meta', { id, meta, seq: row.seq })
     return json({ ok: true, meta })
   }
@@ -1862,15 +1889,26 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/media' && method === 'POST') {
-    const started = await startLimited(req, env, ctx, { prefix: 'up:', max: 120, windowMs: 3_600_000 })
-    if (!started.ok) return started.response
-    const { circle } = started.session
+    const ref = await tokenRef(req)
+    if (!ref) return fail('unauthorized', 401)
+    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const declared = Number(req.headers.get('content-length') || 0)
-    if (declared > MAX_UPLOAD) return fail('too_large', 413)
     const contentType = (req.headers.get('content-type') || '').split(';')[0].trim()
-    if (!MEDIA_TYPES.test(contentType)) return fail('unsupported_media', 415)
-    const buf = await req.arrayBuffer()
-    if (buf.byteLength === 0) return fail('empty', 400)
+    const tooLarge = declared > MAX_UPLOAD
+    const badType = !MEDIA_TYPES.test(contentType)
+    // Read the body while the auth and rate-limit batch is in flight.
+    const bodyPromise = tooLarge || badType ? null : req.arrayBuffer().catch(() => null)
+    const parts = await env.DB.batch([
+      env.DB.prepare(AUTH_SQL).bind(ref.hash),
+      allowBySessionStmt(env, ref.hash, 'up:', 120, 3_600_000),
+    ])
+    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 120)
+    if (!outcome.ok) return outcome.response
+    const { circle } = outcome.session
+    if (tooLarge) return fail('too_large', 413)
+    if (badType) return fail('unsupported_media', 415)
+    const buf = await bodyPromise
+    if (!buf || buf.byteLength === 0) return fail('empty', 400)
     if (buf.byteLength > MAX_UPLOAD) return fail('too_large', 413)
     const key = `m/${circle.id}/${hex(rand(16))}`
     await env.FILES.put(key, buf, {
@@ -1890,6 +1928,113 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       )
     }
     return json({ key, size: buf.byteLength })
+  }
+
+  if (path === '/api/leave' && method === 'POST') {
+    const ref = await tokenRef(req)
+    if (!ref) return fail('unauthorized', 401)
+    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
+    const now = Date.now()
+    const authStmt = env.DB.prepare(AUTH_SQL).bind(ref.hash)
+    const countStmt = env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NULL`,
+    ).bind(ref.hash)
+    const mediaStmt = env.DB.prepare(
+      `SELECT member_id, media_key FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL`,
+    ).bind(ref.hash)
+    const reactionsStmt = env.DB.prepare(
+      `SELECT id, seq, meta FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION}
+        AND member_id != (SELECT member_id FROM sessions WHERE token_hash = ?)
+        AND meta LIKE '%"reactions"%'`,
+    ).bind(ref.hash, ref.hash)
+    const parts = await env.DB.batch([
+      authStmt,
+      allowBySessionStmt(env, ref.hash, 'leave:', 5, 3_600_000, now),
+      countStmt,
+      mediaStmt,
+      reactionsStmt,
+    ])
+    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 5)
+    if (!outcome.ok) return outcome.response
+    const { member, circle } = outcome.session
+    const count = resultRows<{ n: number }>(parts[2])[0]
+    const last = Number(count?.n || 0) <= 1
+    // Read media keys before the rows disappear. If the circle is about to be
+    // deleted, collect every object still referenced in the room.
+    const allMedia = resultRows<{ member_id?: string; media_key: string }>(parts[3])
+    const mediaKeys = last
+      ? allMedia.map((r) => r.media_key)
+      : allMedia.filter((r) => r.member_id === member.id).map((r) => r.media_key)
+    const staleReactions = last
+      ? []
+      : stripReactionsFromRows(resultRows<{ id: string; seq: number; meta: string }>(parts[4]), member.id)
+    const statements = [
+      last
+        ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
+      env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
+      last
+        ? env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
+      // Also remove asks aimed at the leaver: otherwise the asker keeps a
+      // dangling "waiting for an answer" card for someone who is gone.
+      last
+        ? env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)").bind(
+            member.id,
+            `%"to":"${member.id}"%`,
+          ),
+      last
+        ? env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
+      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+      ...(last
+        ? [env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id)]
+        : [
+            // Two members leaving at the same moment can both see a count above
+            // one. The sweep runs in the same batch after this member row is
+            // gone, so an empty circle can never accept a join.
+            env.DB.prepare(
+              'DELETE FROM circles WHERE id = ? AND NOT EXISTS (SELECT 1 FROM members WHERE circle_id = ? AND removed_at IS NULL)',
+            ).bind(circle.id, circle.id),
+          ]),
+    ]
+    // Remove media before the rows: a failed R2 delete leaves the member in
+    // place so the leave request can be retried. Missing keys are a no-op.
+    await deleteMedia(env, mediaKeys)
+    const results = await env.DB.batch(statements)
+    let circleGone = last
+    if (!last) {
+      circleGone = Number(results[results.length - 1]?.meta?.changes || 0) > 0
+      if (circleGone) {
+        // Two leavers raced: clear anything the shared circle still held,
+        // including media still referenced by rows this sweep deletes.
+        const leftovers = await env.DB.prepare(
+          'SELECT media_key FROM messages WHERE circle_id = ? AND media_key IS NOT NULL',
+        )
+          .bind(circle.id)
+          .all<{ media_key: string }>()
+        await deleteMedia(env, (leftovers.results || []).map((r) => r.media_key))
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
+          env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),
+          env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id),
+          env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id),
+        ])
+      }
+    }
+    if (!circleGone) {
+      // A departure frame only needs an id on the other clients. It must never
+      // carry the member's phone or a still-fresh place to the room.
+      const leaveEvents: Array<{ event: string; data: unknown }> = [
+        { event: 'member', data: { action: 'leave', member: { id: member.id, name: member.name } } },
+      ]
+      for (const row of staleReactions) {
+        leaveEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
+      }
+      publishAll(env, ctx, circle.id, leaveEvents)
+    }
+    return json({ ok: true })
   }
 
   /* ---- everything below needs a session ---- */
@@ -2271,90 +2416,6 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       results.push(res)
     }
     return json({ sent: results.length, results })
-  }
-
-  if (path === '/api/leave' && method === 'POST') {
-    if (!(await allow(env, `leave:${member.id}`, 5, 3600_000))) return fail('rate_limited', 429)
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ? AND removed_at IS NULL')
-      .bind(circle.id)
-      .first<{ n: number }>()
-    const last = (count?.n || 0) <= 1
-    // Read media keys before the rows disappear. If the circle is about to be
-    // deleted, collect every object still referenced in the room.
-    const mediaRows = await env.DB.prepare(
-      last
-        ? 'SELECT media_key FROM messages WHERE circle_id = ? AND media_key IS NOT NULL'
-        : 'SELECT media_key FROM messages WHERE circle_id = ? AND member_id = ? AND media_key IS NOT NULL',
-    )
-      .bind(...(last ? [circle.id] : [circle.id, member.id]))
-      .all<{ media_key: string }>()
-    const staleReactions = last ? [] : await stripMemberReactions(env, circle.id, member.id)
-    const statements = [
-      last
-        ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
-      env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
-      last
-        ? env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
-      // Also remove asks aimed at the leaver: otherwise the asker keeps a
-      // dangling "waiting for an answer" card for someone who is gone.
-      last
-        ? env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)").bind(
-            member.id,
-            `%"to":"${member.id}"%`,
-          ),
-      last
-        ? env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
-      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
-      ...(last ? [env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id)] : []),
-    ]
-    // Remove media before the rows: a failed R2 delete leaves the member in
-    // place so the leave request can be retried. Missing keys are a no-op.
-    await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
-    await env.DB.batch(statements)
-    let circleGone = last
-    if (!last) {
-      // Two members leaving at the same moment can both see a count above one.
-      // Remove the circle once the last member row is gone so an empty circle
-      // can never accept a join.
-      const swept = await env.DB.prepare(
-        'DELETE FROM circles WHERE id = ? AND NOT EXISTS (SELECT 1 FROM members WHERE circle_id = ? AND removed_at IS NULL)',
-      )
-        .bind(circle.id, circle.id)
-        .run()
-      circleGone = (swept.meta?.changes || 0) > 0
-      if (circleGone) {
-        // Two leavers raced: clear anything the shared circle still held,
-        // including media still referenced by rows this sweep deletes.
-        const leftovers = await env.DB.prepare(
-          'SELECT media_key FROM messages WHERE circle_id = ? AND media_key IS NOT NULL',
-        )
-          .bind(circle.id)
-          .all<{ media_key: string }>()
-        await deleteMedia(env, (leftovers.results || []).map((r) => r.media_key))
-        await env.DB.batch([
-          env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
-          env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),
-          env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id),
-          env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id),
-        ])
-      }
-    }
-    if (!circleGone) {
-      // A departure frame only needs an id on the other clients. It must never
-      // carry the member's phone or a still-fresh place to the room.
-      const leaveEvents: Array<{ event: string; data: unknown }> = [
-        { event: 'member', data: { action: 'leave', member: { id: member.id, name: member.name } } },
-      ]
-      for (const row of staleReactions) {
-        leaveEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
-      }
-      publishAll(env, ctx, circle.id, leaveEvents)
-    }
-    return json({ ok: true })
   }
 
   return fail('not_found', 404)

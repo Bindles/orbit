@@ -19,7 +19,7 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client (~46.4 kB gzip
-app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.3 kB gzip,
+app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.8 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 
@@ -325,14 +325,16 @@ it opens production.
   (config, me, messages, moments) measured 952 ms against 284 ms for the single
   call on the same circle, a 3.3× improvement before rendering even starts.
 - **Instant relaunch.** The last screen is snapshotted to `localStorage`; a
-  launch paints it before the network answers, then reconciles. Signing out or
-  leaving the circle deletes it.
+  launch paints it before the network answers, starts `/api/boot` before reading
+  the snapshot, then reconciles. Signing out or leaving the circle deletes it.
 - **Fewer D1 round trips.** Message, state, read, place and profile writes batch
-  auth, rate limit and the guarded write into one D1 round trip (react uses two),
-  while cold starts check the schema in one query, skip it for health, config
-  and media, and skip cleanup when nothing is expired. Preview medians on build
-  `b297102a08`: send 117.7 ms, state 114.6 ms, boot 111.5 ms, history 106.9 ms.
-  Message actions share one
+  auth, rate limit and the guarded write into one D1 round trip. React uses one
+  D1 batch; leave uses one read batch, R2 media removal and one write batch;
+  upload reads the body while auth runs. Cold starts check the schema in one
+  query, skip it for health, config and media, and skip cleanup when nothing is
+  expired. Preview medians on build `f5a0e9d746`: react 119.8 ms (from 207.0),
+  send 123.8 ms, state 120.2 ms, boot 113.1 ms, history 108.2 ms; cleanup
+  218.7 ms (from 445.7). Message actions share one
   stream listener, voice audio starts on first play, and the live dot pulse only
   changes transform and opacity.
 - **A windowed transcript.** Only the rows near the viewport stay in the DOM;

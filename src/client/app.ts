@@ -1476,15 +1476,19 @@ async function fetchBoot(): Promise<Boot | null> {
   }
 }
 
-/** Fetch the newest payload and hand it to hydrate. */
-async function reconcile(): Promise<boolean> {
-  const next = await fetchBoot()
+/** Apply a fetched boot payload, or explain why the screen stays on the snapshot. */
+function settleReconcile(next: Boot | null): boolean {
   if (next) {
     hydrate(next, 'server')
     return true
   }
   if (S.me) toast('Offline — showing the last update.', 2800)
   return false
+}
+
+/** Fetch the newest payload and hand it to hydrate. */
+async function reconcile(): Promise<boolean> {
+  return settleReconcile(await fetchBoot())
 }
 
 async function boot() {
@@ -1503,17 +1507,19 @@ async function boot() {
 
   const deep = new URLSearchParams(location.search).get('code') || location.hash.match(/join\/([A-Za-z0-9]+)/)?.[1]
 
-  // Fast path: the last screen is on disk, so paint it now and reconcile after.
+  // Start the fresh boot request before reading the snapshot, so the network
+  // wait overlaps both the snapshot read and the first render.
+  const pending = S.token ? fetchBoot() : null
   const snap = S.token ? readSnapshot() : null
-  if (snap) {
+  if (snap && pending) {
     hydrate(snap, 'snapshot')
-    void reconcile()
+    void pending.then(settleReconcile)
     return
   }
 
-  if (S.token) {
-    if (await reconcile()) return
-    // reconcile() signed out and painted the gate if the session was dead.
+  if (pending) {
+    if (await settleReconcile(await pending)) return
+    // settleReconcile / fetchBoot signed out and painted the gate if the session was dead.
     if (!S.token) return
     toast('Offline — showing the join screen.', 3200)
   } else {

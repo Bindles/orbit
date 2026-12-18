@@ -1,8 +1,8 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Production runs `d419a21dc1`. Preview runs `b297102a08` with member
-removal, reserved seats, one-time re-admit links and two performance passes
+`v0.9.0`). Production runs `d419a21dc1`. Preview runs `f5a0e9d746` with member
+removal, reserved seats, one-time re-admit links and three performance passes
 (published and checked by preview API benchmarks; the client changes were
 checked in the local browser). This build is not in production yet.
 
@@ -40,7 +40,7 @@ Shipped and live:
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
 - `bun run check` (209 HTTP checks: 104 feature, 105 smoke), typecheck, a 46.4 kB
-  gzip app bundle, a 67.3 kB gzip shell and a 22.3 kB gzip Worker. Version and
+  gzip app bundle, a 67.3 kB gzip shell and a 22.8 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
 - Performance passes in preview: fewer D1 round trips per request, guarded
   atomic rate limits, cached media signatures, background realtime publish with
@@ -51,8 +51,14 @@ Shipped and live:
   `b636be1c3a`): boot 189.6 → 111.5 ms, history 187.5 → 106.9 ms, send 298.0 →
   117.7 ms, react 385.4 → 207.0 ms, state 380.5 → 114.6 ms, read 294.0 →
   113.8 ms, ticket 231.4 → 144.2 ms, PNG upload 527.5 → 445.9 ms, JPEG upload
-  608.7 → 557.7 ms (noisy). The 8x speed and 4x lightness aims were not reached;
-  Worker gzip rose from 20.1 to 22.3 kB, client from 67.1 to 67.3 kB.
+  608.7 → 557.7 ms (noisy). A third pass (`f5a0e9d746`) makes react one D1
+  round trip, batches leave reads and deletes around the R2 cleanup, overlaps
+  upload body reads with auth, reuses full bytes for thumbnail fallback and
+  starts `/api/boot` before the snapshot paints. Preview medians (`b297102a08`
+  → `f5a0e9d746`): react 207.0 → 119.8 ms (1.7× faster), cleanup 445.7 → 218.7
+  ms (2.0× faster); other routes stayed within about ±12% network noise, and
+  upload overlap showed no clear preview change. The 8x speed and 4x lightness
+  aims were not reached; Worker gzip is 22.8 kB and client 67.3 kB.
 - Preview build only, not in production yet: any member can remove another member
   (keep history or delete their messages), the seat stays reserved for 30 days,
   a one-time link restores the same identity and key, and a reserved seat can

@@ -65,6 +65,24 @@ shipped yet.
   the final build keeps that path. Local browser `orbit:stream` 6.2 → 3.3 ms,
   with no Audio objects before play. Current gzip sizes: app 46.4 kB, shell
   67.3 kB, Worker 22.3 kB. The 8x/4x aims were still not reached.
+- Third performance pass (`f5a0e9d746`): react toggles a reaction in one D1
+  round trip with a guarded JSON update; leave reads session, rate limit,
+  member count, media keys and stale reactions in one batch, removes R2 media,
+  then deletes rows in one batch with the empty-circle sweep; upload reads the
+  request body while auth and rate limit run; the signed thumbnail fallback
+  reuses the full bytes it already read; the client starts `/api/boot` before
+  reading the snapshot and painting. Preview medians (`b297102a08` →
+  `f5a0e9d746`): react 207.0 → 119.8 ms (1.7× faster), cleanup 445.7 → 218.7 ms
+  (2.0× faster); repeat runs on the same Worker code gave react 120.3–122.9 ms
+  and cleanup 241.2–245.4 ms. Other routes stayed near the previous range within
+  network noise: boot 111.5 → 113.1 ms, history 106.9 → 108.2 ms, me 105.6 →
+  108.0 ms, send 117.7 → 123.8 ms, state 114.6 → 120.2 ms, read 113.8 →
+  121.2 ms, ticket 144.2 → 163.0 ms. PNG upload 445.9 → 432.8 ms and JPEG
+  upload 557.7 → 530.9 ms (noisy; upload overlap showed no clear preview
+  change). Local browser on `f5a0e9d746`: `orbit:stream` 3.3 → 2.5 ms;
+  `/api/boot` started at 43 ms and ended at 57 ms against `orbit:painted`
+  57.6 ms in the same run. Worker gzip 22.3 → 22.8 kB; app 46.4 kB and shell
+  67.3 kB unchanged. The 8x/4x aims were still not reached.
 
 ## [0.9.0] — 2026-12-18
 
