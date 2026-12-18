@@ -58,5 +58,7 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |
 | Preview deploy | `d419a21dc1`, verified 18 Dec 2026 with 17 API checks, a session created before the deploy, and media cleanup at every thumbnail width |
-| Preview skipped | Settings footer not viewed in a browser; no real-device pass yet |
-| Production deploy | Pending approval; currently `41d8ed275e` |
+| Settings footer | Viewed in the browser on preview: shows `Orbit 0.9.0 · build d419a21dc1`; no old `Orbit 1.0` label. |
+| Large-room cleanup | Local check: one leave with 201 media items (1005 R2 keys) removed all 201 originals. |
+| Preview skipped | No real-device pass yet |
+| Production deploy | `d419a21dc1`, published 18 Dec 2026. Read-only checks passed: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, wrong-origin write 403. Authenticated production check skipped to avoid changing production data. |

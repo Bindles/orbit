@@ -1,8 +1,7 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Current build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Preview runs `d419a21dc1`; production runs `41d8ed275e` until the
-0.9.0 production deploy is approved.
+`v0.9.0`). Preview and production both run `d419a21dc1`.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -28,7 +27,7 @@ with no warnings except the limits we document.
 
 ## Where Orbit is today
 
-Shipped:
+Shipped and live:
 
 - Private circles of up to six people, with presence, messages, voice notes,
   photos and thumbnails, one-tap signals, moments, sparks, asks and a status note.
@@ -137,7 +136,8 @@ check finds zero orphan media objects. CSP and rate-limit tests pass.
 Progress (18 Dec 2026): T2 limits added to every content and account write
 except sign-out, with one 429 test on state writes; more per-group 429 tests
 still needed. T6 cleanup done for leave, last-member circle delete and photo
-delete, with tests; the orphan check is not built. Other items not started.
+delete, with tests; a local leave of 201 media items (1005 R2 keys) removed
+all 201 originals. The orphan check is not built. Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 
