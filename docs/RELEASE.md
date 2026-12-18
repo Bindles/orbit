@@ -5,7 +5,7 @@ passed the checks and the preview steps.
 
 ## Before you start
 
-- [ ] `bun run check` passes: typecheck, build, 99 feature checks, 105 smoke
+- [ ] `bun run check` passes: typecheck, build, 104 feature checks, 105 smoke
       checks.
 - [ ] `CHANGELOG.md` describes the user-visible changes.
 - [ ] Version is updated in `package.json`, `desktop/Cargo.toml` and
@@ -74,12 +74,13 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Local build | `77c83fd785` (not deployed) |
-| Preview build | `b4ac02c93a` (published and checked before the final atomicity and service-worker fixes) |
+| Local build | `c784056010` |
+| Preview build | `c784056010` (published) |
+| Production build | `d419a21dc1` (unchanged; waits for user approval) |
 
 | Check | Result |
 | --- | --- |
-| Local | `bun run check` on `77c83fd785`: 99 feature checks, 105 smoke checks, typecheck and build pass. |
-| Preview API | 17 checks passed on `b4ac02c93a`: health/config build, shell and client assets, removal with content delete, reaction/moment cleanup, reserved seat, one-time rejoin link, dead old key, cleanup by last-member leave. Test circles were deleted. |
-| Preview browser | Checked on `b4ac02c93a`: rejoin gate, rejoin button loads the circle and shows the new key sheet, reserved seat card and Invite back link sheet, full-circle state hides the code and rotate actions, live removal signs the member out. Test circle deleted. |
-| Not done | Production deploy waits for explicit user approval. The 30-day expiry path has no automated test. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. The `77c83fd785` preview redeploy was blocked by a Sites usage check at commit time. |
+| Local | `bun run check` on `c784056010`: 104 feature checks, 105 smoke checks, typecheck and build pass. |
+| Preview API | 24 checks passed on `c784056010`: health/config build, shell and assets, service worker rejoin handling, removal with content delete, reaction/moment cleanup, reserved name block, reserved seat, one-time rejoin link, dead old key, keep-history removal, newer link cancels older link, early release, double release 404, cleanup by last-member leave. Test circles were deleted. |
+| Preview browser | Checked on preview build `b4ac02c93a` (same UI, before the helper cleanup and service-worker fetch change): rejoin gate, rejoin button loads the circle and shows the new key sheet, reserved seat card and Invite back link sheet, full-circle state hides the code and rotate actions, live removal signs the member out. Test circles were deleted. |
+| Not done | Production deploy waits for explicit user approval. The 30-day expiry is tested by backdating the local D1 row, not by waiting 30 days. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. A device still on the 0.9.0 cached shell can show the old gate on the first open of a rejoin link until one reload; the new service worker fixes later deploys. |

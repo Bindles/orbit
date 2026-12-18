@@ -2,8 +2,9 @@
 
 A private circle for up to six people. Presence, messages, voice notes, photos,
 one-tap signals, a shared calendar, sparks and little games, phone numbers with
-one-tap calling, one personal sign-in key, a toggleable "where are you", and
-push notifications — installable on iPhone, Android, Windows and the browser.
+one-tap calling, one personal sign-in key, a toggleable "where are you",
+push notifications, member removal with reserved seats and one-time invite-back
+links — installable on iPhone, Android, Windows and the browser.
 
 See [ROADMAP.md](ROADMAP.md) for the path to 1.0 and [CHANGELOG.md](CHANGELOG.md)
 for what changed in each version. The current version is 0.9.0.
@@ -17,8 +18,8 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~44.3 kB gzip
-app bundle, ~65.3 kB for the whole shell), one Cloudflare Worker (18.3 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (~45.9 kB gzip
+app bundle, ~66.8 kB for the whole shell), one Cloudflare Worker (19.6 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 
@@ -70,7 +71,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 204 checks
+bun run check              # typecheck, build, server, reset, 209 checks
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -81,7 +82,7 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test               # 204 checks against the running local server
+bun run test               # 209 checks against the running local server
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
@@ -91,14 +92,15 @@ no remote.
 The suites create real circles over HTTP and assert on the responses, then
 leave them in the local database.
 
-- `test/features.mjs` — 99 checks: states, places and TTL, reciprocity, phone
+- `test/features.mjs` — 104 checks: states, places and TTL, reciprocity, phone
   and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
   key rotation and revocation, state write rate limits, reaction removal on
   leave, the last-member circle delete, member removal with and without
   content delete, reserved seats counting toward the six seats, one-time
-  re-admit links and early seat release.
+  re-admit links, early seat release, and expired seats and links (aged in the
+  local D1 file by a test helper).
 - `test/smoke.mjs` — 105 checks: auth, sign-in and sign-out revocation, messages,
   media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
   native manifest/service-worker contracts, a redacted leave broadcast, a

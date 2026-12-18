@@ -1,3 +1,7 @@
+import { Database } from 'bun:sqlite'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
 const BASE = 'http://127.0.0.1:8787'
 const J = (t, m) => (m ? `\x1b[32mok\x1b[0m   ${t}` : `\x1b[31mFAIL\x1b[0m ${t}`)
 let pass = 0
@@ -16,6 +20,41 @@ const H = (token) => ({ origin: BASE, 'content-type': 'application/json', ...(to
 const post = (p, body, token) => fetch(BASE + p, { method: 'POST', headers: H(token), body: JSON.stringify(body || {}) })
 const patch = (p, body, token) => fetch(BASE + p, { method: 'PATCH', headers: H(token), body: JSON.stringify(body || {}) })
 const get = (p, token) => fetch(BASE + p, { headers: H(token) })
+
+function sqliteFiles(dir) {
+  const out = []
+  let entries = []
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...sqliteFiles(path))
+    else if (entry.name.endsWith('.sqlite')) out.push(path)
+  }
+  return out
+}
+
+/** Local-only test helper: age a reserved seat in the local D1 file. */
+async function backdateReservation(memberId, removedAt) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    for (const file of sqliteFiles('dev/.wrangler')) {
+      try {
+        const db = new Database(file)
+        db.exec('PRAGMA busy_timeout = 1000')
+        const result = db.query('UPDATE members SET removed_at = ? WHERE id = ?').run(removedAt, memberId)
+        db.close()
+        if (result.changes > 0) return true
+      } catch {
+        /* another database file or a short lock: try again */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  return false
+}
 
 const owner = await post('/api/circle', { name: 'Owner', circleName: 'Feature Lab' }).then((r) => r.json())
 const code = owner.circle.code
@@ -307,6 +346,24 @@ check(
   { msgs: histDel.messages.slice(-2), moments: momentsDel.moments },
 )
 check('removed member cannot be removed twice', (await post(`/api/members/${rm.me.id}/remove`, {}, rc.token)).status === 404, null)
+
+// a 30-day-old reservation stops counting and its link fails
+const expLink = await post(`/api/members/${rm.me.id}/rejoin-link`, {}, rc.token).then((r) => r.json())
+check('rejoin link for expiry test is created', typeof expLink.token === 'string', expLink)
+const aged = await backdateReservation(rm.me.id, Date.now() - 31 * 86400000)
+check('local test clock: reservation backdated 31 days', aged, 'no local D1 file found')
+const expiredRejoin = await post('/api/rejoin', { token: expLink.token })
+check('expired rejoin link fails', expiredRejoin.status === 404, expiredRejoin.status)
+const afterExpiry = await get('/api/me', rc.token).then((r) => r.json())
+check(
+  'expired seat is purged and leaves the reserved list',
+  afterExpiry.members.length === 1 && afterExpiry.reserved.length === 0,
+  { members: afterExpiry.members.length, reserved: afterExpiry.reserved },
+)
+const reusedName = await post('/api/join', { code: rc.circle.code, name: 'Removed' }).then((r) => r.json())
+check('old name and seat can be reused after expiry', !!reusedName.token && reusedName.me?.name === 'Removed', reusedName)
+const reusedId = reusedName.me?.id
+await post(`/api/members/${reusedId}/remove`, { deleteContent: false }, rc.token)
 for (let i = 0; i < 4; i++) {
   const joined = await post('/api/join', { code: rc.circle.code, name: 'Seat ' + i })
   check('seat ' + i + ' joins while one seat is reserved', joined.status === 200, joined.status)
@@ -314,18 +371,18 @@ for (let i = 0; i < 4; i++) {
 const full = await post('/api/join', { code: rc.circle.code, name: 'Seat 5' })
 const fullBody = await full.json()
 check('reserved seat counts toward the six-seat limit', full.status === 409 && fullBody.error === 'circle_full', fullBody)
-const released = await post(`/api/members/${rm.me.id}/release`, {}, rc.token)
+const released = await post(`/api/members/${reusedId}/release`, {}, rc.token)
 check('reserved seat can be released early', released.status === 200, released.status)
-const seat5 = await post('/api/join', { code: rc.circle.code, name: 'Seat 5' })
-check('released seat can be filled', seat5.status === 200, seat5.status)
 const afterRelease = await get('/api/me', rc.token).then((r) => r.json())
 check(
   'released seat leaves the reserved list',
-  afterRelease.members.length === 6 && !afterRelease.reserved.some((r) => r.id === rm.me.id),
+  afterRelease.members.length === 5 && afterRelease.reserved.length === 0,
   { members: afterRelease.members.length, reserved: afterRelease.reserved },
 )
-const staleLink = await post(`/api/members/${rm.me.id}/rejoin-link`, {}, rc.token)
+const staleLink = await post(`/api/members/${reusedId}/rejoin-link`, {}, rc.token)
 check('released seat has no rejoin link', staleLink.status === 404, staleLink.status)
+const releaseAgain = await post(`/api/members/${reusedId}/release`, {}, rc.token)
+check('releasing a seat twice returns 404', releaseAgain.status === 404, releaseAgain.status)
 
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

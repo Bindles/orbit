@@ -627,6 +627,31 @@ async function loadReserved(env: Env, circleId: string): Promise<ReservedOut[]> 
   }))
 }
 
+type StaleReaction = { id: string; seq: number; meta: string }
+
+/** Drop one member's reactions from everyone else's messages in the circle. */
+async function stripMemberReactions(env: Env, circleId: string, memberId: string): Promise<StaleReaction[]> {
+  const stale: StaleReaction[] = []
+  const rows = await env.DB.prepare(
+    'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
+  )
+    .bind(circleId, memberId, `%${memberId}%`)
+    .all<{ id: string; seq: number; meta: string }>()
+  for (const row of rows.results || []) {
+    let meta: Record<string, any>
+    try {
+      meta = row.meta ? JSON.parse(row.meta) : {}
+    } catch {
+      continue
+    }
+    if (meta?.reactions && typeof meta.reactions === 'object' && memberId in meta.reactions) {
+      delete meta.reactions[memberId]
+      stale.push({ id: row.id, seq: row.seq, meta: JSON.stringify(meta) })
+    }
+  }
+  return stale
+}
+
 /* ------------------------------------------------------------------ */
 /* push fan-out                                                       */
 /* ------------------------------------------------------------------ */
@@ -1300,25 +1325,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
             .bind(circle.id, target.id)
             .all<{ media_key: string }>()
         : { results: [] as Array<{ media_key: string }> }
-      // Drop this member's reactions from everyone else's messages.
-      const staleReactions: Array<{ id: string; seq: number; meta: string }> = []
-      const reacted = await env.DB.prepare(
-        'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
-      )
-        .bind(circle.id, target.id, `%${target.id}%`)
-        .all<{ id: string; seq: number; meta: string }>()
-      for (const row of reacted.results || []) {
-        let meta: Record<string, any>
-        try {
-          meta = row.meta ? JSON.parse(row.meta) : {}
-        } catch {
-          continue
-        }
-        if (meta?.reactions && typeof meta.reactions === 'object' && target.id in meta.reactions) {
-          delete meta.reactions[target.id]
-          staleReactions.push({ id: row.id, seq: row.seq, meta: JSON.stringify(meta) })
-        }
-      }
+      const staleReactions = await stripMemberReactions(env, circle.id, target.id)
       const systemId = `s_${hex(rand(8))}`
       const systemBody = deleteContent
         ? `${target.name} was removed and their messages were deleted`
@@ -1879,27 +1886,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     )
       .bind(...(last ? [circle.id] : [circle.id, member.id]))
       .all<{ media_key: string }>()
-    // Drop this member's reactions from everyone else's messages.
-    const staleReactions: Array<{ id: string; seq: number; meta: string }> = []
-    if (!last) {
-      const reacted = await env.DB.prepare(
-        'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
-      )
-        .bind(circle.id, member.id, `%${member.id}%`)
-        .all<{ id: string; seq: number; meta: string }>()
-      for (const row of reacted.results || []) {
-        let meta: Record<string, any>
-        try {
-          meta = row.meta ? JSON.parse(row.meta) : {}
-        } catch {
-          continue
-        }
-        if (meta?.reactions && typeof meta.reactions === 'object' && member.id in meta.reactions) {
-          delete meta.reactions[member.id]
-          staleReactions.push({ id: row.id, seq: row.seq, meta: JSON.stringify(meta) })
-        }
-      }
-    }
+    const staleReactions = last ? [] : await stripMemberReactions(env, circle.id, member.id)
     const statements = [
       last
         ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)

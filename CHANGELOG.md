@@ -21,7 +21,10 @@ shipped yet.
   deletes media still stored in the shared circle.
 - Rejoin links are fetched from the network first by the service worker, so
   future deploys do not hide the rejoin gate behind an older cached shell.
-- 204 HTTP checks: 99 feature and 105 smoke.
+- Expired seats and links are tested by backdating a reservation in the local
+  D1 file: the expired link returns 404, the seat leaves the reserved list and
+  the old name and seat can be used again.
+- 209 HTTP checks: 104 feature and 105 smoke.
 
 ## [0.9.0] — 2026-12-18
 
