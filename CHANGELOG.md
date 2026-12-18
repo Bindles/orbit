@@ -88,6 +88,15 @@ shipped yet.
   started at 43 ms and ended at 57 ms against `orbit:painted` 57.6 ms. Worker
   gzip 22.3 → 22.9 kB; app 46.4 kB and shell 67.3 kB unchanged. The 8x/4x aims
   were still not reached.
+- Performance code cleanup (`eb2470aa30`): shared the atomic rate-limit upsert
+  SQL and the realtime retry helper (publish no longer sleeps after its last
+  retry), fixed the react JSON cap at 4 kB, dropped the redundant leave media
+  filter and dead client guards, skipped the stream window lookup map on data
+  rebuilds, removed the profiling-only `orbit:stream` measure, and kept all
+  round trips unchanged. Local benchmark on `eb2470aa30` (one run, ticket
+  skipped): boot 8.0, history 6.8, me 7.3, send 11.0, react 10.5, state 11.5,
+  read 17.1, PNG upload 63.7, JPEG upload 180.7 ms; cleanup 9.8 ms. Gzip sizes
+  stay app 46.4 kB, shell 67.3 kB, Worker 22.9 kB.
 
 ## [0.9.0] — 2026-12-18
 

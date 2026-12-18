@@ -1,10 +1,11 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Production runs `d419a21dc1`. Preview runs `d91f499fc0` with member
+`v0.9.0`). Production runs `d419a21dc1`. Preview runs `eb2470aa30` with member
 removal, reserved seats, one-time re-admit links and three performance passes
-(published and checked by preview API benchmarks; the client changes were
-checked in the local browser). This build is not in production yet.
+plus a behavior-neutral cleanup (published and checked by preview API benchmarks
+and local checks; the client changes were checked in the local browser before
+the cleanup). This build is not in production yet.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -58,8 +59,12 @@ Shipped and live:
   207.0 to 120.7–128.6 ms (1.6–1.7× faster); cleanup single-call samples were
   251.3 and 524.6 ms (earlier runs 218.7–245.4 ms, median 245.4 vs 445.7
   baseline, 1.8× faster). Other routes ran 2–14% slower than the earlier
-  baseline in both runs, consistent with network drift. The 8x speed and 4x
-  lightness aims were not reached; Worker gzip is 22.9 kB and client 67.3 kB.
+  baseline in both runs, consistent with network drift. Cleanup build
+  `eb2470aa30` shares rate-limit SQL and the realtime retry helper, removes
+  redundant leave/media and stream branches plus the profiling-only
+  `orbit:stream` measure, and keeps the same round trips (local: boot 8.0, send
+  11.0, react 10.5 ms, cleanup 9.8 ms). The 8x speed and 4x lightness aims were
+  not reached; Worker gzip is 22.9 kB and client 67.3 kB.
 - Preview build only, not in production yet: any member can remove another member
   (keep history or delete their messages), the seat stays reserved for 30 days,
   a one-time link restores the same identity and key, and a reserved seat can

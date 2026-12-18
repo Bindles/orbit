@@ -336,9 +336,10 @@ it opens production.
   medians on build `d91f499fc0`: react 120.7–128.6 ms (from 207.0), send
   122.8–126.3 ms, state 124.8–129.8 ms, boot 114.8–126.8 ms, history 109.3–111.3
   ms; cleanup single-call samples 251.3 and 524.6 ms (earlier runs 218.7–245.4
-  ms, median 245.4 vs 445.7 baseline). Message actions share one
-  stream listener, voice audio starts on first play, and the live dot pulse only
-  changes transform and opacity.
+  ms, median 245.4 vs 445.7 baseline). The cleanup build `eb2470aa30` keeps the
+  same round trips and local timings (boot 8.0, send 11.0, react 10.5 ms,
+  cleanup 9.8 ms). Message actions share one stream listener, voice audio starts
+  on first play, and the live dot pulse only changes transform and opacity.
 - **A windowed transcript.** Only the rows near the viewport stay in the DOM;
   two spacers preserve the scrollbar, measured heights keep it honest, and a
   restored anchor holds the line being read in place while rows enter and leave.

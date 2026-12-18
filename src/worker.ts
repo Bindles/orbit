@@ -357,20 +357,22 @@ function boot(env: Env): Promise<void> {
 /* rate limiting                                                      */
 /* ------------------------------------------------------------------ */
 
+// One atomic statement replaces the old read-then-write pair: one fewer D1
+// round trip on every limited route, and two racing requests cannot both read
+// the same count. The WHERE keeps a denied request read-only instead of
+// writing a new count on every 429.
+const ATTEMPT_UPSERT = `ON CONFLICT(k) DO UPDATE SET
+  n = CASE WHEN attempts.reset_at <= ? THEN 1 ELSE attempts.n + 1 END,
+  reset_at = CASE WHEN attempts.reset_at <= ? THEN ? ELSE attempts.reset_at END
+WHERE attempts.reset_at <= ? OR attempts.n < ?
+RETURNING n`
+
 async function allow(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
   const now = Date.now()
   const resetAt = now + windowMs
-  // One atomic statement replaces the old read-then-write pair: one fewer D1
-  // round trip on every limited route, and two racing requests cannot both
-  // read the same count. The WHERE on the conflict update keeps a denied
-  // request read-only instead of writing a new count on every 429.
   const row = await env.DB.prepare(
     `INSERT INTO attempts (k, n, reset_at) VALUES (?, 1, ?)
-     ON CONFLICT(k) DO UPDATE SET
-       n = CASE WHEN attempts.reset_at <= ? THEN 1 ELSE attempts.n + 1 END,
-       reset_at = CASE WHEN attempts.reset_at <= ? THEN ? ELSE attempts.reset_at END
-     WHERE attempts.reset_at <= ? OR attempts.n < ?
-     RETURNING n`,
+     ${ATTEMPT_UPSERT}`,
   )
     .bind(key, resetAt, now, now, resetAt, now, max)
     .first<{ n: number }>()
@@ -448,26 +450,31 @@ function hub(env: Env): DurableObjectStub {
   return env.REALTIME.get(env.REALTIME.idFromName('hub'))
 }
 
-async function sendEvent(env: Env, circleId: string, event: string, data: unknown): Promise<void> {
-  const body = JSON.stringify({ room: roomFor(circleId), event, data })
+// A burst can empty the helper's short publish bucket; spread retries over a
+// short backoff so an event still reaches open sockets.
+async function hubPost(env: Env, path: string, body: string): Promise<Response> {
   const send = () =>
     hub(env).fetch(
-      new Request('https://realtime/publish', {
+      new Request(`https://realtime/${path}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body,
       }),
     )
-  // A burst can empty the helper's short publish bucket; spread retries over a
-  // short backoff so an event still reaches open sockets.
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const res = await send()
-      if (res.status !== 429) return
-    } catch {
-      return
-    }
+  let res = await send()
+  for (let attempt = 0; res.status === 429 && attempt < 4; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)))
+    res = await send()
+  }
+  return res
+}
+
+async function sendEvent(env: Env, circleId: string, event: string, data: unknown): Promise<void> {
+  const body = JSON.stringify({ room: roomFor(circleId), event, data })
+  try {
+    await hubPost(env, 'publish', body)
+  } catch {
+    /* realtime is best-effort */
   }
 }
 
@@ -674,7 +681,8 @@ async function tokenRef(req: Request): Promise<TokenRef | null> {
 }
 
 /** Read a small JSON body without letting an unauthenticated caller buffer an unbounded stream. */
-async function readJsonLimited(req: Request, maxBytes = 4096): Promise<any> {
+async function readJsonLimited(req: Request): Promise<any> {
+  const maxBytes = 4096
   const declared = Number(req.headers.get('content-length') || 0)
   if (declared > maxBytes || !req.body) return null
   const reader = req.body.getReader()
@@ -745,11 +753,7 @@ function allowBySessionStmt(
      SELECT ? || m.id, 1, ?
      FROM sessions s JOIN members m ON m.id = s.member_id
      WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL${guard ? ` AND ${guard.sql}` : ''}
-     ON CONFLICT(k) DO UPDATE SET
-       n = CASE WHEN attempts.reset_at <= ? THEN 1 ELSE attempts.n + 1 END,
-       reset_at = CASE WHEN attempts.reset_at <= ? THEN ? ELSE attempts.reset_at END
-     WHERE attempts.reset_at <= ? OR attempts.n < ?
-     RETURNING n`,
+     ${ATTEMPT_UPSERT}`,
   ).bind(prefix, resetAt, hash, cutoff, ...(guard ? [guard.value] : []), now, now, resetAt, now, max)
 }
 
@@ -758,11 +762,10 @@ function limitedOutcome(
   ctx: ExecutionContext,
   ref: TokenRef,
   parts: D1Result[],
-  authAt: number,
   allowAt: number,
   max: number,
 ): { ok: true; session: Session } | { ok: false; response: Response } {
-  const session = resolveAuth(env, ctx, ref, parts[authAt])
+  const session = resolveAuth(env, ctx, ref, parts[0])
   if (!session) return { ok: false, response: fail('unauthorized', 401) }
   const allowRow = resultRows<{ n: number }>(parts[allowAt])[0]
   if (!allowRow || allowRow.n > max) return { ok: false, response: fail('rate_limited', 429) }
@@ -774,7 +777,7 @@ async function startLimited(
   env: Env,
   ctx: ExecutionContext,
   limit: { prefix: string; max: number; windowMs: number },
-): Promise<{ ok: true; session: Session; ref: TokenRef } | { ok: false; response: Response }> {
+): Promise<{ ok: true; session: Session } | { ok: false; response: Response }> {
   const ref = await tokenRef(req)
   if (!ref) return { ok: false, response: fail('unauthorized', 401) }
   if (!sameOrigin(req, env)) return { ok: false, response: fail('origin_denied', 403) }
@@ -782,9 +785,7 @@ async function startLimited(
     env.DB.prepare(AUTH_SQL).bind(ref.hash),
     allowBySessionStmt(env, ref.hash, limit.prefix, limit.max, limit.windowMs),
   ])
-  const result = limitedOutcome(env, ctx, ref, parts, 0, 1, limit.max)
-  if (!result.ok) return result
-  return { ok: true, session: result.session, ref }
+  return limitedOutcome(env, ctx, ref, parts, 1, limit.max)
 }
 
 async function auth(req: Request, env: Env): Promise<Session | null> {
@@ -1528,7 +1529,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'msg:', 120, 60_000, now)
     if (invalid) {
       const parts = await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 120)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 120)
       if (!outcome.ok) return outcome.response
       return fail(invalid)
     }
@@ -1571,7 +1572,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       }
       throw e
     }
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 120)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 120)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     let row: MessageRow | null = resultRows<MessageRow>(parts[1])[0] || null
@@ -1626,7 +1627,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'state:', 30, 600_000, now)
     if (!valid) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 30)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 30)
       if (!outcome.ok) return outcome.response
       return fail('invalid_state')
     }
@@ -1637,7 +1638,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ).bind(state, now, ref.hash, cutoff, now, 30)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 30)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 30)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
@@ -1658,7 +1659,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'read:', 240, 600_000, now)
     if (!valid) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 240)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 240)
       if (!outcome.ok) return outcome.response
       return fail('invalid_seq')
     }
@@ -1668,7 +1669,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
          AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'read:' || members.id AND reset_at > ? AND n >= ?)`,
     ).bind(seq, ref.hash, cutoff, seq, now, 240)
     const parts = await env.DB.batch([authStmt, update, allowStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 240)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 240)
     if (!outcome.ok) return outcome.response
     publish(env, ctx, outcome.session.circle.id, 'read', { memberId: outcome.session.member.id, seq })
     return json({ ok: true })
@@ -1700,7 +1701,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'place:', 180, 3_600_000, now)
     if (!valid) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 180)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 180)
       if (!outcome.ok) return outcome.response
       return fail('invalid_place')
     }
@@ -1718,7 +1719,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           ).bind(ref.hash, cutoff, now, 180)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 180)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 180)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
@@ -1738,7 +1739,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'phone:', 30, 3_600_000, now)
     if (phone === null) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 30)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 30)
       if (!outcome.ok) return outcome.response
       return fail('invalid_phone')
     }
@@ -1749,7 +1750,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ).bind(phone, ref.hash, cutoff, now, 30)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 30)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 30)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
@@ -1769,7 +1770,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'note:', 30, 3_600_000, now)
     if (note === null) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 30)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 30)
       if (!outcome.ok) return outcome.response
       return fail('invalid_note')
     }
@@ -1780,7 +1781,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ).bind(note, ref.hash, cutoff, now, 30)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 30)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 30)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
@@ -1800,7 +1801,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const allowStmt = allowBySessionStmt(env, ref.hash, 'name:', 20, 3_600_000, now)
     if (!name) {
       const parts = await env.DB.batch([authStmt, allowStmt])
-      const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 20)
+      const outcome = limitedOutcome(env, ctx, ref, parts, 1, 20)
       if (!outcome.ok) return outcome.response
       return fail('invalid_name')
     }
@@ -1813,7 +1814,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ).bind(name, ref.hash, cutoff, name, now - RESERVE_TTL, now, 20)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 2, 20)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 2, 20)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
@@ -1901,19 +1902,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         presence: true,
         ttlSeconds: 300,
       })
-      const send = () =>
-        hub(env).fetch(
-          new Request('https://realtime/ticket', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body,
-          }),
-        )
-      let res = await send()
-      for (let attempt = 0; res.status === 429 && attempt < 4; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)))
-        res = await send()
-      }
+      const res = await hubPost(env, 'ticket', body)
       if (!res.ok) return fail('realtime_unavailable', 503)
       const ticket = (await res.json()) as { websocketUrl: string; expiresAt: number }
       return json(ticket)
@@ -1963,7 +1952,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       `SELECT COUNT(*) AS n FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NULL`,
     ).bind(ref.hash)
     const mediaStmt = env.DB.prepare(
-      `SELECT member_id, media_key FROM messages
+      `SELECT media_key FROM messages
        WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL
          AND (member_id = (SELECT member_id FROM sessions WHERE token_hash = ?)
            OR (SELECT COUNT(*) FROM members WHERE circle_id = messages.circle_id AND removed_at IS NULL) <= 1)`,
@@ -1981,17 +1970,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       mediaStmt,
       reactionsStmt,
     ])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 5)
+    const outcome = limitedOutcome(env, ctx, ref, parts, 1, 5)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const count = resultRows<{ n: number }>(parts[2])[0]
     const last = Number(count?.n || 0) <= 1
-    // Read media keys before the rows disappear. If the circle is about to be
-    // deleted, collect every object still referenced in the room.
-    const allMedia = resultRows<{ member_id?: string; media_key: string }>(parts[3])
-    const mediaKeys = last
-      ? allMedia.map((r) => r.media_key)
-      : allMedia.filter((r) => r.member_id === member.id).map((r) => r.media_key)
+    // The query already scopes media to this member, or to the whole room for
+    // the last member, so these are the keys safe to delete.
+    const mediaKeys = resultRows<{ media_key: string }>(parts[3]).map((r) => r.media_key)
     const staleReactions = last
       ? []
       : stripReactionsFromRows(resultRows<{ id: string; seq: number; meta: string }>(parts[4]), member.id)

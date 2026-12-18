@@ -2384,7 +2384,7 @@ function refreshOrbit() {
   const signature = S.members
     .map((m) => `${m.id}:${m.name}:${m.id === S.me!.id ? '' : presenceState(m.id)}`)
     .join('|')
-  if (capsuleEl.dataset.sig !== signature || !capsuleEl.firstChild) {
+  if (capsuleEl.dataset.sig !== signature) {
     capsuleEl.dataset.sig = signature
     capsuleEl.innerHTML = ''
     const hereNow = S.members.filter((m) => m.id !== S.me!.id && presenceState(m.id) !== 'off')
@@ -2687,7 +2687,7 @@ function bubbleFor(m: Msg): HTMLElement {
       audio.preload = 'metadata'
       audio.src = m.mediaUrl || ''
       audio.addEventListener('ended', () => {
-        if (dead || !audio) return
+        if (dead) return
         play.innerHTML = ICON.play
         cancelAnimationFrame(raf)
         paint()
@@ -2864,16 +2864,6 @@ function updateReceipts() {
     const msg = bySeq.get(seq)
     if (msg) paintReceipt(node as HTMLElement, msg)
   })
-}
-
-// The paint mark says when the shell was ready; this says how much of that was
-// the transcript. Both are User Timing only, and a few microseconds to record.
-function timeStream(t0: number) {
-  try {
-    performance.measure('orbit:stream', { start: t0, end: performance.now() })
-  } catch {
-    /* the options form is newer than some phones; orbit:painted still covers it */
-  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -3188,23 +3178,25 @@ function paintStreamWindow(
   // Keep the rows that stay in view. A scroll shift then adds and removes
   // only the rows crossing the edge instead of rebuilding up to 60 nodes,
   // their listeners and their decoded avatars every window step.
-  const oldByKey = new Map<string, HTMLElement>()
-  for (const node of streamNodes) {
-    const key = node.dataset.key
-    if (key) oldByKey.set(key, node)
+  const oldByKey = opts.reuse ? new Map<string, HTMLElement>() : null
+  if (oldByKey) {
+    for (const node of streamNodes) {
+      const key = node.dataset.key
+      if (key) oldByKey.set(key, node)
+    }
   }
   const nodes: HTMLElement[] = []
   const fresh = new Set<HTMLElement>()
   for (let i = streamStart; i <= streamEnd; i++) {
     const item = streamItems[i]
-    const existing = oldByKey.get(item.key)
+    const existing = oldByKey?.get(item.key)
     let node: HTMLElement
     // Only scroll-driven shifts reuse rows; data changes (pin, delete,
     // reactions, removals) rebuild fresh so an in-place message edit cannot
     // leave a stale row behind.
-    if (opts.reuse && existing && canReuseStreamNode(existing, item)) {
+    if (existing && canReuseStreamNode(existing, item)) {
       node = existing
-      oldByKey.delete(item.key)
+      oldByKey?.delete(item.key)
     } else {
       node = streamItemNode(item)
       // Rows were already on screen a moment ago; replaying the entry animation
@@ -3251,7 +3243,6 @@ function paintStreamEnd(stick: boolean, reuse = false) {
 function rebuildStream() {
   if (!streamEl) return
   updateOlderButton()
-  const t0 = performance.now()
   // A full rebuild is not new conversation: keep the screen reader quiet until
   // it has finished, or every pin/delete re-reads the whole transcript.
   quietStream()
@@ -3262,7 +3253,6 @@ function rebuildStream() {
     streamEl.innerHTML = ''
     streamEl.append(emptyState('Nothing here yet', 'Send a signal, a photo, or a few words to break the ice.'))
     settleStream()
-    timeStream(t0)
     return
   }
   if (streamEnd < 0 || nearBottom()) {
@@ -3278,7 +3268,6 @@ function rebuildStream() {
       paintStreamWindow(range.start, range.end, {})
     }
   }
-  timeStream(t0)
 }
 
 function settleStream() {
