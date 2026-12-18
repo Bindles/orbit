@@ -57,8 +57,14 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Tag | `v0.9.0` |
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |
-| Preview deploy | `d419a21dc1`, verified 18 Dec 2026 with 17 API checks, a session created before the deploy, and media cleanup at every thumbnail width |
+
+## Last verification (18 Dec 2026)
+
+| Check | Result |
+| --- | --- |
+| Local | `bun run check`: 75 feature checks, 93 smoke checks, typecheck and build pass. |
+| Preview deploy | `d419a21dc1`, published. 17 live API checks passed; a session created before the deploy survived; media cleanup removed all four thumbnail widths. |
 | Settings footer | Viewed in the browser on preview: shows `Orbit 0.9.0 · build d419a21dc1`; no old `Orbit 1.0` label. |
-| Large-room cleanup | Local check: one leave with 201 media items (1005 R2 keys) removed all 201 originals. |
-| Preview skipped | No real-device pass yet |
-| Production deploy | `d419a21dc1`, published 18 Dec 2026. Read-only checks passed: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, wrong-origin write 403. Authenticated production check skipped to avoid changing production data. |
+| Large-room cleanup | Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3 delete chunks and removed all 201 stored originals. Bulk real thumbnails at that scale were not tested. |
+| Production deploy | `d419a21dc1`, published. Read-only checks passed: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, wrong-origin write 403. Authenticated production check skipped to avoid changing production data. |
+| Not done | No real-device pass. Backup and restore (R5) and the rollback drill (R6) are not run. |

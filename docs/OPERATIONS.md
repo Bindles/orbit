@@ -32,7 +32,7 @@ Git); `dev/app.wrangler.jsonc` holds a local-only `APP_SECRET` for wrangler dev.
 
 | Name | Where | Purpose | Without it |
 | --- | --- | --- | --- |
-| `APP_SECRET` | Sites → Secrets (preview and production) | HMAC key for signed media URLs | Media links cannot be signed or verified; photos and voice notes return 503. Text and sessions still work. |
+| `APP_SECRET` | Sites → Secrets (preview and production) | Required gate for all `/api/*` routes and HMAC key for signed media URLs | Every `/api/*` request returns 503 `not_configured`. The app shell still loads, but sign-in, messages, photos and media do not work. |
 | `VAPID_JWK` | Sites → Secrets | Web Push key pair (P-256 JSON, private part only) | Push is off; Settings says it is not configured |
 | `OPENAI_API_KEY` | Sites → Secrets | Tone assist ("make it sweeter") | ✨ button hides; `/api/tone` returns 503 |
 | `APP_ORIGIN` | Wrangler var (optional) | Overrides the expected origin for CSRF checks | Falls back to the request URL origin |
@@ -44,9 +44,10 @@ Git); `dev/app.wrangler.jsonc` holds a local-only `APP_SECRET` for wrangler dev.
 1. Make a new value: `openssl rand -hex 32`.
 2. Update `APP_SECRET` in Sites → Secrets for preview and deploy. Confirm
    preview. Then do the same for production.
-3. Existing media URLs stop verifying when the value changes. A client gets
-   fresh signed URLs on its next `/api/boot` or `/api/messages` call. Sessions,
-   sign-in keys and stored data do not change.
+3. While the value is missing or not yet bound, every `/api/*` request returns
+   503 `not_configured`. Existing media URLs also stop verifying when the value
+   changes; a client gets fresh signed URLs on its next `/api/boot` or
+   `/api/messages` call. Sessions, sign-in keys and stored data do not change.
 4. If a deploy fails or a client still holds old links, roll back to the
    previous secret value and deploy again before retrying.
 

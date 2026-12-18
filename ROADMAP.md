@@ -46,8 +46,8 @@ Shipped and live:
 
 Not ready for 1.0:
 
-- The repository and tag are local only. CI has not run on GitHub, and the
-  rollback drill is not tested.
+- The repository and tag are local only. CI has not run on GitHub, the rollback
+  drill is not tested, and no authenticated check ran on production.
 - No way to remove another member, revoke their sessions, or re-admit a member
   who lost both key and devices.
 - No orphan-media check yet. Backup and restore for D1 and R2 is not set up,
@@ -96,12 +96,14 @@ Make every change testable, recoverable and repeatable.
 
 Exit: CI is green, the restore drill passed, and the baseline is tagged.
 
-Progress (18 Dec 2026): R1 done (local repo, safe ignores, tag `v0.9.0`). R2
-done locally (`bun run check`; CI workflow added but not run on GitHub). R3 done
-(version `0.9.0`, version and build in health/config/boot/Settings,
-`CHANGELOG.md`). R4 draft written (`docs/OPERATIONS.md`; owners and backup
-steps are TBD). R5 not started. R6 checklist written (`docs/RELEASE.md`);
-rollback drill not run.
+Progress (18 Dec 2026): R1 partial: repository, ignores and tag `v0.9.0` exist,
+but the tag points at a release-record commit, not the first commit. R2 partial:
+`bun run check` works locally; the CI workflow has not run on GitHub. R3 done:
+version `0.9.0`, version and build in health/config/boot/Settings,
+`CHANGELOG.md`. R4 draft: `docs/OPERATIONS.md` exists; owners and backup steps
+are TBD. R5 not started. R6 partial: `docs/RELEASE.md` is written; the rollback
+drill is not run, and the authenticated production session check was skipped
+to avoid changing production data.
 
 ### M1 — Trust and data care (about 3–4 weeks)
 
@@ -133,11 +135,13 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T2 limits added to every content and account write
-except sign-out, with one 429 test on state writes; more per-group 429 tests
-still needed. T6 cleanup done for leave, last-member circle delete and photo
-delete, with tests; a local leave of 201 media items (1005 R2 keys) removed
-all 201 originals. The orphan check is not built. Other items not started.
+Progress (18 Dec 2026): T2 partial: limits cover every content and account write
+except sign-out; one 429 test covers state writes, more per-group 429 tests
+still needed. T6 partial: self-leave, last-member circle delete and photo
+delete cleanup are done with tests; removal-with-delete (T4) and the orphan
+check are not built. Local check: a leave with 201 tiny PNG items computed 1005
+R2 keys across 3 delete chunks and removed all 201 stored originals; bulk real
+thumbnail deletion at that scale was not tested. Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 

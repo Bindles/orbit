@@ -139,8 +139,8 @@ Worker. `deploy.json` is the manifest:
 | `VAPID_JWK` | Web Push key pair (P-256, JSON) | for notifications |
 | `OPENAI_API_KEY` | tone assist ("make it sweeter") | optional |
 
-Without `APP_SECRET`, media links cannot be signed or verified: photo and
-voice requests fail with a server error, while text and sessions still work.
+Without `APP_SECRET`, every `/api/*` request returns 503 `not_configured`:
+the shell still loads, but sign-in, messages, photos and media do not work.
 Without `VAPID_JWK`, push is simply off and the settings sheet says so. Without
 `OPENAI_API_KEY`, the ✨ button hides itself.
 
