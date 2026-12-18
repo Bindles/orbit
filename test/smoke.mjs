@@ -391,6 +391,14 @@ const run = async () => {
     `${tinyThumb.status} ${tinyThumb.headers.get('x-thumb')}`,
   )
 
+  // deleting a photo also removes its original and every thumbnail
+  const delPhoto = await call(`/api/messages/${photo2.data.message.id}/delete`, { method: 'POST', token: t1 })
+  ok('delete photo message', delPhoto.status === 200, String(delPhoto.status))
+  const goneOriginal = await call(media2, { origin: null, raw: true })
+  const goneThumb = await call(thumb(320), { origin: null, raw: true })
+  ok('deleting a photo removes its original', goneOriginal.status === 404, String(goneOriginal.status))
+  ok('deleting a photo removes its thumbnail', goneThumb.status === 404, String(goneThumb.status))
+
   // a camera photo stores its EXIF orientation; the thumbnail must be upright
   const exifBlock = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex')
   const exifFixture = Buffer.concat([fixture.subarray(0, 2), exifBlock, fixture.subarray(2)])
@@ -562,6 +570,22 @@ const run = async () => {
   ok('leave socket live', leaveLive)
   await call('/api/me/phone', { method: 'PATCH', token: t2, body: { phone: '+31 6 777 8899' } })
   await call('/api/place', { method: 'POST', token: t2, body: { lat: 52.36, lng: 4.9 } })
+  await call('/api/moments', { method: 'POST', token: t2, body: { title: 'Ava dinner', at: Date.now() + 3600000 } })
+  const leaveUp = await call('/api/media', {
+    method: 'POST',
+    token: t2,
+    raw: true,
+    body: fixture,
+    headers: { 'content-type': 'image/jpeg' },
+  })
+  const leavePhoto = await call('/api/messages', {
+    method: 'POST',
+    token: t2,
+    body: { kind: 'photo', mediaKey: leaveUp.data.key, meta: { w: 800, h: 600 }, clientId: 'smoke-leave-photo' },
+  })
+  ok('leaver photo message', leavePhoto.status === 200 && !!leavePhoto.data.message.mediaUrl, JSON.stringify(leavePhoto.data))
+  const leaveMediaUrl = leavePhoto.data.message.mediaUrl
+  const leaveThumbUrl = leaveMediaUrl.replace('/api/m/', '/api/t/') + '&w=320'
   const leave = await call('/api/leave', { method: 'POST', token: t2 })
   const leaveFrame = await waitFor(
     () => sLeave.messages.find((m) => m.type === 'broadcast' && m.event === 'member' && m.data?.action === 'leave' && m.data?.member?.id === me2.id),
@@ -576,6 +600,16 @@ const run = async () => {
   sLeave.ws.close()
 
   ok('leave circle', leave.status === 200)
+  const goneLeaveMedia = await call(leaveMediaUrl, { origin: null, raw: true })
+  ok('leaving removes their media', goneLeaveMedia.status === 404, String(goneLeaveMedia.status))
+  const goneLeaveThumb = await call(leaveThumbUrl, { origin: null, raw: true })
+  ok('leaving removes their thumbnails', goneLeaveThumb.status === 404, String(goneLeaveThumb.status))
+  const momentsAfterLeave = await call('/api/moments', { token: t1 })
+  ok(
+    'leaving removes their moments',
+    momentsAfterLeave.status === 200 && !momentsAfterLeave.data.moments.some((m) => m.title === 'Ava dinner'),
+    JSON.stringify(momentsAfterLeave.data),
+  )
   const afterLeaveHistory = await call('/api/messages?limit=50', { token: t1 })
   ok(
     'leaving target removes their asks',

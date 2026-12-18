@@ -1,11 +1,12 @@
 # Orbit — Roadmap to 1.0
 
-Status: December 2026. Current build: `41d8ed275e`. Live on preview and production.
+Status: 18 December 2026. Current build: `c9f18c9656` (version `0.9.0`, tagged
+`v0.9.0`). Live on preview and production.
 
-The version labels in `package.json` and `desktop/Cargo.toml` already say `1.0.0`.
-This roadmap treats the current build as **0.9** until the release gate passes.
-The app works and is deployed. The gap to 1.0 is mostly trust, data care,
-release discipline and proof on real devices.
+`package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
+`1.0.0` is reserved for the release gate. The app works and is deployed. The
+gap to 1.0 is mostly trust, data care, release discipline and proof on real
+devices.
 
 ## What 1.0 means
 
@@ -32,27 +33,30 @@ Shipped and live:
   photos and thumbnails, one-tap signals, moments, sparks, asks and a status note.
 - Phone numbers with one-tap calling, shared places, vCard and calendar export.
 - Installable PWA, Orbit Now mini surface, Web Push, share target on Android.
-- One personal 16-character sign-in key, per-device sessions, key rotation and
-  sign-out. Legacy sessions were migrated on preview and production.
-- 157 HTTP checks (71 feature, 86 smoke), typecheck, a 44.3 kB gzip app bundle
-  and a 65.2 kB gzip shell.
+- Rate limits on content and account writes. Leaving removes the member's R2
+  originals and thumbnails, moments, reactions and asks; the last member
+  deletes the circle. Photo delete removes originals and thumbnails too.
+- `bun run check` (168 HTTP checks: 75 feature, 93 smoke), typecheck, a 44.3 kB
+  gzip app bundle, a 65.3 kB gzip shell and an 18.2 kB gzip Worker. Version and
+  build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
+- Local Git repository tagged `v0.9.0`, `.gitignore` for generated files,
+  `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md` and a GitHub Actions
+  workflow for `bun run check`.
 - A Windows shell in `desktop/`.
 
 Not ready for 1.0:
 
-- No Git history, CI, changelog or release tag. Rollback to an earlier build
-  is untested. Sites keeps a deploy history, but it is not a rollback drill.
+- The repository and tag are local only. CI has not run on GitHub, and the
+  rollback drill is not tested.
 - No way to remove another member, revoke their sessions, or re-admit a member
   who lost both key and devices.
-- Leaving deletes database rows but not R2 photos or thumbnails. Message
-  delete also leaves thumbnails in R2. Moments and the empty circle remain.
-  Empty circles still accept joins.
+- No orphan-media check yet. Backup and restore for D1 and R2 is not set up,
+  and RPO/RTO are not recorded.
 - No circle or message export (only vCard and calendar files), no delete-circle
   flow and no privacy note.
-- Security headers apply only to `/api/` responses. Content writes such as
-  messages, reactions and edits have no rate limit. The schema migration runs at
-  boot with no automated migration test.
-- No tested backup or restore path for D1 and R2.
+- Security headers apply only to `/api/` responses. The schema migration runs at
+  boot with no automated migration test. Rate limits exist on all mutating
+  routes, but the 429 test covers state writes only.
 - Settings labels, contrast and zoom are not audited. No browser or device test
   matrix is recorded.
 - The Windows shell has no installer, signing or update path. It can open a
@@ -92,6 +96,13 @@ Make every change testable, recoverable and repeatable.
 
 Exit: CI is green, the restore drill passed, and the baseline is tagged.
 
+Progress (18 Dec 2026): R1 done (local repo, safe ignores, tag `v0.9.0`). R2
+done locally (`bun run check`; CI workflow added but not run on GitHub). R3 done
+(version `0.9.0`, version and build in health/config/boot/Settings,
+`CHANGELOG.md`). R4 draft written (`docs/OPERATIONS.md`; owners and backup
+steps are TBD). R5 not started. R6 checklist written (`docs/RELEASE.md`);
+rollback drill not run.
+
 ### M1 — Trust and data care (about 3–4 weeks)
 
 Make seats recoverable and deletion real.
@@ -121,6 +132,11 @@ Seat and data rules (target model):
 
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
+
+Progress (18 Dec 2026): T2 limits added to every mutating route, with one 429
+test on state writes; more per-group 429 tests still needed. T6 cleanup done
+for leave, last-member circle delete and photo delete, with tests; the orphan
+check is not built. Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 
@@ -226,7 +242,7 @@ the key; passkeys or TOTP; native wrappers; translated UI.
 
 1. Initialize Git with safe ignores. Commit the current tree. Tag `v0.9.0`.
 2. Set `package.json` and `desktop/Cargo.toml` to `0.9.0`.
-3. Add `bun run check` and a CI workflow. Make it run the 157 checks.
+3. Add `bun run check` and a CI workflow. Make it run all 168 checks.
 4. Write the operations note: URLs, site ID, bindings, secret locations,
    owners, and rotation steps.
 5. Run a D1 export on preview and restore it. Decide where R2 media copies

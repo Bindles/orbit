@@ -211,5 +211,32 @@ check('sign-out clears the companion cookie', out.status === 200, out.status)
 check('revoked token is refused', (await get('/api/me', keySession2.token)).status === 401, null)
 check('other session still works after sign-out', (await get('/api/me', owner.token)).status === 200, null)
 
+// write limits: 30 state saves per 10 minutes per member
+let limited = 0
+for (let i = 0; i < 31; i++) {
+  const r = await post('/api/state', { state: i % 2 ? 'here' : 'away' }, a.token)
+  if (r.status === 429) limited++
+}
+check('state writes are rate limited', limited === 1, limited)
+
+// a leaver's reaction disappears from everyone else's messages
+const target = await post('/api/messages', { kind: 'text', body: 'reaction cleanup target', clientId: 'react-clean' }, owner.token).then((r) => r.json())
+await post(`/api/messages/${target.message.id}/react`, { emoji: '❤️' }, a.token)
+const left = await post('/api/leave', {}, a.token)
+const afterLeave = await get('/api/messages?limit=50', owner.token).then((r) => r.json())
+const targetAfter = afterLeave.messages.find((m) => m.id === target.message.id)
+check(
+  'reaction by leaver is removed',
+  left.status === 200 && !!targetAfter && !(targetAfter.meta?.reactions && a.me.id in targetAfter.meta.reactions),
+  targetAfter?.meta,
+)
+
+// the last member closes the circle, its messages and its seats
+const last = await post('/api/circle', { name: 'Last', circleName: 'Last Seat Lab' }).then((r) => r.json())
+const lastLeave = await post('/api/leave', {}, last.token)
+check('last member leaves cleanly', lastLeave.status === 200, lastLeave.status)
+const lateJoin = await post('/api/join', { code: last.circle.code, name: 'Late' })
+check('empty circle cannot be joined', lateJoin.status === 404, lateJoin.status)
+
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

@@ -695,13 +695,30 @@ async function checkMedia(
   return null
 }
 
+// Delete an original and every generated thumbnail in one R2 call. Missing
+// objects are fine: deletions must be safe to retry.
+async function deleteMedia(env: Env, keys: Array<string | null | undefined>): Promise<void> {
+  const all = new Set<string>()
+  for (const key of keys) {
+    if (!key) continue
+    all.add(key)
+    for (const width of THUMB_WIDTHS) all.add(thumbKey(key, width))
+  }
+  if (all.size === 0) return
+  try {
+    await env.FILES.delete([...all])
+  } catch {
+    /* an object already gone must not block the rest of the delete */
+  }
+}
+
 async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
   const path = url.pathname
   const method = req.method
   const origin = siteOrigin(req, env)
 
   if (method === 'GET' && path === '/api/health') {
-    return json({ ok: true, service: 'orbit', time: Date.now() })
+    return json({ ok: true, service: 'orbit', version: __APP_VERSION__, build: __BUILD_HASH__, time: Date.now() })
   }
 
   if (method === 'GET' && path === '/api/config') {
@@ -710,6 +727,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ai: !!env.OPENAI_API_KEY,
       capacity: CAPACITY,
       name: 'Orbit',
+      version: __APP_VERSION__,
+      build: __BUILD_HASH__,
     })
   }
 
@@ -943,6 +962,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   // bearer token (full app) or this copied cookie (home-screen surface).
   if (path === '/api/session/cookie') {
     if (method === 'POST') {
+      if (!(await allow(env, `cookie:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
       const token = requestToken(req)
       if (!token) return fail('unauthorized', 401)
       // The cookie is renewed for a year; slide the session to match so the
@@ -1036,11 +1056,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         ai: !!env.OPENAI_API_KEY,
         capacity: CAPACITY,
         name: 'Orbit',
+        version: __APP_VERSION__,
+        build: __BUILD_HASH__,
       },
     })
   }
 
   if (path === '/api/me' && method === 'PATCH') {
+    if (!(await allow(env, `name:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const name = cleanName(body?.name)
     if (!name) return fail('invalid_name')
@@ -1194,6 +1217,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/messages' && method === 'POST') {
+    if (!(await allow(env, `msg:${member.id}`, 120, 60_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const kind = String(body?.kind || 'text')
     if (!KINDS.has(kind) || kind === 'system') return fail('invalid_kind')
@@ -1267,6 +1291,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!row) return fail('not_found', 404)
 
     if (action === '' && (method === 'PATCH' || method === 'PUT')) {
+      if (!(await allow(env, `edit:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
       if (row.member_id !== member.id) return fail('forbidden', 403)
       if (row.kind !== 'text' && row.kind !== 'pulse' && row.kind !== 'spark') return fail('not_editable', 409)
       if (Date.now() - row.created_at > EDIT_WINDOW) return fail('edit_window_closed', 409)
@@ -1280,6 +1305,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/delete' && method === 'POST') {
+      if (!(await allow(env, `del:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
       if (row.member_id !== member.id) return fail('forbidden', 403)
       await env.DB.prepare(
         'UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, pinned = 0 WHERE id = ?',
@@ -1287,13 +1313,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         .bind(id)
         .run()
       if (row.media_key) {
-        ctx.waitUntil(env.FILES.delete(row.media_key).catch(() => {}))
+        await deleteMedia(env, [row.media_key])
       }
       await publish(env, circle.id, 'msg.del', { id, seq: row.seq })
       return json({ ok: true })
     }
 
     if (action === '/answer' && method === 'POST') {
+      if (!(await allow(env, `answer:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
       if (row.kind !== 'ask') return fail('not_ask', 409)
       let meta: Record<string, any> = {}
       try {
@@ -1314,6 +1341,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/react' && method === 'POST') {
+      if (!(await allow(env, `react:${member.id}`, 120, 60_000))) return fail('rate_limited', 429)
       const body = (await req.json().catch(() => null)) as any
       const emoji = String(body?.emoji || '')
       if (!REACTIONS.has(emoji)) return fail('invalid_emoji')
@@ -1336,6 +1364,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/pin' && method === 'POST') {
+      if (!(await allow(env, `pin:${member.id}`, 30, 600_000))) return fail('rate_limited', 429)
       const body = (await req.json().catch(() => null)) as any
       const pinned = body?.pinned !== false
       await env.DB.prepare('UPDATE messages SET pinned = 0 WHERE circle_id = ?').bind(circle.id).run()
@@ -1346,6 +1375,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/state' && method === 'POST') {
+    if (!(await allow(env, `state:${member.id}`, 30, 600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const state = body?.state === null ? null : String(body?.state || '')
     if (state !== null && !STATES.has(state)) return fail('invalid_state')
@@ -1383,6 +1413,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/place' && method === 'DELETE') {
+    if (!(await allow(env, `place:${member.id}`, 180, 3600_000))) return fail('rate_limited', 429)
     await env.DB.prepare(
       'UPDATE members SET place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL WHERE id = ?',
     )
@@ -1394,6 +1425,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/read' && method === 'POST') {
+    if (!(await allow(env, `read:${member.id}`, 240, 600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const seq = Number(body?.seq || 0)
     if (!Number.isFinite(seq) || seq <= 0) return fail('invalid_seq')
@@ -1449,6 +1481,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/moments' && method === 'POST') {
+    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const title = String(body?.title || '').trim().slice(0, 120)
     if (!title) return fail('empty')
@@ -1468,6 +1501,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   const momentMatch = path.match(/^\/api\/moments\/([A-Za-z0-9_]+)(\/done)?$/)
   if (momentMatch && method === 'POST') {
+    if (!(await allow(env, `momentdone:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
     const id = momentMatch[1]
     const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
       .bind(id, circle.id)
@@ -1524,6 +1558,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/subscribe' && method === 'POST') {
+    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const endpoint = String(body?.endpoint || '')
     const p256dh = String(body?.keys?.p256dh || '')
@@ -1540,6 +1575,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/unsubscribe' && method === 'POST') {
+    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const endpoint = String(body?.endpoint || '')
     if (endpoint) {
@@ -1551,6 +1587,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/test' && method === 'POST') {
+    if (!(await allow(env, `pushtest:${member.id}`, 12, 600_000))) return fail('rate_limited', 429)
     if (!env.VAPID_JWK) return fail('push_not_configured', 503)
     const rows = await env.DB.prepare('SELECT endpoint, data FROM subs WHERE member_id = ?')
       .bind(member.id)
@@ -1570,18 +1607,71 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/leave' && method === 'POST') {
-    await env.DB.batch([
+    if (!(await allow(env, `leave:${member.id}`, 5, 3600_000))) return fail('rate_limited', 429)
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ?')
+      .bind(circle.id)
+      .first<{ n: number }>()
+    const last = (count?.n || 0) <= 1
+    // Read media keys before the rows disappear. If the circle is about to be
+    // deleted, collect every object still referenced in the room.
+    const mediaRows = await env.DB.prepare(
+      last
+        ? 'SELECT media_key FROM messages WHERE circle_id = ? AND media_key IS NOT NULL'
+        : 'SELECT media_key FROM messages WHERE circle_id = ? AND member_id = ? AND media_key IS NOT NULL',
+    )
+      .bind(...(last ? [circle.id] : [circle.id, member.id]))
+      .all<{ media_key: string }>()
+    // Drop this member's reactions from everyone else's messages.
+    const staleReactions: Array<{ id: string; seq: number; meta: string }> = []
+    if (!last) {
+      const reacted = await env.DB.prepare(
+        'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
+      )
+        .bind(circle.id, member.id, `%${member.id}%`)
+        .all<{ id: string; seq: number; meta: string }>()
+      for (const row of reacted.results || []) {
+        let meta: Record<string, any>
+        try {
+          meta = row.meta ? JSON.parse(row.meta) : {}
+        } catch {
+          continue
+        }
+        if (meta?.reactions && typeof meta.reactions === 'object' && member.id in meta.reactions) {
+          delete meta.reactions[member.id]
+          staleReactions.push({ id: row.id, seq: row.seq, meta: JSON.stringify(meta) })
+        }
+      }
+    }
+    const statements = [
       env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
       env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
-      env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
+      last
+        ? env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
       // Also remove asks aimed at the leaver: otherwise the asker keeps a
       // dangling "waiting for an answer" card for someone who is gone.
-      env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)")
-        .bind(member.id, `%"to":"${member.id}"%`),
-    ])
-    // A departure frame only needs an id on the other clients. It must never
-    // carry the member's phone or a still-fresh place to the room.
-    await publish(env, circle.id, 'member', { action: 'leave', member: { id: member.id, name: member.name } })
+      last
+        ? env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)").bind(
+            member.id,
+            `%"to":"${member.id}"%`,
+          ),
+      last
+        ? env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id)
+        : env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
+      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+      ...(last ? [env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id)] : []),
+    ]
+    await env.DB.batch(statements)
+    await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
+    if (!last) {
+      // A departure frame only needs an id on the other clients. It must never
+      // carry the member's phone or a still-fresh place to the room.
+      await publish(env, circle.id, 'member', { action: 'leave', member: { id: member.id, name: member.name } })
+      for (const row of staleReactions) {
+        await publish(env, circle.id, 'msg.meta', { id: row.id, meta: JSON.parse(row.meta), seq: row.seq })
+      }
+    }
     return json({ ok: true })
   }
 

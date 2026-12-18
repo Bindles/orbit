@@ -79,6 +79,7 @@ async function copyStatic() {
   }
   // iOS standalone splash background: a plain dark page avoids a white flash.
   await writeFile(path.join(pub, '_redirects'), '', { flag: 'wx' }).catch(() => {})
+  return version
 }
 
 // The stylesheet is a meaningful part of the first paint. Minify it in release
@@ -102,7 +103,8 @@ async function buildStyles() {
 // that import in one JS file, so Wrangler bundles the worker (the same bundler
 // its dev server and deployment use). The wasm gets a content hash; we rename
 // it to the fixed name in deploy.json and point the worker's import there.
-async function workerBuild() {
+async function workerBuild(version) {
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
   const bin = path.join(
     root,
     'node_modules',
@@ -117,6 +119,10 @@ async function workerBuild() {
     '--config',
     path.join(root, 'scripts/wrangler.worker.jsonc'),
     '--minify',
+    '--define',
+    `__APP_VERSION__:${JSON.stringify(pkg.version)}`,
+    '--define',
+    `__BUILD_HASH__:${JSON.stringify(version)}`,
   ]
   try {
     execFileSync(bin, args, { cwd: root, stdio: 'pipe', encoding: 'utf8' })
@@ -156,8 +162,8 @@ async function appBuild() {
   ])
 
   await buildStyles()
-  await copyStatic()
-  await workerBuild()
+  const version = await copyStatic()
+  await workerBuild(version)
 
   const sizes = []
   for (const f of ['app.js', 'mini.js', 'styles.css', 'mini.css', 'index.html']) {
@@ -172,7 +178,9 @@ async function appBuild() {
   const total = sizes
     .filter(([f]) => f !== 'worker.js' && f !== 'photon_rs_bg.wasm')
     .reduce((a, [, , gz]) => a + gz, 0)
-  console.log(`\n  Orbit build in ${Date.now() - t0}ms`)
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+  console.log(`\n  Orbit ${pkg.version} · build ${version}`)
+  console.log(`  Orbit build in ${Date.now() - t0}ms`)
   for (const [f, raw, gz] of sizes) {
     console.log(`  ${f.padEnd(22)} ${(raw / 1024).toFixed(1).padStart(7)} kB  →  ${(gz / 1024).toFixed(1).padStart(5)} kB gzip`)
   }

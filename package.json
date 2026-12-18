@@ -11,6 +11,7 @@
     "realtime": "bun run scripts/fetch-realtime.mjs",
     "local": "bun run scripts/fetch-realtime.mjs && wrangler dev -c dev/app.wrangler.jsonc -c dev/realtime.wrangler.jsonc --port 8787",
     "typecheck": "tsc --noEmit",
+    "check": "bun run scripts/check.mjs",
     "test": "bun run test/features.mjs && bun run test/smoke.mjs",
     "test:reset": "wrangler d1 execute orbit-local --local --config dev/app.wrangler.jsonc --command \"DELETE FROM attempts\""
   },

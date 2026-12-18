@@ -1,6 +1,10 @@
 // Minimal structural types for the Cloudflare bindings Orbit uses.
 // Deliberately loose: the shipped bundle carries zero runtime code for these.
 
+// Replaced at build time by scripts/build.mjs.
+declare const __APP_VERSION__: string
+declare const __BUILD_HASH__: string
+
 interface D1Result<T = unknown> {
   results: T[];
   success: boolean;
@@ -36,7 +40,7 @@ interface R2ObjectBody {
 interface R2Bucket {
   get(key: string, options?: { range?: Headers | { offset: number; length?: number } }): Promise<R2ObjectBody | null>;
   put(key: string, value: ArrayBuffer | ReadableStream | string, options?: { httpMetadata?: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
-  delete(key: string): Promise<void>;
+  delete(keys: string | string[]): Promise<void>;
 }
 
 interface DurableObjectId {

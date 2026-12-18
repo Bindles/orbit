@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .secrets/
+.dev.vars
 .wrangler/
 .dev.log
 desktop/target/

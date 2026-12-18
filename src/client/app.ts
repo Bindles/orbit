@@ -210,7 +210,7 @@ const S = {
   presence: new Map<string, Presence>(),
   typing: new Map<string, number>(),
   online: false,
-  config: { pushKey: null as string | null, ai: false, capacity: 6 },
+  config: { pushKey: null as string | null, ai: false, capacity: 6, version: '', build: '' },
   read: new Map<string, number>(),
   hasMore: true,
   loadingOlder: false,
@@ -1276,12 +1276,18 @@ type Boot = {
   counts: PlayCounts
   sparks: SparkMark[]
   memories: Msg[]
-  config: { pushKey: string | null; ai: boolean; capacity: number }
+  config: { pushKey: string | null; ai: boolean; capacity: number; version: string; build: string }
 }
 
 /** The one shape of config, whether it came from /api/boot or /api/config. */
 function normalizeConfig(cfg: Partial<Boot['config']> | null | undefined): Boot['config'] {
-  return { pushKey: cfg?.pushKey ?? null, ai: !!cfg?.ai, capacity: cfg?.capacity ?? 6 }
+  return {
+    pushKey: cfg?.pushKey ?? null,
+    ai: !!cfg?.ai,
+    capacity: cfg?.capacity ?? 6,
+    version: cfg?.version ?? '',
+    build: cfg?.build ?? '',
+  }
 }
 
 // The last screen, kept on this device so a launch paints before the network
@@ -6345,7 +6351,11 @@ function openSettings() {
     )
 
     panel.append(
-      el('p', { class: 'fine', style: { marginTop: '16px' } }, 'Orbit 1.0 · messages, photos and shared spots live only in your circle’s own database.'),
+      el(
+        'p',
+        { class: 'fine', style: { marginTop: '16px' } },
+        `Orbit ${S.config.version || '0.9.0'}${S.config.build ? ` · build ${S.config.build}` : ''} · messages, photos and shared spots live only in your circle’s own database.`,
+      ),
     )
   })
 }

@@ -5,7 +5,8 @@ one-tap signals, a shared calendar, sparks and little games, phone numbers with
 one-tap calling, one personal sign-in key, a toggleable "where are you", and
 push notifications — installable on iPhone, Android, Windows and the browser.
 
-See [ROADMAP.md](ROADMAP.md) for the path to 1.0.
+See [ROADMAP.md](ROADMAP.md) for the path to 1.0 and [CHANGELOG.md](CHANGELOG.md)
+for what changed in each version. The current version is 0.9.0.
 
 There are two home-screen surfaces: **Orbit**, the full room, and **Orbit Now**,
 a one-screen widget with the last lines, presence, six signals and a quick
@@ -17,9 +18,9 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client (~44.3 kB gzip
-app bundle, ~65.2 kB for the whole shell), one Cloudflare Worker (with a small
-WASM image codec), D1 for data, R2 for media, managed realtime for the live
-socket, and a small Rust shell for Windows.
+app bundle, ~65.3 kB for the whole shell), one Cloudflare Worker (18.2 kB gzip,
+with a small WASM image codec), D1 for data, R2 for media, managed realtime for
+the live socket, and a small Rust shell for Windows.
 
 ```
 .
@@ -36,8 +37,12 @@ socket, and a small Rust shell for Windows.
 │       └── manifest.*       PWA manifests
 ├── scripts/
 │   ├── build.mjs            esbuild client + Wrangler worker/wasm bundle + content hashing
+│   ├── check.mjs            one command: typecheck, build, local server, reset, tests
 │   ├── fetch-realtime.mjs   downloads the local realtime helper worker
 │   └── icons.mjs            regenerates the PNG icons and iOS launch images
+├── docs/                    operations note and release checklist
+├── .github/workflows/       check.yml runs bun run check on GitHub Actions
+├── CHANGELOG.md             user-visible changes by version
 ├── desktop/                 native Windows shell (wry + tao, uses WebView2)
 ├── dev/                     wrangler configs for local development
 ├── public/                  source icons
@@ -65,24 +70,38 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run typecheck          # tsc --noEmit
-bun run test:reset         # clears the local rate-limit table
-bun run test               # 157 checks against the running local server
+bun run check              # typecheck, build, server, reset, 168 checks
 ```
 
-`bun run test` needs `bun run local` running in another terminal; the suites
-create real circles over HTTP and assert on the responses, then leave them in
-the local database.
+`bun run check` runs typecheck and build, uses a local server already on
+`127.0.0.1:8787` or starts its own, resets the local rate-limit table, runs
+the suites, and stops only the server it started. Against a server you started
+with `bun run local`:
 
-- `test/features.mjs` — 71 checks: states, places and TTL, reciprocity, phone
+```bash
+bun run typecheck          # tsc --noEmit
+bun run test:reset         # clears the local rate-limit table
+bun run test               # 168 checks against the running local server
+```
+
+`.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
+to `main` and on pull requests. It has not run there yet: this repository has
+no remote.
+
+The suites create real circles over HTTP and assert on the responses, then
+leave them in the local database.
+
+- `test/features.mjs` — 75 checks: states, places and TTL, reciprocity, phone
   and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
-  key rotation and revocation.
-- `test/smoke.mjs` — 86 checks: auth, sign-in and sign-out revocation, messages,
-  media and thumbnails, edits, receipts, pin, delete, tone fallback, rate
-  limits, native manifest/service-worker contracts, a redacted leave broadcast,
-  a live-socket presence probe, and removal of asks aimed at the leaver.
+  key rotation and revocation, state write rate limits, reaction removal on
+  leave and the last-member circle delete.
+- `test/smoke.mjs` — 93 checks: auth, sign-in and sign-out revocation, messages,
+  media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
+  native manifest/service-worker contracts, a redacted leave broadcast, a
+  live-socket presence probe, photo delete cleanup, and removal of the leaver's
+  asks, photos, thumbnails and moments.
 
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
@@ -109,19 +128,26 @@ Worker. `deploy.json` is the manifest:
 1. `bun run build` — the Worker bundle plus `dist/photon_rs_bg.wasm` (about
    1.5 MB, 600 kB gzipped) for server-side thumbnails.
 2. Deploy `deploy.json` to the Sites project (preview first, then production).
+   Follow [docs/RELEASE.md](docs/RELEASE.md) for the preview → verify →
+   production → rollback steps. [docs/OPERATIONS.md](docs/OPERATIONS.md) lists
+   the site ID, URLs, bindings, secrets and rotation steps.
 3. Set the Worker secrets once, in Sites → Secrets:
 
 | Secret | Purpose | Required |
 | --- | --- | --- |
-| `APP_SECRET` | signs session tokens and media URLs | yes |
+| `APP_SECRET` | signs media URLs | yes |
 | `VAPID_JWK` | Web Push key pair (P-256, JSON) | for notifications |
 | `OPENAI_API_KEY` | tone assist ("make it sweeter") | optional |
 
-Without `APP_SECRET` the Worker refuses to authenticate (it fails loudly rather
-than issuing unsigned tokens). Without `VAPID_JWK`, push is simply off and the
-settings sheet says so. Without `OPENAI_API_KEY`, the ✨ button hides itself.
+Without `APP_SECRET`, media links cannot be signed or verified: photo and
+voice requests fail with a server error, while text and sessions still work.
+Without `VAPID_JWK`, push is simply off and the settings sheet says so. Without
+`OPENAI_API_KEY`, the ✨ button hides itself.
 
-Deploy **after** changing secrets so the new values bind.
+Deploy **after** changing secrets so the new values bind. `bun run build`
+prints the version and build hash; `/api/health`, `/api/config` and `/api/boot`
+return them, and Settings shows them in the footer. Compare the build hash with
+`/api/health` after each deploy.
 
 ## Install on a phone
 
@@ -344,7 +370,7 @@ it opens production.
 
 | Symptom | Cause |
 | --- | --- |
-| "Too many attempts" | Per-IP rate limits on create/join (8/hour). Local: `DELETE FROM attempts` in the D1 store. |
+| "Too many attempts" or HTTP 429 | Per-IP limits on create/join (8/hour) and per-member write limits (for example messages 120/min, state 30/10 min, leave 5/hour). Local: `bun run test:reset` clears the limits. |
 | Stale app after a deploy | Installed PWAs update on the second launch by design. Close and reopen. |
 | No notifications | `VAPID_JWK` not set, or the browser permission was denied. Settings shows a test button. |
 | Settings says push is not configured | The Worker has no `VAPID_JWK`; `/api/config` returns `pushKey: null`. |
