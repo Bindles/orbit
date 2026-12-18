@@ -62,10 +62,24 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 
 | Check | Result |
 | --- | --- |
-| Local | `bun run check`: 99 feature checks, 105 smoke checks, typecheck and build pass. |
-| Next local build (not deployed) | `b4ac02c93a`: member removal, reserved seats, one-time re-admit and invite hiding when full. Server and cleanup checks pass; browser view of the new sheets and rejoin gate not checked yet. |
+| Local | `bun run check`: 75 feature checks, 93 smoke checks, typecheck and build pass. |
 | Preview deploy | `d419a21dc1`, published. 17 live API checks passed; a session created before the deploy survived; media cleanup removed all four thumbnail widths. |
 | Settings footer | Viewed in the browser on preview: shows `Orbit 0.9.0 · build d419a21dc1`; no old `Orbit 1.0` label. |
 | Large-room cleanup | Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3 delete chunks and removed all 201 stored originals. Bulk real thumbnails at that scale were not tested. |
 | Production deploy | `d419a21dc1`, published. Read-only checks passed: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, wrong-origin write 403. Authenticated production check skipped to avoid changing production data. |
 | Not done | No real-device pass. Backup and restore (R5) and the rollback drill (R6) are not run. |
+
+## Next build (not in production)
+
+| Item | Value |
+| --- | --- |
+| Version | 0.9.0 |
+| Local build | `77c83fd785` (not deployed) |
+| Preview build | `b4ac02c93a` (published and checked before the final atomicity and service-worker fixes) |
+
+| Check | Result |
+| --- | --- |
+| Local | `bun run check` on `77c83fd785`: 99 feature checks, 105 smoke checks, typecheck and build pass. |
+| Preview API | 17 checks passed on `b4ac02c93a`: health/config build, shell and client assets, removal with content delete, reaction/moment cleanup, reserved seat, one-time rejoin link, dead old key, cleanup by last-member leave. Test circles were deleted. |
+| Preview browser | Checked on `b4ac02c93a`: rejoin gate, rejoin button loads the circle and shows the new key sheet, reserved seat card and Invite back link sheet, full-circle state hides the code and rotate actions, live removal signs the member out. Test circle deleted. |
+| Not done | Production deploy waits for explicit user approval. The 30-day expiry path has no automated test. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. The `77c83fd785` preview redeploy was blocked by a Sites usage check at commit time. |

@@ -1025,11 +1025,18 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
     const joinedCircle = await loadCircle(env, found.circle_id)
     if (!joinedCircle) return fail('invalid_rejoin', 404)
+    // Consume the link before any other write: exactly one request can win.
+    const claim = await env.DB.prepare(
+      'UPDATE members SET rejoin_hash = NULL WHERE id = ? AND rejoin_hash = ? AND removed_at IS NOT NULL AND removed_at > ?',
+    )
+      .bind(found.id, await sha256hex(`orbit-rejoin:${raw}`), now - RESERVE_TTL)
+      .run()
+    if ((claim.meta?.changes || 0) !== 1) return fail('invalid_rejoin', 404)
     const fresh = await issueAuth()
     const systemId = `s_${hex(rand(8))}`
     await env.DB.batch([
       env.DB.prepare(
-        'UPDATE members SET removed_at = NULL, removed_by = NULL, rejoin_hash = NULL, recovery_hash = ?, token_hash = ? WHERE id = ?',
+        'UPDATE members SET removed_at = NULL, removed_by = NULL, rejoin_hash = NULL, recovery_hash = ?, token_hash = ? WHERE id = ? AND removed_at IS NOT NULL',
       ).bind(fresh.keyHash, fresh.anchor, found.id),
       env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)').bind(
         fresh.tokenHash,
@@ -1040,13 +1047,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ?',
       ).bind(systemId, joinedCircle.id, found.id, 'system', `${found.name} is back in the orbit`, now, joinedCircle.id),
     ])
-    const updated =
-      (await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(found.id).first<MemberRow>()) || {
-        ...found,
-        removed_at: null,
-        removed_by: null,
-        rejoin_hash: null,
-      }
+    const updated = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(found.id).first<MemberRow>()
+    if (!updated || updated.removed_at) {
+      // A release or circle delete raced the claim: undo the session and line.
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(fresh.tokenHash),
+        env.DB.prepare('DELETE FROM messages WHERE id = ?').bind(systemId),
+      ])
+      return fail('invalid_rejoin', 404)
+    }
     const active = await loadMembers(env, joinedCircle.id)
     const joined = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(systemId).first<MessageRow>()
     await publish(env, joinedCircle.id, 'member', { action: 'join', member: memberEvent(updated) })
@@ -1186,9 +1195,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!name) return fail('invalid_name')
     // Reserved seats also hold their name until the 30 days are over.
     const clash = await env.DB.prepare(
-      'SELECT id FROM members WHERE circle_id = ? AND id != ? AND lower(name) = lower(?)',
+      'SELECT id FROM members WHERE circle_id = ? AND id != ? AND lower(name) = lower(?) AND (removed_at IS NULL OR removed_at > ?)',
     )
-      .bind(circle.id, member.id, name)
+      .bind(circle.id, member.id, name, Date.now() - RESERVE_TTL)
       .first()
     if (clash) return fail('name_taken', 409)
     await env.DB.prepare('UPDATE members SET name = ? WHERE id = ?').bind(name, member.id).run()
@@ -1314,15 +1323,21 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const systemBody = deleteContent
         ? `${target.name} was removed and their messages were deleted`
         : `${target.name} was removed from the orbit`
+      // Media goes first so a failed R2 delete leaves the member removable again.
+      await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
+      // Claim the row atomically: two removers cannot both win.
+      const claim = await env.DB.prepare(
+        `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL,
+           token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL,
+           place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
+         WHERE id = ? AND circle_id = ? AND removed_at IS NULL`,
+      )
+        .bind(now, member.id, await sha256hex(b64u(rand(32))), target.id, circle.id)
+        .run()
+      if ((claim.meta?.changes || 0) !== 1) return fail('not_found', 404)
       const statements = [
         env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(target.id),
         env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(target.id),
-        env.DB.prepare(
-          `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL,
-             token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL,
-             place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
-           WHERE id = ?`,
-        ).bind(now, member.id, await sha256hex(b64u(rand(32))), target.id),
         // An ask aimed at a removed member would wait forever, so it always goes.
         env.DB.prepare("DELETE FROM messages WHERE circle_id = ? AND kind = 'ask' AND meta LIKE ?").bind(
           circle.id,
@@ -1339,7 +1354,6 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, target.id),
         )
       }
-      await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
       await env.DB.batch(statements)
       const removedRow = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(target.id).first<MemberRow>()
       const systemRow = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(systemId).first<MessageRow>()
@@ -1368,9 +1382,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (action === 'rejoin-link') {
       if (!(await allow(env, `rejoinlink:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
       const token = b64u(rand(24))
-      await env.DB.prepare('UPDATE members SET rejoin_hash = ? WHERE id = ? AND removed_at IS NOT NULL')
-        .bind(await sha256hex(`orbit-rejoin:${token}`), target.id)
+      const saved = await env.DB.prepare(
+        'UPDATE members SET rejoin_hash = ? WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
+      )
+        .bind(await sha256hex(`orbit-rejoin:${token}`), target.id, circle.id, Date.now() - RESERVE_TTL)
         .run()
+      if ((saved.meta?.changes || 0) !== 1) return fail('not_found', 404)
       return json({
         token,
         path: `/?rejoin=${encodeURIComponent(token)}`,
@@ -1379,9 +1396,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (!(await allow(env, `release:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
-    await env.DB.prepare('DELETE FROM members WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL')
-      .bind(target.id, circle.id)
+    const dropped = await env.DB.prepare(
+      'DELETE FROM members WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
+    )
+      .bind(target.id, circle.id, Date.now() - RESERVE_TTL)
       .run()
+    if ((dropped.meta?.changes || 0) !== 1) return fail('not_found', 404)
     await publish(env, circle.id, 'member', { action: 'release', member: { id: target.id, name: target.name } })
     return json({ ok: true })
   }
@@ -1918,7 +1938,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         .run()
       circleGone = (swept.meta?.changes || 0) > 0
       if (circleGone) {
-        // Two leavers raced: clear anything the shared circle still held.
+        // Two leavers raced: clear anything the shared circle still held,
+        // including media still referenced by rows this sweep deletes.
+        const leftovers = await env.DB.prepare(
+          'SELECT media_key FROM messages WHERE circle_id = ? AND media_key IS NOT NULL',
+        )
+          .bind(circle.id)
+          .all<{ media_key: string }>()
+        await deleteMedia(env, (leftovers.results || []).map((r) => r.media_key))
         await env.DB.batch([
           env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),

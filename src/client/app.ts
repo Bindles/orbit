@@ -2575,12 +2575,9 @@ function bubbleFor(m: Msg): HTMLElement {
     const to = typeof m.meta?.to === 'string' ? m.meta.to : ''
     const mineAsk = m.memberId === S.me?.id
     const target = to ? memberOf(to) : undefined
-    // A member who left still has a name on the ask itself.
-    const targetName = target
-      ? target.name
-      : typeof m.meta?.toName === 'string'
-        ? m.meta.toName
-        : 'everyone'
+    // The stored label is only for live members: once the seat is purged, an
+    // old ask must not keep showing a removed member's name forever.
+    const targetName = target ? target.name : to ? 'Former member' : 'everyone'
     const answer = m.meta?.answer as { by: string; value: string } | undefined
     const authorName = memberOf(m.memberId)?.name || 'Someone'
     const box = el('div', { class: 'bubble ask' })

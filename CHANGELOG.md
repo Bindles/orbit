@@ -16,6 +16,11 @@ shipped yet.
   their sign-in key and posts a system line. The link fails after one use or
   after the seat ends.
 - A full circle hides the invite code, link and rotate actions and says why.
+- Removal, rejoin and release use atomic claims: two concurrent requests cannot
+  consume one link twice or replace a seat twice. A concurrent leave sweep also
+  deletes media still stored in the shared circle.
+- Rejoin links are fetched from the network first by the service worker, so
+  future deploys do not hide the rejoin gate behind an older cached shell.
 - 204 HTTP checks: 99 feature and 105 smoke.
 
 ## [0.9.0] — 2026-12-18

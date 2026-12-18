@@ -194,6 +194,15 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     // /mini.html redirects to /mini; cache the canonical URL.
     const key = url.pathname === '/mini' || url.pathname === '/mini.html' ? '/mini' : '/'
+    // A one-time rejoin link must work on the first open after a deploy. Try
+    // the network first for it, and fall back to the cached shell when offline.
+    if (url.searchParams.has('rejoin')) {
+      const fresh = refresh(event, key, new Request(request, { cache: 'reload' }))
+      event.respondWith(
+        fresh.then((res) => res || caches.match(key).then((hit) => hit || offline(true))),
+      )
+      return
+    }
     const job = refresh(event, key, request)
     event.respondWith(caches.match(key).then((hit) => hit || job.then((res) => res || offline(true))))
     return

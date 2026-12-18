@@ -1,8 +1,10 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Preview and production both run `d419a21dc1`. The local working tree
-has newer member removal and re-admit work (`b4ac02c93a`, not deployed yet).
+`v0.9.0`). Production runs `d419a21dc1`. Preview runs `b4ac02c93a` (verified by
+API and browser checks). The local working tree has newer removal and re-admit
+fixes (`77c83fd785`, not deployed yet: the preview redeploy hit a Sites usage
+check).
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -38,9 +40,9 @@ Shipped and live:
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
 - `bun run check` (204 HTTP checks: 99 feature, 105 smoke), typecheck, a 45.9 kB
-  gzip app bundle, a 66.8 kB gzip shell and a 19.6 kB gzip Worker. Version and
+  gzip app bundle, a 66.8 kB gzip shell and a 19.7 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
-- Local build only, not deployed yet: any member can remove another member
+- Preview build only, not in production yet: any member can remove another member
   (keep history or delete their messages), the seat stays reserved for 30 days,
   a one-time link restores the same identity and key, and a reserved seat can
   be released early. A full circle hides invite actions and shows reserved
@@ -141,21 +143,26 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T4 and T5 done in the local build, not deployed yet:
-any member can remove another with confirmation (keep history or delete
-messages/moments and all R2 originals and thumbnails), reserved seats count
-toward the six seats for 30 days, a one-time link restores the same member and
-issues a new sign-in key, and a reserved seat can be released early. Tests
-cover both removal modes, one-time use, revoked sessions/keys and seat limits.
-T6 partial: self-leave, last-member circle delete, photo delete and
-removal-with-delete cleanup are done with tests; the orphan check is not built.
-Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3
-delete chunks and removed all 201 stored originals; bulk real thumbnail
-deletion at that scale was not tested. T9 partial: a full circle hides invite
-actions; one-time or 24-hour invite links are not built. T2 partial: limits
-cover every content and account write except sign-out and the new
-remove/rejoin-link/release routes; more per-group 429 tests still needed.
-Other items not started.
+Progress (18 Dec 2026): T4 and T5 done in preview (`b4ac02c93a`) with final
+atomicity fixes in local build `77c83fd785`, not in production: any member can
+remove another with confirmation (keep history or delete messages/moments and
+all R2 originals and thumbnails), reserved seats count toward the six seats for
+30 days, a one-time link restores the same member and issues a new sign-in key,
+and a reserved seat can be released early. Remove, rejoin and release use
+conditional writes so two requests cannot both consume a link or remove the
+same seat. Tests cover both removal modes, one-time use, revoked sessions/keys
+and seat limits. Gaps: the 30-day expiry path has no automated test; an
+already-open realtime ticket stays valid until its 5-minute expiry (the app
+signs out at once on the remove frame). T6 partial: self-leave, last-member
+circle delete, photo delete and removal-with-delete cleanup are done with
+tests; the concurrent-leave sweep now deletes media left in the shared circle.
+The orphan check is not built. Local check: a leave with 201 tiny PNG items
+computed 1005 R2 keys across 3 delete chunks and removed all 201 stored
+originals; bulk real thumbnail deletion at that scale was not tested. T9
+partial: a full circle hides invite actions; one-time or 24-hour invite links
+are not built. T2 partial: limits cover every content and account write except
+sign-out (remove, rejoin-link, release and rejoin are limited too); more
+per-group 429 tests still needed. Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 
