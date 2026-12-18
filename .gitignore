@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.secrets/
+.wrangler/
+.dev.log
+desktop/target/
+screenshot-desktop.png
+dev/realtime-worker.js
+.freebuff/

@@ -1,0 +1,16 @@
+[package]
+name = "orbit"
+version = "0.9.0"
+edition = "2021"
+description = "Orbit — your circle, one tap away"
+
+[dependencies]
+wry = "0.53"
+tao = "0.34"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

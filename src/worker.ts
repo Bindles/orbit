@@ -1,0 +1,1672 @@
+// Orbit — Cloudflare Worker API.
+// One circle of up to six people. D1 for history, R2 for media, managed
+// realtime for live delivery, Web Push for the home screen.
+
+import { sendPush, vapidPublicKey, type PushSub } from './push'
+import { THUMB_WIDTHS, makeThumbnails, storeThumbs, thumbKey } from './thumbs'
+
+
+type Env = {
+  DB: D1Database
+  FILES: R2Bucket
+  REALTIME: DurableObjectNamespace
+  ASSETS: Fetcher
+  APP_ORIGIN?: string
+  APP_SECRET?: string
+  OPENAI_API_KEY?: string
+  VAPID_JWK?: string
+  VAPID_SUBJECT?: string
+  TONE_MODEL?: string
+}
+
+const enc = new TextEncoder()
+const CAPACITY = 6
+const HUES = [18, 340, 265, 158, 42, 205]
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+// Crockford base32: no I, L, O or U, so a key read aloud or from paper is
+// unambiguous. Sixteen characters is 80 bits.
+const SIGN_IN_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const SIGN_IN_KEY_LENGTH = 16
+const SESSION_TTL = 365 * 86400000
+const MAX_UPLOAD = 12 * 1024 * 1024
+const MAX_TEXT = 4000
+const EDIT_WINDOW = 15 * 60 * 1000
+const KINDS = new Set(['text', 'pulse', 'voice', 'photo', 'system', 'ask', 'spark'])
+const REACTIONS = new Set(['❤️', '😂', '👍', '😮', '🙏'])
+const STATES = new Set(['here', 'busy', 'away', 'sleep'])
+// A shared spot is a neighbourhood, not a doorstep: roughly 100 m, and it goes
+// stale on its own so "where are you" only ever means "right now".
+const PLACE_TTL = 30 * 60 * 1000
+const MEDIA_TYPES = /^(image\/(jpeg|png|webp|gif|avif|heic)|audio\/(webm|mp4|x-m4a|mpeg|ogg|wav|aac))$/i
+
+/* ------------------------------------------------------------------ */
+/* responses                                                          */
+/* ------------------------------------------------------------------ */
+
+const json = (value: unknown, status = 200): Response =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  })
+
+const fail = (error: string, status = 400): Response => json({ error }, status)
+
+/* ------------------------------------------------------------------ */
+/* small utilities                                                    */
+/* ------------------------------------------------------------------ */
+
+const rand = (n: number): Uint8Array => crypto.getRandomValues(new Uint8Array(n))
+
+const hex = (bytes: Uint8Array): string => {
+  let s = ''
+  for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, '0')
+  return s
+}
+
+const b64u = (bytes: Uint8Array): string => {
+  let s = ''
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i])
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+async function sha256hex(value: string): Promise<string> {
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(value))))
+}
+
+function newCode(): string {
+  let s = ''
+  const bytes = rand(7)
+  for (let i = 0; i < 7; i++) s += ALPHABET[bytes[i] % ALPHABET.length]
+  return s
+}
+
+function normaliseCode(raw: unknown): string {
+  return String(raw ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+}
+
+function newSignInKey(): string {
+  const bytes = rand(SIGN_IN_KEY_LENGTH)
+  let s = ''
+  for (let i = 0; i < SIGN_IN_KEY_LENGTH; i++) s += SIGN_IN_ALPHABET[bytes[i] % SIGN_IN_ALPHABET.length]
+  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12)}`
+}
+
+function normaliseSignInKey(raw: unknown): string {
+  return String(raw ?? '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .replace(/[IL]/g, '1')
+    .replace(/O/g, '0')
+}
+
+const signInKeyHash = (key: string): Promise<string> => sha256hex(`orbit-sign-in:${normaliseSignInKey(key)}`)
+
+type IssuedAuth = {
+  token: string
+  signInKey: string
+  tokenHash: string
+  anchor: string
+  keyHash: string
+}
+
+async function issueAuth(): Promise<IssuedAuth> {
+  const token = b64u(rand(32))
+  const signInKey = newSignInKey()
+  return {
+    token,
+    signInKey,
+    tokenHash: await sha256hex(token),
+    // members.token_hash is only a legacy anchor now. Sessions own the token,
+    // so one person can stay signed in on more than one device.
+    anchor: await sha256hex(b64u(rand(32))),
+    keyHash: await signInKeyHash(signInKey),
+  }
+}
+
+// One owner for the member row and its first session, shared by create and join.
+function memberRows(
+  env: Env,
+  input: { id: string; circleId: string; name: string; hue: number; now: number; auth: IssuedAuth },
+) {
+  return [
+    env.DB.prepare(
+      'INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq, recovery_hash) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+    ).bind(input.id, input.circleId, input.name, input.hue, input.auth.anchor, input.now, input.auth.keyHash),
+    env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)').bind(
+      input.auth.tokenHash,
+      input.id,
+      input.now,
+    ),
+  ]
+}
+
+const siteOrigin = (req: Request, env: Env): string =>
+  (env.APP_ORIGIN || new URL(req.url).origin).replace(/\/+$/, '')
+
+function clientIp(req: Request): string {
+  return (
+    req.headers.get('cf-connecting-ip') ||
+    req.headers.get('x-forwarded-for')?.split(',')[0].trim() ||
+    'local'
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* HTTP security                                                      */
+/* ------------------------------------------------------------------ */
+
+function secure(res: Response): Response {
+  const headers = new Headers(res.headers)
+  headers.set('x-content-type-options', 'nosniff')
+  headers.set('referrer-policy', 'same-origin')
+  headers.set('x-frame-options', 'SAMEORIGIN')
+  headers.set('permissions-policy', 'microphone=(self), camera=(self), geolocation=()')
+  return new Response(res.body, { status: res.status, headers })
+}
+
+function sameOrigin(req: Request, env: Env): boolean {
+  const origin = req.headers.get('origin')
+  if (!origin) return false
+  return origin.replace(/\/+$/, '') === siteOrigin(req, env)
+}
+
+/* ------------------------------------------------------------------ */
+/* schema                                                             */
+/* ------------------------------------------------------------------ */
+
+let booted: Promise<void> | null = null
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS circles (
+     id TEXT PRIMARY KEY,
+     code TEXT NOT NULL UNIQUE,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS members (
+     id TEXT PRIMARY KEY,
+     circle_id TEXT NOT NULL,
+     name TEXT NOT NULL,
+     hue INTEGER NOT NULL,
+     token_hash TEXT NOT NULL UNIQUE,
+     created_at INTEGER NOT NULL,
+     last_read_seq INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS members_circle ON members(circle_id)`,
+  `CREATE TABLE IF NOT EXISTS messages (
+     id TEXT PRIMARY KEY,
+     circle_id TEXT NOT NULL,
+     seq INTEGER NOT NULL,
+     member_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     body TEXT,
+     media_key TEXT,
+     meta TEXT,
+     client_id TEXT,
+     created_at INTEGER NOT NULL,
+     edited_at INTEGER,
+     deleted INTEGER NOT NULL DEFAULT 0,
+     pinned INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS messages_circle_seq ON messages(circle_id, seq)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS messages_client ON messages(circle_id, client_id)`,
+  `CREATE TABLE IF NOT EXISTS moments (
+     id TEXT PRIMARY KEY,
+     circle_id TEXT NOT NULL,
+     title TEXT NOT NULL,
+     at INTEGER,
+     kind TEXT NOT NULL DEFAULT 'moment',
+     created_by TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     done INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS moments_circle ON moments(circle_id, at)`,
+  `CREATE TABLE IF NOT EXISTS subs (
+     endpoint TEXT PRIMARY KEY,
+     member_id TEXT NOT NULL,
+     circle_id TEXT NOT NULL,
+     data TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS subs_circle ON subs(circle_id)`,
+  `CREATE TABLE IF NOT EXISTS attempts (
+     k TEXT PRIMARY KEY,
+     n INTEGER NOT NULL,
+     reset_at INTEGER NOT NULL
+   )`,
+  // One row per signed-in device. The raw token is never stored.
+  `CREATE TABLE IF NOT EXISTS sessions (
+     token_hash TEXT PRIMARY KEY,
+     member_id TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS sessions_member ON sessions(member_id)`,
+]
+
+// Columns added after the first release. D1 has no ADD COLUMN IF NOT EXISTS, so
+// each one is applied once and a duplicate-column error is the success case.
+const ALTERS = [
+  'ALTER TABLE members ADD COLUMN state TEXT',
+  'ALTER TABLE members ADD COLUMN state_at INTEGER',
+  'ALTER TABLE members ADD COLUMN place_lat REAL',
+  'ALTER TABLE members ADD COLUMN place_lng REAL',
+  'ALTER TABLE members ADD COLUMN place_acc REAL',
+  'ALTER TABLE members ADD COLUMN place_at INTEGER',
+  'ALTER TABLE members ADD COLUMN place_label TEXT',
+  'ALTER TABLE members ADD COLUMN phone TEXT',
+  'ALTER TABLE members ADD COLUMN note TEXT',
+  'ALTER TABLE members ADD COLUMN recovery_hash TEXT',
+]
+
+function boot(env: Env): Promise<void> {
+  if (!booted) {
+    booted = (async () => {
+      await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)))
+      for (const sql of ALTERS) {
+        try {
+          await env.DB.prepare(sql).run()
+        } catch {
+          /* column already exists */
+        }
+      }
+      await env.DB.batch([
+        env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS members_recovery ON members(recovery_hash)'),
+        // Tokens issued before sessions existed still work: give each one a
+        // session row once. A signed-out or rotated legacy token is moved off
+        // members.token_hash, so this can never bring it back.
+        env.DB.prepare(
+          'INSERT OR IGNORE INTO sessions (token_hash, member_id, created_at) SELECT token_hash, id, created_at FROM members m WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.member_id = m.id)',
+        ),
+        env.DB.prepare('DELETE FROM sessions WHERE created_at < ?').bind(Date.now() - SESSION_TTL),
+      ])
+    })().catch((e) => {
+      booted = null
+      throw e
+    })
+  }
+  return booted
+}
+
+/* ------------------------------------------------------------------ */
+/* rate limiting                                                      */
+/* ------------------------------------------------------------------ */
+
+async function allow(env: Env, key: string, max: number, windowMs: number): Promise<boolean> {
+  const now = Date.now()
+  const row = await env.DB.prepare('SELECT n, reset_at FROM attempts WHERE k = ?')
+    .bind(key)
+    .first<{ n: number; reset_at: number }>()
+  if (!row || row.reset_at <= now) {
+    await env.DB.prepare(
+      'INSERT INTO attempts (k, n, reset_at) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET n = 1, reset_at = excluded.reset_at',
+    )
+      .bind(key, now + windowMs)
+      .run()
+    return true
+  }
+  if (row.n >= max) return false
+  await env.DB.prepare('UPDATE attempts SET n = n + 1 WHERE k = ?').bind(key).run()
+  return true
+}
+
+/* ------------------------------------------------------------------ */
+/* signing (media URLs)                                               */
+/* ------------------------------------------------------------------ */
+
+const keyCache = new Map<string, CryptoKey>()
+
+async function hmacKey(env: Env, origin: string): Promise<CryptoKey> {
+  // No derived fallback: a missing secret must fail loudly, not quietly sign
+  // media URLs with a key anyone can compute from the public origin.
+  const secret = env.APP_SECRET
+  if (!secret) throw new Error(`APP_SECRET is not configured (origin ${origin})`)
+  const cached = keyCache.get(secret)
+  if (cached) return cached
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  keyCache.set(secret, key)
+  return key
+}
+
+async function mediaSignature(env: Env, origin: string, circleId: string, exp: number): Promise<string> {
+  const key = await hmacKey(env, origin)
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(`media:${circleId}:${exp}`))
+  return b64u(new Uint8Array(sig).slice(0, 16))
+}
+
+const MEDIA_TTL = 7 * 24 * 3600 * 1000
+
+async function mediaUrl(env: Env, origin: string, key: string | null): Promise<string | null> {
+  if (!key) return null
+  const parts = key.split('/')
+  if (parts.length < 3) return null
+  const circleId = parts[1]
+  // Signing with Date.now() + TTL gave every response a new URL, so the
+  // private, immutable caches never hit after a relaunch. Expire at the end of
+  // the current week instead: every response in the same week produces the same
+  // URL, and a reopened app reuses the cached photo and thumbnail bytes.
+  const exp = Math.ceil((Date.now() + 1) / MEDIA_TTL) * MEDIA_TTL
+  const sig = await mediaSignature(env, origin, circleId, exp)
+  return `/api/m/${key}?e=${exp}&s=${sig}`
+}
+
+/* ------------------------------------------------------------------ */
+/* realtime                                                           */
+/* ------------------------------------------------------------------ */
+
+const roomFor = (circleId: string): string => `circle:${circleId}`
+
+function hub(env: Env): DurableObjectStub {
+  return env.REALTIME.get(env.REALTIME.idFromName('hub'))
+}
+
+async function publish(env: Env, circleId: string, event: string, data: unknown): Promise<void> {
+  const send = () =>
+    hub(env).fetch(
+      new Request('https://realtime/publish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ room: roomFor(circleId), event, data }),
+      }),
+    )
+  try {
+    const first = await send()
+    // A burst of writes can exhaust the helper's short publish bucket. One
+    // paced retry keeps a departure or member update from silently vanishing;
+    // if it still refuses, history remains the source of truth.
+    if (first.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      await send()
+    }
+  } catch {
+    // Realtime is best-effort: history is the source of truth.
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* models                                                             */
+/* ------------------------------------------------------------------ */
+
+type MemberRow = {
+  id: string
+  circle_id: string
+  name: string
+  hue: number
+  token_hash: string
+  created_at: number
+  last_read_seq: number
+  phone?: string | null
+  state?: string | null
+  state_at?: number | null
+  place_lat?: number | null
+  place_lng?: number | null
+  place_acc?: number | null
+  place_at?: number | null
+  place_label?: string | null
+  note?: string | null
+  recovery_hash?: string | null
+}
+
+type MessageRow = {
+  id: string
+  circle_id: string
+  seq: number
+  member_id: string
+  kind: string
+  body: string | null
+  media_key: string | null
+  meta: string | null
+  client_id: string | null
+  created_at: number
+  edited_at: number | null
+  deleted: number
+  pinned: number
+}
+
+type MemberOut = {
+  id: string
+  name: string
+  hue: number
+  joinedAt: number
+  lastReadSeq: number
+  phone: string | null
+  note: string | null
+  state: string | null
+  stateAt: number
+  place: { lat: number; lng: number; acc: number; at: number; label: string | null } | null
+  hasPlace?: boolean
+  hasKey?: boolean
+}
+
+const memberOut = (m: MemberRow): MemberOut => {
+  const fresh = !!m.place_at && Date.now() - m.place_at < PLACE_TTL
+  return {
+    id: m.id,
+    name: m.name,
+    hue: m.hue,
+    joinedAt: m.created_at,
+    lastReadSeq: m.last_read_seq || 0,
+    phone: m.phone || null,
+    note: m.note || null,
+    state: m.state && STATES.has(m.state) ? m.state : null,
+    stateAt: m.state_at || 0,
+    place:
+      fresh && m.place_lat != null && m.place_lng != null
+        ? {
+            lat: m.place_lat,
+            lng: m.place_lng,
+            acc: m.place_acc || 0,
+            at: m.place_at || 0,
+            label: m.place_label || null,
+          }
+        : null,
+  }
+}
+
+// Key presence belongs to the signed-in member only; it is not part of another
+// member's profile or a room event.
+const selfOut = (m: MemberRow): MemberOut => ({ ...memberOut(m), hasKey: !!m.recovery_hash })
+
+// "Where are you" is reciprocal: you see other people's spots only while you
+// share your own. Everyone always sees their own.
+function withPlaces(viewer: MemberRow, rows: MemberRow[]) {
+  const sharing = !!viewer.place_at && Date.now() - viewer.place_at < PLACE_TTL
+  return rows.map((row) => {
+    const out = memberOut(row)
+    // hasPlace survives redaction: knowing that someone is sharing is not the
+    // same as knowing where they are.
+    out.hasPlace = !!out.place
+    if (!sharing && row.id !== viewer.id) out.place = null
+    return out
+  })
+}
+
+// Realtime frames go to the whole room, so they carry a flag instead of
+// coordinates; clients that are sharing refetch the list behind the same rule.
+function memberEvent(m: MemberRow) {
+  const out = memberOut(m)
+  const hasPlace = !!out.place
+  return { ...out, place: null, hasPlace }
+}
+
+async function messageOut(env: Env, origin: string, row: MessageRow) {
+  let meta: Record<string, unknown> = {}
+  if (row.meta) {
+    try {
+      meta = JSON.parse(row.meta)
+    } catch {
+      meta = {}
+    }
+  }
+  return {
+    id: row.id,
+    seq: row.seq,
+    memberId: row.member_id,
+    kind: row.kind,
+    body: row.deleted ? null : row.body,
+    mediaUrl: row.deleted ? null : await mediaUrl(env, origin, row.media_key),
+    meta,
+    clientId: row.client_id,
+    createdAt: row.created_at,
+    editedAt: row.edited_at,
+    deleted: !!row.deleted,
+    pinned: !!row.pinned,
+  }
+}
+
+function cookieValue(req: Request, name: string): string {
+  const raw = req.headers.get('cookie') || ''
+  for (const part of raw.split(';')) {
+    const cut = part.indexOf('=')
+    if (cut < 0) continue
+    if (part.slice(0, cut).trim() !== name) continue
+    try {
+      return decodeURIComponent(part.slice(cut + 1).trim())
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
+function requestToken(req: Request): string {
+  const header = req.headers.get('authorization') || ''
+  if (header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim()
+    if (token) return token
+  }
+  return cookieValue(req, 'orbit_session')
+}
+
+async function auth(req: Request, env: Env): Promise<MemberRow | null> {
+  const token = requestToken(req)
+  if (token.length < 40 || token.length > 128) return null
+  const hash = await sha256hex(token)
+  const member = await env.DB.prepare(
+    'SELECT m.*, s.created_at AS session_at FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ?',
+  )
+    .bind(hash)
+    .first<MemberRow & { session_at: number }>()
+  if (!member) return null
+  if (member.session_at < Date.now() - SESSION_TTL) {
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run()
+    return null
+  }
+  return member
+}
+
+function sessionCookie(req: Request, env: Env, token: string, maxAge: number): string {
+  const secure = siteOrigin(req, env).startsWith('https://') ? '; Secure' : ''
+  return `orbit_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`
+}
+
+function withCookie(res: Response, cookie: string): Response {
+  const headers = new Headers(res.headers)
+  headers.append('set-cookie', cookie)
+  return new Response(res.body, { status: res.status, headers })
+}
+
+async function loadCircle(env: Env, circleId: string) {
+  return env.DB.prepare('SELECT * FROM circles WHERE id = ?').bind(circleId).first<{
+    id: string
+    code: string
+    name: string
+    created_at: number
+  }>()
+}
+
+async function loadMembers(env: Env, circleId: string): Promise<MemberRow[]> {
+  const rows = await env.DB.prepare('SELECT * FROM members WHERE circle_id = ? ORDER BY created_at ASC')
+    .bind(circleId)
+    .all<MemberRow>()
+  return rows.results || []
+}
+
+/* ------------------------------------------------------------------ */
+/* push fan-out                                                       */
+/* ------------------------------------------------------------------ */
+
+function pushCopy(msg: { kind: string; body: string | null; meta: Record<string, unknown> }, author: string) {
+  if (msg.kind === 'ask') {
+    return { title: `${author} is asking`, body: 'Where are you? Tap to share your spot.' }
+  }
+  if (msg.kind === 'spark') {
+    return { title: `${author} sparked something`, body: String(msg.body || 'A little prompt for the circle.').slice(0, 140) }
+  }
+  const preview =
+    msg.kind === 'pulse'
+      ? String(msg.meta?.label || msg.body || 'sent a signal')
+      : msg.kind === 'voice'
+        ? 'Voice note'
+        : msg.kind === 'photo'
+          ? 'Photo'
+          : String(msg.body || '').slice(0, 140)
+  return { title: author, body: preview }
+}
+
+async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exceptMember: string, msg: any, author: string) {
+  if (!env.VAPID_JWK) return
+  const rows = await env.DB.prepare(
+    'SELECT member_id, endpoint, data FROM subs WHERE circle_id = ? AND member_id != ?',
+  )
+    .bind(circleId, exceptMember)
+    .all<{ member_id: string; endpoint: string; data: string }>()
+  let subs = rows.results || []
+  // Being asked or dared directly is not news to the other four people.
+  const direct =
+    (msg.kind === 'ask' || msg.kind === 'spark') && msg.meta && typeof msg.meta.to === 'string'
+      ? msg.meta.to
+      : ''
+  if (direct) subs = subs.filter((row) => row.member_id === direct)
+  if (subs.length === 0) return
+  const { title, body } = pushCopy(msg, author)
+  const payload = {
+    title,
+    body,
+    tag: `orbit-${circleId}`,
+    url: msg.kind === 'ask' ? '/?where=1' : '/',
+    seq: msg.seq,
+    kind: msg.kind,
+    urgent: msg.kind === 'ask',
+  }
+  ctx.waitUntil(
+    (async () => {
+      for (const row of subs) {
+        let parsed: PushSub
+        try {
+          parsed = JSON.parse(row.data)
+        } catch {
+          continue
+        }
+        const result = await sendPush(env, parsed, payload)
+        if (result === 'gone') {
+          await env.DB.prepare('DELETE FROM subs WHERE endpoint = ?').bind(row.endpoint).run()
+        }
+      }
+    })(),
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* API                                                                */
+/* ------------------------------------------------------------------ */
+
+// R2 and Response want an ArrayBuffer in the Workers lib; Photon returns a
+// Uint8Array, so copy it into a plain buffer at the boundary.
+const thumbBody = (data: Uint8Array): ArrayBuffer => new Uint8Array(data).buffer
+
+function thumbHeaders(type: string, length: number, source: string, width: number): Headers {
+  const headers = new Headers()
+  headers.set('content-type', type)
+  headers.set('cache-control', 'private, max-age=604800, immutable')
+  headers.set('content-length', String(length))
+  headers.set('x-content-type-options', 'nosniff')
+  headers.set('x-thumb', source)
+  headers.set('x-thumb-width', String(width))
+  return headers
+}
+
+function thumbResponse(object: R2ObjectBody, source: string, width: number): Response {
+  return new Response(object.body, {
+    status: 200,
+    headers: thumbHeaders(object.httpMetadata?.contentType || 'image/jpeg', object.size, source, width),
+  })
+}
+
+async function checkMedia(
+  env: Env,
+  origin: string,
+  key: string,
+  exp: number,
+  sig: string,
+): Promise<Response | null> {
+  if (!key || !exp || exp < Date.now()) return fail('expired', 403)
+  const parts = key.split('/')
+  if (parts.length < 3 || parts[0] !== 'm') return fail('not_found', 404)
+  const expected = await mediaSignature(env, origin, parts[1], exp)
+  if (expected !== sig) return fail('forbidden', 403)
+  return null
+}
+
+async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const path = url.pathname
+  const method = req.method
+  const origin = siteOrigin(req, env)
+
+  if (method === 'GET' && path === '/api/health') {
+    return json({ ok: true, service: 'orbit', time: Date.now() })
+  }
+
+  if (method === 'GET' && path === '/api/config') {
+    return json({
+      pushKey: vapidPublicKey(env.VAPID_JWK),
+      ai: !!env.OPENAI_API_KEY,
+      capacity: CAPACITY,
+      name: 'Orbit',
+    })
+  }
+
+  /* ---- signed media (no bearer token: the URL is the capability) ---- */
+  if (method === 'GET' && path.startsWith('/api/m/')) {
+    const key = path.slice('/api/m/'.length)
+    const exp = Number(url.searchParams.get('e') || 0)
+    const sig = url.searchParams.get('s') || ''
+    const checked = await checkMedia(env, origin, key, exp, sig)
+    if (checked) return checked
+
+    const range = req.headers.get('range')
+    let object: R2ObjectBody | null
+    try {
+      object = await env.FILES.get(key, range ? { range: req.headers } : undefined)
+    } catch {
+      return fail('not_found', 404)
+    }
+    if (!object) return fail('not_found', 404)
+
+    const headers = new Headers()
+    headers.set('content-type', object.httpMetadata?.contentType || 'application/octet-stream')
+    headers.set('cache-control', 'private, max-age=604800, immutable')
+    headers.set('accept-ranges', 'bytes')
+    headers.set('x-content-type-options', 'nosniff')
+    if (range && object.range) {
+      const start = object.range.offset
+      const length = object.range.length
+      headers.set('content-range', `bytes ${start}-${start + length - 1}/${object.size}`)
+      headers.set('content-length', String(length))
+      return new Response(object.body, { status: 206, headers })
+    }
+    headers.set('content-length', String(object.size))
+    return new Response(object.body, { status: 200, headers })
+  }
+
+  /* ---- signed, server-generated thumbnails (same capability as media) ---- */
+  if (method === 'GET' && path.startsWith('/api/t/')) {
+    const key = path.slice('/api/t/'.length)
+    const exp = Number(url.searchParams.get('e') || 0)
+    const sig = url.searchParams.get('s') || ''
+    const checked = await checkMedia(env, origin, key, exp, sig)
+    if (checked) return checked
+
+    const requested = Number(url.searchParams.get('w') || 0)
+    const width = THUMB_WIDTHS.find((w) => w === requested)
+    if (!width) return fail('invalid_width', 400)
+
+    // New uploads already have every size. An older photo generates them on
+    // its first view, so every photo in the stream can use the small source.
+    const cached = await env.FILES.get(thumbKey(key, width))
+    if (cached) return thumbResponse(cached, 'cached', width)
+
+    const full = await env.FILES.get(key)
+    if (!full) return fail('not_found', 404)
+    const bytes = new Uint8Array(await full.arrayBuffer())
+    const thumbs = makeThumbnails(bytes)
+    if (thumbs) {
+      // Serving the thumbnail matters more than caching it; a failed write
+      // still lets this view succeed, and the next request retries.
+      try {
+        await storeThumbs(env.FILES, key, thumbs)
+      } catch {
+        /* serve from memory */
+      }
+      const data = thumbs.get(width)
+      if (data) {
+        return new Response(thumbBody(data), {
+          status: 200,
+          headers: thumbHeaders('image/jpeg', data.byteLength, 'generated', width),
+        })
+      }
+    }
+
+    // Small or undecodable sources (a tiny PNG, AVIF, HEIC) keep working by
+    // falling back to the full image rather than showing a broken candidate.
+    const original = await env.FILES.get(key)
+    if (!original) return fail('not_found', 404)
+    return thumbResponse(original, 'original', width)
+  }
+
+  /* ---- creating and joining a circle (no session yet) ---- */
+  if (method === 'POST' && path === '/api/circle') {
+    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
+    const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
+    if (!(await allow(env, `new:${ip}`, 8, 3600_000))) return fail('rate_limited', 429)
+
+    const body = (await req.json().catch(() => null)) as any
+    const name = cleanName(body?.name)
+    const circleName = cleanCircleName(body?.circleName)
+    if (!name) return fail('invalid_name')
+    if (!circleName) return fail('invalid_circle_name')
+
+    const circleId = `c_${hex(rand(9))}`
+    let code = newCode()
+    for (let i = 0; i < 4; i++) {
+      const clash = await env.DB.prepare('SELECT id FROM circles WHERE code = ?').bind(code).first()
+      if (!clash) break
+      code = newCode()
+    }
+    const memberId = `u_${hex(rand(9))}`
+    const auth = await issueAuth()
+    const now = Date.now()
+
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO circles (id, code, name, created_at) VALUES (?, ?, ?, ?)').bind(
+        circleId,
+        code,
+        circleName,
+        now,
+      ),
+      ...memberRows(env, { id: memberId, circleId, name, hue: HUES[0], now, auth }),
+      env.DB.prepare(
+        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)',
+      ).bind(`s_${hex(rand(8))}`, circleId, memberId, 'system', `${name} started the orbit`, now),
+    ])
+
+    const member = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(memberId).first<MemberRow>()
+    return withCookie(
+      json({
+        token: auth.token,
+        signInKey: auth.signInKey,
+        me: selfOut(member!),
+        circle: { id: circleId, name: circleName, code, createdAt: now },
+        members: [memberOut(member!)],
+      }),
+      sessionCookie(req, env, auth.token, 31536000),
+    )
+  }
+
+  if (method === 'POST' && path === '/api/join') {
+    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
+    const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
+    if (!(await allow(env, `join:${ip}`, 12, 600_000))) return fail('rate_limited', 429)
+
+    const body = (await req.json().catch(() => null)) as any
+    const name = cleanName(body?.name)
+    const code = normaliseCode(body?.code)
+    if (!name) return fail('invalid_name')
+    if (code.length !== 7) return fail('invalid_code')
+
+    const circle = await env.DB.prepare('SELECT * FROM circles WHERE code = ?')
+      .bind(code)
+      .first<{ id: string; code: string; name: string; created_at: number }>()
+    if (!circle) return fail('invalid_code', 404)
+
+    const members = await loadMembers(env, circle.id)
+    if (members.length >= CAPACITY) return fail('circle_full', 409)
+    if (members.some((m) => m.name.toLowerCase() === name.toLowerCase())) return fail('name_taken', 409)
+
+    const memberId = `u_${hex(rand(9))}`
+    const auth = await issueAuth()
+    const now = Date.now()
+    const hue = HUES[members.length % HUES.length]
+
+    const systemId = `s_${hex(rand(8))}`
+    await env.DB.batch([
+      ...memberRows(env, { id: memberId, circleId: circle.id, name, hue, now, auth }),
+      env.DB.prepare(
+        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ?',
+      ).bind(systemId, circle.id, memberId, 'system', `${name} joined the orbit`, now, circle.id),
+    ])
+
+    const fresh = await loadMembers(env, circle.id)
+    const member = fresh.find((m) => m.id === memberId)!
+    // Publish the real row so every join has its own id and sequence; a shared
+    // placeholder id would make each new join overwrite the previous one.
+    const joined = await env.DB.prepare('SELECT * FROM messages WHERE id = ?')
+      .bind(systemId)
+      .first<MessageRow>()
+    await publish(env, circle.id, 'member', { action: 'join', member: memberEvent(member) })
+    if (joined) await publish(env, circle.id, 'msg', { message: await messageOut(env, origin, joined) })
+
+    return withCookie(
+      json({
+        token: auth.token,
+        signInKey: auth.signInKey,
+        me: selfOut(member),
+        circle,
+        members: withPlaces(member, fresh),
+      }),
+      sessionCookie(req, env, auth.token, 31536000),
+    )
+  }
+
+  if (method === 'POST' && path === '/api/signin') {
+    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
+    const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
+    if (!(await allow(env, `signin:${ip}`, 20, 600_000))) return fail('rate_limited', 429)
+
+    const body = (await req.json().catch(() => null)) as any
+    const key = normaliseSignInKey(body?.key)
+    if (key.length !== SIGN_IN_KEY_LENGTH) return fail('invalid_key', 401)
+    const found = await env.DB.prepare('SELECT * FROM members WHERE recovery_hash = ?')
+      .bind(await signInKeyHash(key))
+      .first<MemberRow>()
+    if (!found) return fail('invalid_key', 401)
+    const joinedCircle = await loadCircle(env, found.circle_id)
+    if (!joinedCircle) return fail('invalid_key', 401)
+
+    const token = b64u(rand(32))
+    const now = Date.now()
+    await env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)')
+      .bind(await sha256hex(token), found.id, now)
+      .run()
+    const everyone = await loadMembers(env, joinedCircle.id)
+
+    return withCookie(
+      json({
+        token,
+        me: selfOut(found),
+        circle: { id: joinedCircle.id, name: joinedCircle.name, code: joinedCircle.code, createdAt: joinedCircle.created_at },
+        members: withPlaces(found, everyone),
+      }),
+      sessionCookie(req, env, token, 31536000),
+    )
+  }
+
+  /* ---- everything below needs a session ---- */
+  const member = await auth(req, env)
+  if (!member) return fail('unauthorized', 401)
+
+  const circle = await loadCircle(env, member.circle_id)
+  if (!circle) return fail('unauthorized', 401)
+
+  const mutate = method !== 'GET' && method !== 'HEAD'
+  if (mutate && !sameOrigin(req, env)) return fail('origin_denied', 403)
+
+  // The installed mini can lose localStorage while Safari's cookie jar survives
+  // Add to Home Screen. Keep this cookie HttpOnly; the API accepts either the
+  // bearer token (full app) or this copied cookie (home-screen surface).
+  if (path === '/api/session/cookie') {
+    if (method === 'POST') {
+      const token = requestToken(req)
+      if (!token) return fail('unauthorized', 401)
+      // The cookie is renewed for a year; slide the session to match so the
+      // mini never holds a fresh cookie for an expired row.
+      await env.DB.prepare('UPDATE sessions SET created_at = ? WHERE token_hash = ?')
+        .bind(Date.now(), await sha256hex(token))
+        .run()
+      return withCookie(json({ ok: true }), sessionCookie(req, env, token, 31536000))
+    }
+    if (method === 'DELETE') {
+      // Signing out now revokes the token on the server, not only in this tab.
+      const tokenHash = await sha256hex(requestToken(req))
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash),
+        env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND token_hash = ?').bind(
+          await sha256hex(b64u(rand(32))),
+          member.id,
+          tokenHash,
+        ),
+      ])
+      return withCookie(json({ ok: true }), sessionCookie(req, env, '', 0))
+    }
+    return fail('method_not_allowed', 405)
+  }
+
+  if (path === '/api/me' && method === 'GET') {
+    const members = await loadMembers(env, circle.id)
+    return json({
+      me: selfOut(member),
+      circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+      members: withPlaces(member, members),
+    })
+  }
+
+  // One request for everything the first screen needs. Four sequential round
+  // trips on a phone network was the largest avoidable delay in the app.
+  if (path === '/api/boot' && method === 'GET') {
+    // A missing parameter is not "zero": absent or blank means the default.
+    const raw = url.searchParams.get('limit')
+    const asked = raw === null || raw.trim() === '' ? NaN : Number(raw)
+    const limit = Number.isFinite(asked) ? Math.min(120, Math.max(10, Math.trunc(asked))) : 60
+    const parts = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM members WHERE circle_id = ? ORDER BY created_at ASC').bind(circle.id),
+      env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? ORDER BY seq DESC LIMIT ?').bind(circle.id, limit),
+      env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? AND pinned = 1 AND deleted = 0 LIMIT 1').bind(circle.id),
+      env.DB.prepare(
+        'SELECT * FROM moments WHERE circle_id = ? AND done = 0 ORDER BY at IS NULL, at ASC, created_at ASC LIMIT 40',
+      ).bind(circle.id),
+      // Play needs truth beyond the current transcript page: how much has
+      // happened in total, whether today's spark already exists elsewhere in
+      // history, and a few real old lines for Throwback.
+      env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN kind != 'system' THEN 1 ELSE 0 END), 0) AS messages,
+           COALESCE(SUM(CASE WHEN kind = 'photo' THEN 1 ELSE 0 END), 0) AS photos
+         FROM messages WHERE circle_id = ? AND deleted = 0`,
+      ).bind(circle.id),
+      env.DB.prepare(
+        "SELECT id, created_at FROM messages WHERE circle_id = ? AND kind = 'spark' AND deleted = 0 ORDER BY created_at DESC LIMIT 20",
+      ).bind(circle.id),
+      env.DB.prepare(
+        "SELECT * FROM messages WHERE circle_id = ? AND deleted = 0 AND kind IN ('text','pulse','spark') AND created_at < ? ORDER BY RANDOM() LIMIT 6",
+      ).bind(circle.id, Date.now() - 3 * 86400000),
+    ])
+    const memberRows = (parts[0].results || []) as MemberRow[]
+    const rows = ((parts[1].results || []) as MessageRow[]).slice().reverse()
+    const pinnedRow = ((parts[2].results || []) as MessageRow[])[0]
+    const momentRows = (parts[3].results || []) as any[]
+    const countRow = ((parts[4].results || []) as any[])[0] || {}
+    const sparkRows = (parts[5].results || []) as Array<{ id: string; created_at: number }>
+    const memoryRows = (parts[6].results || []) as MessageRow[]
+    return json({
+      me: selfOut(member),
+      circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+      members: withPlaces(member, memberRows),
+      messages: await Promise.all(rows.map((r) => messageOut(env, origin, r))),
+      pinned: pinnedRow ? await messageOut(env, origin, pinnedRow) : null,
+      moments: momentRows.map((m) => ({
+        id: m.id,
+        title: m.title,
+        at: m.at,
+        kind: m.kind,
+        createdBy: m.created_by,
+        createdAt: m.created_at,
+      })),
+      counts: { messages: Number(countRow.messages) || 0, photos: Number(countRow.photos) || 0 },
+      sparks: sparkRows.map((r) => ({ id: r.id, createdAt: r.created_at })),
+      memories: await Promise.all(memoryRows.map((r) => messageOut(env, origin, r))),
+      config: {
+        pushKey: vapidPublicKey(env.VAPID_JWK),
+        ai: !!env.OPENAI_API_KEY,
+        capacity: CAPACITY,
+        name: 'Orbit',
+      },
+    })
+  }
+
+  if (path === '/api/me' && method === 'PATCH') {
+    const body = (await req.json().catch(() => null)) as any
+    const name = cleanName(body?.name)
+    if (!name) return fail('invalid_name')
+    const members = await loadMembers(env, circle.id)
+    if (members.some((m) => m.id !== member.id && m.name.toLowerCase() === name.toLowerCase())) {
+      return fail('name_taken', 409)
+    }
+    await env.DB.prepare('UPDATE members SET name = ? WHERE id = ?').bind(name, member.id).run()
+    // Re-read after writing: the request's auth row may predate a concurrent
+    // place or phone change, and a stale row would undo it on other clients.
+    const updated =
+      (await env.DB.prepare('SELECT * FROM members WHERE id = ?')
+        .bind(member.id)
+        .first<MemberRow>()) || { ...member, name }
+    // Frames go to the whole room: publish the redacted shape, never coords.
+    await publish(env, circle.id, 'member', { action: 'update', member: memberEvent(updated) })
+    return json({ me: selfOut(updated) })
+  }
+
+  // Your number, your choice: the circle can see it; the route can only ever
+  // touch the signed-in member's own row. Empty clears it.
+  if (path === '/api/me/phone' && method === 'PATCH') {
+    if (!(await allow(env, `phone:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    const body = (await req.json().catch(() => null)) as any
+    const phone = cleanPhone(body?.phone)
+    if (phone === null) return fail('invalid_phone')
+    await env.DB.prepare('UPDATE members SET phone = ? WHERE id = ?').bind(phone, member.id).run()
+    const updated =
+      (await env.DB.prepare('SELECT * FROM members WHERE id = ?')
+        .bind(member.id)
+        .first<MemberRow>()) || { ...member, phone }
+    await publish(env, circle.id, 'member', { action: 'update', member: memberEvent(updated) })
+    return json({ me: selfOut(updated) })
+  }
+
+  // A short, plain-text "what I'm up to" under your name. Empty clears it.
+  if (path === '/api/me/note' && method === 'PATCH') {
+    if (!(await allow(env, `note:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    const body = (await req.json().catch(() => null)) as any
+    const note = cleanNote(body?.note)
+    if (note === null) return fail('invalid_note')
+    await env.DB.prepare('UPDATE members SET note = ? WHERE id = ?').bind(note, member.id).run()
+    const updated =
+      (await env.DB.prepare('SELECT * FROM members WHERE id = ?')
+        .bind(member.id)
+        .first<MemberRow>()) || { ...member, note }
+    await publish(env, circle.id, 'member', { action: 'update', member: memberEvent(updated) })
+    return json({ me: selfOut(updated) })
+  }
+
+  // One key to return on a new device. Making a new key signs the old one out
+  // everywhere else, and invalidates the legacy anchor if it held this token.
+  if (path === '/api/me/key' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    // A tab that still thinks this member has no key must not rotate one made
+    // on another device. Replacement is a separate, explicit request.
+    if (member.recovery_hash && body?.replace !== true) return fail('key_exists', 409)
+    if (!(await allow(env, `key:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    const signInKey = newSignInKey()
+    const tokenHash = await sha256hex(requestToken(req))
+    await env.DB.batch([
+      env.DB.prepare('UPDATE members SET recovery_hash = ?, token_hash = ? WHERE id = ?').bind(
+        await signInKeyHash(signInKey),
+        await sha256hex(b64u(rand(32))),
+        member.id,
+      ),
+      env.DB.prepare('DELETE FROM sessions WHERE member_id = ? AND token_hash != ?').bind(member.id, tokenHash),
+    ])
+    return json({ signInKey })
+  }
+
+  if (path === '/api/invite' && method === 'POST') {
+    if (!(await allow(env, `invite:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    let code = newCode()
+    for (let i = 0; i < 4; i++) {
+      const clash = await env.DB.prepare('SELECT id FROM circles WHERE code = ?').bind(code).first()
+      if (!clash) break
+      code = newCode()
+    }
+    await env.DB.prepare('UPDATE circles SET code = ? WHERE id = ?').bind(code, circle.id).run()
+    return json({ code })
+  }
+
+  if (path === '/api/rt/ticket' && method === 'POST') {
+    if (!(await allow(env, `rt:${member.id}`, 40, 60_000))) return fail('rate_limited', 429)
+    try {
+      const res = await hub(env).fetch(
+        new Request('https://realtime/ticket', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            room: roomFor(circle.id),
+            userId: member.id,
+            origin,
+            publish: true,
+            presence: true,
+            ttlSeconds: 300,
+          }),
+        }),
+      )
+      if (!res.ok) return fail('realtime_unavailable', 503)
+      const ticket = (await res.json()) as { websocketUrl: string; expiresAt: number }
+      return json(ticket)
+    } catch {
+      return fail('realtime_unavailable', 503)
+    }
+  }
+
+  if (path === '/api/messages' && method === 'GET') {
+    const raw = url.searchParams.get('limit')
+    const asked = raw === null || raw.trim() === '' ? NaN : Number(raw)
+    const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 200) : 60
+    const before = Number(url.searchParams.get('before') || 0)
+    const after = Number(url.searchParams.get('after') || 0)
+
+    let rows: MessageRow[] = []
+    if (after > 0) {
+      const res = await env.DB.prepare(
+        'SELECT * FROM messages WHERE circle_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?',
+      )
+        .bind(circle.id, after, 200)
+        .all<MessageRow>()
+      rows = res.results || []
+    } else if (before > 0) {
+      const res = await env.DB.prepare(
+        'SELECT * FROM messages WHERE circle_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?',
+      )
+        .bind(circle.id, before, limit)
+        .all<MessageRow>()
+      rows = (res.results || []).reverse()
+    } else {
+      const res = await env.DB.prepare(
+        'SELECT * FROM messages WHERE circle_id = ? ORDER BY seq DESC LIMIT ?',
+      )
+        .bind(circle.id, limit)
+        .all<MessageRow>()
+      rows = (res.results || []).reverse()
+    }
+
+    const pinnedRow = await env.DB.prepare(
+      'SELECT * FROM messages WHERE circle_id = ? AND pinned = 1 AND deleted = 0 LIMIT 1',
+    )
+      .bind(circle.id)
+      .first<MessageRow>()
+
+    return json({
+      messages: await Promise.all(rows.map((r) => messageOut(env, origin, r))),
+      pinned: pinnedRow ? await messageOut(env, origin, pinnedRow) : null,
+      me: selfOut(member),
+    })
+  }
+
+  if (path === '/api/messages' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const kind = String(body?.kind || 'text')
+    if (!KINDS.has(kind) || kind === 'system') return fail('invalid_kind')
+
+    const clientId = typeof body?.clientId === 'string' ? body.clientId.slice(0, 48) : null
+    let text = typeof body?.body === 'string' ? body.body.trim() : ''
+    if ((kind === 'text' || kind === 'spark') && !text) return fail('empty')
+    if (text.length > MAX_TEXT) text = text.slice(0, MAX_TEXT)
+
+    const mediaKey = typeof body?.mediaKey === 'string' ? body.mediaKey : null
+    if ((kind === 'voice' || kind === 'photo') && !mediaKey) return fail('media_required')
+    if (mediaKey && !mediaKey.startsWith(`m/${circle.id}/`)) return fail('invalid_media')
+    if (kind === 'pulse') text = text.slice(0, 40)
+
+    const metaObj =
+      body?.meta && typeof body.meta === 'object' ? JSON.parse(JSON.stringify(body.meta)) : {}
+    if ((kind === 'ask' || kind === 'spark') && metaObj.to) {
+      const target = await env.DB.prepare('SELECT id FROM members WHERE id = ? AND circle_id = ?')
+        .bind(String(metaObj.to), circle.id)
+        .first()
+      if (!target) return fail('invalid_target')
+    }
+    const meta = JSON.stringify(metaObj).slice(0, 2000)
+
+    if (clientId) {
+      const existing = await env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? AND client_id = ?')
+        .bind(circle.id, clientId)
+        .first<MessageRow>()
+      if (existing) return json({ message: await messageOut(env, origin, existing) })
+    }
+
+    const id = `m_${hex(rand(9))}`
+    const now = Date.now()
+    try {
+      await env.DB.prepare(
+        `INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at)
+         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?
+         FROM messages WHERE circle_id = ?`,
+      )
+        .bind(id, circle.id, member.id, kind, text || null, mediaKey, meta, clientId, now, circle.id)
+        .run()
+    } catch (e) {
+      if (clientId) {
+        const existing = await env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? AND client_id = ?')
+          .bind(circle.id, clientId)
+          .first<MessageRow>()
+        if (existing) return json({ message: await messageOut(env, origin, existing) })
+      }
+      throw e
+    }
+
+    const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(id).first<MessageRow>()
+    const out = await messageOut(env, origin, row!)
+
+    await publish(env, circle.id, 'msg', { message: out })
+    await env.DB.prepare('UPDATE members SET last_read_seq = ? WHERE id = ? AND last_read_seq < ?')
+      .bind(out.seq, member.id, out.seq)
+      .run()
+    ctx.waitUntil(fanoutPush(env, ctx, circle.id, member.id, out, member.name))
+
+    return json({ message: out })
+  }
+
+  const messageMatch = path.match(/^\/api\/messages\/([A-Za-z0-9_]+)(\/[a-z]+)?$/)
+  if (messageMatch) {
+    const id = messageMatch[1]
+    const action = messageMatch[2] || ''
+    const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ? AND circle_id = ?')
+      .bind(id, circle.id)
+      .first<MessageRow>()
+    if (!row) return fail('not_found', 404)
+
+    if (action === '' && (method === 'PATCH' || method === 'PUT')) {
+      if (row.member_id !== member.id) return fail('forbidden', 403)
+      if (row.kind !== 'text' && row.kind !== 'pulse' && row.kind !== 'spark') return fail('not_editable', 409)
+      if (Date.now() - row.created_at > EDIT_WINDOW) return fail('edit_window_closed', 409)
+      const body = (await req.json().catch(() => null)) as any
+      const text = typeof body?.body === 'string' ? body.body.trim().slice(0, MAX_TEXT) : ''
+      if (!text) return fail('empty')
+      const now = Date.now()
+      await env.DB.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?').bind(text, now, id).run()
+      await publish(env, circle.id, 'msg.edit', { id, body: text, editedAt: now, seq: row.seq })
+      return json({ ok: true, body: text, editedAt: now })
+    }
+
+    if (action === '/delete' && method === 'POST') {
+      if (row.member_id !== member.id) return fail('forbidden', 403)
+      await env.DB.prepare(
+        'UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, pinned = 0 WHERE id = ?',
+      )
+        .bind(id)
+        .run()
+      if (row.media_key) {
+        ctx.waitUntil(env.FILES.delete(row.media_key).catch(() => {}))
+      }
+      await publish(env, circle.id, 'msg.del', { id, seq: row.seq })
+      return json({ ok: true })
+    }
+
+    if (action === '/answer' && method === 'POST') {
+      if (row.kind !== 'ask') return fail('not_ask', 409)
+      let meta: Record<string, any> = {}
+      try {
+        meta = row.meta ? JSON.parse(row.meta) : {}
+      } catch {
+        meta = {}
+      }
+      const to = typeof meta.to === 'string' ? meta.to : ''
+      // Only the person asked, and only when there is someone to ask.
+      if (!to) return fail('no_target', 409)
+      if (to !== member.id) return fail('forbidden', 403)
+      const body = (await req.json().catch(() => null)) as any
+      meta.answer = { by: member.id, at: Date.now(), value: body?.value === 'yes' ? 'yes' : 'no' }
+      const packed = JSON.stringify(meta).slice(0, 2000)
+      await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(packed, id).run()
+      await publish(env, circle.id, 'msg.meta', { id, meta, seq: row.seq })
+      return json({ ok: true, meta })
+    }
+
+    if (action === '/react' && method === 'POST') {
+      const body = (await req.json().catch(() => null)) as any
+      const emoji = String(body?.emoji || '')
+      if (!REACTIONS.has(emoji)) return fail('invalid_emoji')
+      let meta: Record<string, any> = {}
+      try {
+        meta = row.meta ? JSON.parse(row.meta) : {}
+      } catch {
+        meta = {}
+      }
+      const reactions: Record<string, string> =
+        meta.reactions && typeof meta.reactions === 'object' ? meta.reactions : {}
+      // One reaction per person: tapping the same one again takes it back.
+      if (reactions[member.id] === emoji) delete reactions[member.id]
+      else reactions[member.id] = emoji
+      meta.reactions = reactions
+      const packed = JSON.stringify(meta).slice(0, 2000)
+      await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(packed, id).run()
+      await publish(env, circle.id, 'msg.meta', { id, meta, seq: row.seq })
+      return json({ ok: true, meta })
+    }
+
+    if (action === '/pin' && method === 'POST') {
+      const body = (await req.json().catch(() => null)) as any
+      const pinned = body?.pinned !== false
+      await env.DB.prepare('UPDATE messages SET pinned = 0 WHERE circle_id = ?').bind(circle.id).run()
+      if (pinned) await env.DB.prepare('UPDATE messages SET pinned = 1 WHERE id = ?').bind(id).run()
+      await publish(env, circle.id, 'pin', { id: pinned ? id : null })
+      return json({ ok: true, pinned })
+    }
+  }
+
+  if (path === '/api/state' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const state = body?.state === null ? null : String(body?.state || '')
+    if (state !== null && !STATES.has(state)) return fail('invalid_state')
+    const now = Date.now()
+    await env.DB.prepare('UPDATE members SET state = ?, state_at = ? WHERE id = ?')
+      .bind(state, now, member.id)
+      .run()
+    const updated =
+      (await env.DB.prepare('SELECT * FROM members WHERE id = ?')
+        .bind(member.id)
+        .first<MemberRow>()) || { ...member, state, state_at: now }
+    await publish(env, circle.id, 'member', { action: 'state', member: memberEvent(updated) })
+    return json({ me: selfOut(updated) })
+  }
+
+  if (path === '/api/place' && method === 'POST') {
+    if (!(await allow(env, `place:${member.id}`, 180, 3600_000))) return fail('rate_limited', 429)
+    const body = (await req.json().catch(() => null)) as any
+    const lat = Number(body?.lat)
+    const lng = Number(body?.lng)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return fail('invalid_place')
+    }
+    const now = Date.now()
+    const acc = Math.max(0, Math.min(50000, Number(body?.acc) || 0))
+    const label = typeof body?.label === 'string' ? body.label.slice(0, 40) : null
+    await env.DB.prepare(
+      'UPDATE members SET place_lat = ?, place_lng = ?, place_acc = ?, place_at = ?, place_label = ? WHERE id = ?',
+    )
+      .bind(Math.round(lat * 1000) / 1000, Math.round(lng * 1000) / 1000, acc, now, label, member.id)
+      .run()
+    const fresh = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(member.id).first<MemberRow>()
+    await publish(env, circle.id, 'member', { action: 'place', member: memberEvent(fresh!) })
+    return json({ me: selfOut(fresh!) })
+  }
+
+  if (path === '/api/place' && method === 'DELETE') {
+    await env.DB.prepare(
+      'UPDATE members SET place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL WHERE id = ?',
+    )
+      .bind(member.id)
+      .run()
+    const fresh = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(member.id).first<MemberRow>()
+    await publish(env, circle.id, 'member', { action: 'place', member: memberEvent(fresh!) })
+    return json({ me: selfOut(fresh!) })
+  }
+
+  if (path === '/api/read' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const seq = Number(body?.seq || 0)
+    if (!Number.isFinite(seq) || seq <= 0) return fail('invalid_seq')
+    await env.DB.prepare('UPDATE members SET last_read_seq = ? WHERE id = ? AND last_read_seq < ?')
+      .bind(seq, member.id, seq)
+      .run()
+    await publish(env, circle.id, 'read', { memberId: member.id, seq })
+    return json({ ok: true })
+  }
+
+  if (path === '/api/media' && method === 'POST') {
+    if (!(await allow(env, `up:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
+    const declared = Number(req.headers.get('content-length') || 0)
+    if (declared > MAX_UPLOAD) return fail('too_large', 413)
+    const contentType = (req.headers.get('content-type') || '').split(';')[0].trim()
+    if (!MEDIA_TYPES.test(contentType)) return fail('unsupported_media', 415)
+    const buf = await req.arrayBuffer()
+    if (buf.byteLength === 0) return fail('empty', 400)
+    if (buf.byteLength > MAX_UPLOAD) return fail('too_large', 413)
+    const key = `m/${circle.id}/${hex(rand(16))}`
+    await env.FILES.put(key, buf, {
+      httpMetadata: { contentType, cacheControl: 'private, max-age=31536000, immutable' },
+    })
+    // Generate before returning so the first view never waits for the codec.
+    // A thumbnail failure must not cost the user the original upload.
+    if (contentType.startsWith('image/')) {
+      try {
+        const thumbs = makeThumbnails(new Uint8Array(buf))
+        if (thumbs) await storeThumbs(env.FILES, key, thumbs)
+      } catch {
+        /* the signed thumbnail route retries on the first view */
+      }
+    }
+    return json({ key, size: buf.byteLength })
+  }
+
+  if (path === '/api/moments' && method === 'GET') {
+    const rows = await env.DB.prepare(
+      'SELECT * FROM moments WHERE circle_id = ? AND done = 0 ORDER BY at IS NULL, at ASC, created_at ASC LIMIT 40',
+    )
+      .bind(circle.id)
+      .all<any>()
+    return json({
+      moments: (rows.results || []).map((m) => ({
+        id: m.id,
+        title: m.title,
+        at: m.at,
+        kind: m.kind,
+        createdBy: m.created_by,
+        createdAt: m.created_at,
+      })),
+    })
+  }
+
+  if (path === '/api/moments' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const title = String(body?.title || '').trim().slice(0, 120)
+    if (!title) return fail('empty')
+    const at = body?.at ? Number(body.at) : null
+    if (at !== null && (!Number.isFinite(at) || at < 0)) return fail('invalid_time')
+    const now = Date.now()
+    const id = `t_${hex(rand(8))}`
+    await env.DB.prepare(
+      'INSERT INTO moments (id, circle_id, title, at, kind, created_by, created_at, done) VALUES (?, ?, ?, ?, ?, ?, ?, 0)',
+    )
+      .bind(id, circle.id, title, at, body?.kind === 'note' ? 'note' : 'moment', member.id, now)
+      .run()
+    const moment = { id, title, at, kind: body?.kind === 'note' ? 'note' : 'moment', createdBy: member.id, createdAt: now }
+    await publish(env, circle.id, 'moments', { action: 'add', moment })
+    return json({ moment })
+  }
+
+  const momentMatch = path.match(/^\/api\/moments\/([A-Za-z0-9_]+)(\/done)?$/)
+  if (momentMatch && method === 'POST') {
+    const id = momentMatch[1]
+    const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
+      .bind(id, circle.id)
+      .first<any>()
+    if (!row) return fail('not_found', 404)
+    await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ?').bind(id).run()
+    await publish(env, circle.id, 'moments', { action: 'done', id })
+    return json({ ok: true })
+  }
+
+  if (path === '/api/tone' && method === 'POST') {
+    if (!env.OPENAI_API_KEY) return fail('ai_not_configured', 503)
+    if (!(await allow(env, `tone:${member.id}`, 40, 3600_000))) return fail('rate_limited', 429)
+    const body = (await req.json().catch(() => null)) as any
+    const text = String(body?.text || '').trim().slice(0, 600)
+    const tone = String(body?.tone || 'sweeter').slice(0, 20)
+    if (!text) return fail('empty')
+    const model = env.TONE_MODEL || 'deepseek-v4-flash'
+    const system =
+      'You rewrite short messages for a tiny private chat between close friends and partners. ' +
+      'Rewrite the message in the requested tone. Reply with ONLY the rewritten message: ' +
+      'no quotation marks, no explanation, no preamble, no signature. Keep emoji only if they were already there. ' +
+      'Stay under 300 characters and keep the original language.'
+    try {
+      const res = await fetch('https://freebuff.com/api/v1/paid/chat/completions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: `Tone: ${tone}\nMessage: ${text}` },
+          ],
+          temperature: 0.7,
+          max_tokens: 220,
+        }),
+        signal: AbortSignal.timeout(20000),
+      })
+      if (!res.ok) {
+        console.warn('tone upstream', res.status, (await res.text().catch(() => '')).slice(0, 200))
+        return fail('ai_unavailable', 502)
+      }
+      const data = (await res.json()) as any
+      let out = String(data?.choices?.[0]?.message?.content || '').trim()
+      out = out.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()
+      if (!out) return fail('ai_unavailable', 502)
+      return json({ text: out.slice(0, 600) })
+    } catch {
+      return fail('ai_unavailable', 502)
+    }
+  }
+
+  if (path === '/api/push/subscribe' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const endpoint = String(body?.endpoint || '')
+    const p256dh = String(body?.keys?.p256dh || '')
+    const auth_key = String(body?.keys?.auth || '')
+    if (!endpoint.startsWith('https://') || !p256dh || !auth_key) return fail('invalid_subscription')
+    const data = JSON.stringify({ endpoint, keys: { p256dh, auth: auth_key } })
+    await env.DB.prepare(
+      'INSERT INTO subs (endpoint, member_id, circle_id, data, created_at) VALUES (?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, circle_id = excluded.circle_id, data = excluded.data',
+    )
+      .bind(endpoint, member.id, circle.id, data, Date.now())
+      .run()
+    return json({ ok: true })
+  }
+
+  if (path === '/api/push/unsubscribe' && method === 'POST') {
+    const body = (await req.json().catch(() => null)) as any
+    const endpoint = String(body?.endpoint || '')
+    if (endpoint) {
+      await env.DB.prepare('DELETE FROM subs WHERE endpoint = ? AND member_id = ?')
+        .bind(endpoint, member.id)
+        .run()
+    }
+    return json({ ok: true })
+  }
+
+  if (path === '/api/push/test' && method === 'POST') {
+    if (!env.VAPID_JWK) return fail('push_not_configured', 503)
+    const rows = await env.DB.prepare('SELECT endpoint, data FROM subs WHERE member_id = ?')
+      .bind(member.id)
+      .all<{ endpoint: string; data: string }>()
+    const subs = rows.results || []
+    const results: string[] = []
+    for (const row of subs) {
+      const res = await sendPush(env, JSON.parse(row.data) as PushSub, {
+        title: 'Orbit',
+        body: 'Signals are live on this device.',
+        tag: 'orbit-test',
+        url: '/',
+      })
+      results.push(res)
+    }
+    return json({ sent: results.length, results })
+  }
+
+  if (path === '/api/leave' && method === 'POST') {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
+      env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
+      env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
+      // Also remove asks aimed at the leaver: otherwise the asker keeps a
+      // dangling "waiting for an answer" card for someone who is gone.
+      env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)")
+        .bind(member.id, `%"to":"${member.id}"%`),
+    ])
+    // A departure frame only needs an id on the other clients. It must never
+    // carry the member's phone or a still-fresh place to the room.
+    await publish(env, circle.id, 'member', { action: 'leave', member: { id: member.id, name: member.name } })
+    return json({ ok: true })
+  }
+
+  return fail('not_found', 404)
+}
+
+/* ------------------------------------------------------------------ */
+/* validation helpers                                                 */
+/* ------------------------------------------------------------------ */
+
+function cleanName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const name = value.replace(/\s+/g, ' ').trim()
+  if (name.length < 1 || name.length > 24) return null
+  if (/[\u0000-\u001f\u007f<>]/.test(name)) return null
+  return name
+}
+
+function cleanNote(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const note = value.replace(/\s+/g, ' ').trim()
+  if (!note) return ''
+  if (note.length > 80) return null
+  if (/[\u0000-\u001f\u007f<>]/.test(note)) return null
+  return note
+}
+
+// Stored as typed so the person recognises their own formatting; the client
+// strips separators for the tel: link. Three to fifteen digits covers local
+// numbers and E.164. An empty value is a deliberate clear, not a bad number.
+function cleanPhone(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const phone = value.replace(/\s+/g, ' ').trim()
+  if (!phone) return ''
+  if (phone.length > 24) return null
+  if (!/^\+?[0-9][0-9\s().-]*[0-9]$/.test(phone)) return null
+  const digits = phone.replace(/\D/g, '')
+  if (digits.length < 3 || digits.length > 15) return null
+  return phone
+}
+
+function cleanCircleName(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const name = value.replace(/\s+/g, ' ').trim()
+  if (name.length < 1 || name.length > 40) return null
+  if (/[\u0000-\u001f\u007f<>]/.test(name)) return null
+  return name
+}
+
+/* ------------------------------------------------------------------ */
+/* entry                                                              */
+/* ------------------------------------------------------------------ */
+
+export default {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(req.url)
+    const method = req.method
+
+    // The hosted platform upgrades this path before it reaches tenant code; handling it
+    // here too keeps the same socket working behind any proxy and in local dev.
+    if (url.pathname === '/.well-known/freebuff/realtime') {
+      try {
+        return await hub(env).fetch(req)
+      } catch {
+        return new Response('realtime unavailable', { status: 503 })
+      }
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      if (method === 'OPTIONS') return new Response(null, { status: 204 })
+      if (!env.APP_SECRET) return secure(fail('not_configured', 503))
+      try {
+        await boot(env)
+        return secure(await api(req, env, ctx, url))
+      } catch (e) {
+        console.error('orbit api error', url.pathname, e)
+        return secure(fail('server_error', 500))
+      }
+    }
+
+    // Serve the built shell; fall back to the app for client routes.
+    const asset = await env.ASSETS.fetch(req)
+    if (asset.status === 404 && method === 'GET' && !url.pathname.includes('.')) {
+      return env.ASSETS.fetch(new Request(new URL('/', url).toString(), req))
+    }
+    return asset
+  },
+}

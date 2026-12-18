@@ -1,0 +1,26 @@
+{
+  "name": "orbit",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "description": "Orbit — a private circle for up to six people, always one tap away.",
+  "scripts": {
+    "build": "bun run scripts/build.mjs",
+    "watch": "bun run scripts/build.mjs --watch",
+    "icons": "bun run scripts/icons.mjs",
+    "realtime": "bun run scripts/fetch-realtime.mjs",
+    "local": "bun run scripts/fetch-realtime.mjs && wrangler dev -c dev/app.wrangler.jsonc -c dev/realtime.wrangler.jsonc --port 8787",
+    "typecheck": "tsc --noEmit",
+    "test": "bun run test/features.mjs && bun run test/smoke.mjs",
+    "test:reset": "wrangler d1 execute orbit-local --local --config dev/app.wrangler.jsonc --command \"DELETE FROM attempts\""
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "7.0.2",
+    "wrangler": "4.171.0",
+    "node-win-x64": "26.14.0"
+  },
+  "dependencies": {
+    "@cf-wasm/photon": "0.4.0"
+  }
+}

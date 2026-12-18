@@ -1,0 +1,429 @@
+/* Orbit Now — a glance surface sized for a home screen icon. */
+:root {
+  --bg: #07060c;
+  --ink: #f8f6ff;
+  --muted: #a79ec2;
+  --dim: #7b7397;
+  --line: rgba(255, 255, 255, 0.09);
+  --glass: rgba(255, 255, 255, 0.05);
+  --amber: #ffb86b;
+  --rose: #ff7a9c;
+  --gold: #ffd98e;
+  --mint: #5eead4;
+  --accent-deep: #e08a4e;
+  --accent-ink: #170a12;
+  --accent-grad-start: var(--gold);
+  --amber-14: rgba(255, 184, 107, 0.14);
+  --amber-16: rgba(255, 184, 107, 0.16);
+  --amber-45: rgba(255, 184, 107, 0.45);
+  --amber-60: rgba(255, 184, 107, 0.6);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: -20%;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 32% at 16% 4%, var(--amber-16), transparent 70%),
+    radial-gradient(48% 36% at 88% 8%, rgba(167, 139, 250, 0.16), transparent 72%),
+    radial-gradient(52% 44% at 70% 100%, rgba(255, 122, 156, 0.13), transparent 74%);
+}
+.mini {
+  position: relative;
+  height: var(--mini-vh, 100%);
+  max-width: 460px;
+  margin: 0 auto;
+  padding: calc(var(--safe-t) + 14px) 14px calc(var(--safe-b) + 12px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skeleton {
+  margin: auto;
+  display: grid;
+  place-items: center;
+}
+.sk-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 26px 8px var(--amber-45);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    transform: scale(0.72);
+    opacity: 0.55;
+  }
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.head h1 {
+  font-size: 16px;
+  margin: 0;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.head .live {
+  font-size: 11.5px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.head .live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 10px 2px rgba(94, 234, 212, 0.4);
+  animation: breathe 2.6s ease-in-out infinite;
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
+.head a {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 15px;
+}
+.ring {
+  position: relative;
+  height: 128px;
+  display: grid;
+  place-items: center;
+}
+.ring .core {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 650;
+  font-size: 15px;
+  background: linear-gradient(150deg, var(--gold), var(--amber) 56%, var(--accent-deep));
+  color: var(--accent-ink);
+  box-shadow: 0 0 30px -4px var(--amber-60);
+}
+.ring .sat {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(150deg, hsl(var(--h) 80% 62%), hsl(calc(var(--h) + 34) 70% 46%));
+  border: 1.5px solid rgba(94, 234, 212, 0.85);
+  box-shadow: 0 0 14px -2px rgba(94, 234, 212, 0.5);
+}
+.ring .sat.off {
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}
+.peek {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  min-height: 74px;
+  align-content: center;
+}
+.peek .line {
+  display: flex;
+  gap: 7px;
+  font-size: 13px;
+  min-width: 0;
+}
+.peek .line b {
+  color: var(--gold);
+  font-weight: 600;
+  flex: 0 0 auto;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.peek .line span {
+  color: var(--ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0.92;
+}
+.peek .line.dim span {
+  color: var(--dim);
+  font-style: italic;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.tile {
+  padding: 12px 6px 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: transform 0.12s ease, border-color 0.16s;
+}
+.tile .tile-ic {
+  width: 23px;
+  height: 23px;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  line-height: 1;
+}
+
+.tile .tile-ic svg {
+  width: 22px;
+  height: 22px;
+}
+
+
+.tile:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.tile:active {
+  transform: scale(0.94);
+}
+.tile.sent {
+  border-color: var(--amber-60);
+  background: var(--amber-14);
+  color: var(--gold);
+}
+.widget-install {
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--amber-16), rgba(255, 255, 255, 0.035));
+  border: 1px solid var(--amber-45);
+}
+
+.widget-install-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: linear-gradient(150deg, var(--accent-grad-start), var(--amber) 62%, var(--accent-deep));
+}
+
+.widget-install-ic svg {
+  width: 15px;
+  height: 15px;
+}
+
+.widget-install-copy {
+  min-width: 0;
+}
+
+.widget-install-copy b,
+.widget-install-copy span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.widget-install-copy b {
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 620;
+}
+
+.widget-install-copy span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.widget-install-btn {
+  min-height: 34px;
+  border: 1px solid var(--amber-45);
+  border-radius: 9px;
+  padding: 6px 12px;
+  background: var(--amber-14);
+  color: var(--gold);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.widget-install-btn:active {
+  transform: scale(0.96);
+}
+
+.widget-install-tip {
+  grid-column: 1 / -1;
+  margin-top: -1px;
+  color: var(--dim);
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+form {
+  margin-top: auto;
+  display: flex;
+  gap: 7px;
+  padding: 6px;
+  border-radius: 18px;
+  background: rgba(20, 17, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+}
+form input {
+  flex: 1;
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  padding: 9px 8px;
+  font-size: 16px;
+  min-width: 0;
+}
+form input::placeholder {
+  color: var(--dim);
+}
+form button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(140deg, var(--accent-grad-start), var(--amber) 54%, var(--accent-deep));
+  color: var(--accent-ink);
+  flex: 0 0 auto;
+}
+form button svg {
+  width: 17px;
+  height: 17px;
+}
+.note {
+  color: var(--dim);
+  font-size: 11.5px;
+  text-align: center;
+  line-height: 1.5;
+}
+.note a,
+.note-link {
+  color: var(--gold);
+}
+.note-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* Soft keyboards can leave ~320px of viewport on a small phone. Keep the six
+   signals and the composer usable instead of clipping the form off-screen. */
+@media (max-height: 520px) {
+  .mini {
+    gap: 8px;
+    padding-top: calc(var(--safe-t) + 8px);
+    padding-bottom: calc(var(--safe-b) + 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .ring,
+  .peek,
+  .widget-install,
+  .note {
+    display: none;
+  }
+  .head {
+    flex: 0 0 auto;
+  }
+  .grid {
+    margin: auto 0;
+  }
+  form {
+    margin-top: 0;
+  }
+}
+/* visualViewport reports the iOS keyboard's remaining height; the class is
+   toggled from mini.ts so the composer survives even though the layout
+   viewport itself does not shrink. */
+.mini.compact {
+  gap: 8px;
+  padding-top: calc(var(--safe-t) + 8px);
+  padding-bottom: calc(var(--safe-b) + 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.mini.compact .ring,
+.mini.compact .peek,
+.mini.compact .widget-install,
+.mini.compact .note {
+  display: none;
+}
+.mini.compact .head {
+  flex: 0 0 auto;
+}
+.mini.compact .grid {
+  margin: auto 0;
+}
+.mini.compact form {
+  margin-top: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+  }
+}

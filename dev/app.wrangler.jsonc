@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "orbit-local",
+  "main": "../dist/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "../dist/public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "orbit-local", "database_id": "00000000-0000-0000-0000-000000000001" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "orbit-local" }],
+  "durable_objects": {
+    "bindings": [{ "name": "REALTIME", "class_name": "FreebuffRealtime", "script_name": "freebuff-sites-realtime-local" }]
+  },
+  "vars": {
+    "APP_ORIGIN": "http://127.0.0.1:8787",
+    "APP_SECRET": "local-only-orbit-secret"
+  },
+  "dev": { "port": 8787 }
+}

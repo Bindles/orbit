@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="orbit-ring" x1="8" y1="10" x2="56" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb86b"/>
+      <stop offset=".46" stop-color="#ff7a9c"/>
+      <stop offset=".78" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#5eead4"/>
+    </linearGradient>
+    <radialGradient id="orbit-glow" cx="50%" cy="44%" r="54%">
+      <stop offset="0" stop-color="#ffb86b" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#ffb86b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#07060c"/>
+  <circle cx="32" cy="32" r="28" fill="url(#orbit-glow)"/>
+  <ellipse cx="32" cy="33" rx="23" ry="9.6" transform="rotate(-27 32 33)" fill="none" stroke="url(#orbit-ring)" stroke-width="2.8"/>
+  <circle cx="45.5" cy="23.5" r="4.4" fill="#ffe9cc"/>
+  <circle cx="45.5" cy="23.5" r="8.2" fill="#ffb86b" fill-opacity=".16"/>
+  <circle cx="17.5" cy="42.5" r="2" fill="#5eead4"/>
+  <circle cx="32" cy="32" r="1.4" fill="#fff8ee"/>
+</svg>

@@ -1,0 +1,22 @@
+{
+  "name": "Orbit Now",
+  "short_name": "Orbit Now",
+  "description": "A one-screen Orbit widget: your circle, the last few lines, and six signals.",
+  "lang": "en",
+  "dir": "ltr",
+  "id": "/mini",
+  "start_url": "/mini?widget=1",
+  "scope": "/mini",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#07060c",
+  "theme_color": "#07060c",
+  "categories": ["social", "communication"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "/widget-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/widget-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/widget-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
