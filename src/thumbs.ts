@@ -13,7 +13,7 @@ const THUMB_QUALITY = 74
 // uploads safe. Anything larger falls back to the original.
 const MAX_DECODE_PIXELS = 4_000_000
 
-type ImageHeader = { width: number; height: number; orientation: number }
+type ImageHeader = { width: number; height: number; orientation: number; opaque?: boolean }
 
 const ascii = (bytes: Uint8Array, at: number, length: number): string => {
   let s = ''
@@ -101,7 +101,8 @@ function readJpeg(bytes: Uint8Array, view: DataView): ImageHeader | null {
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       const height = view.getUint16(at + 5)
       const width = view.getUint16(at + 7)
-      return width > 0 && height > 0 ? { width, height, orientation } : null
+      // JPEG never carries alpha; skip the full-image composite below.
+      return width > 0 && height > 0 ? { width, height, orientation, opaque: true } : null
     }
     if (marker === 0xda) return null
     at += 2 + length
@@ -178,26 +179,42 @@ export function makeThumbnails(bytes: Uint8Array): Map<ThumbWidth, Uint8Array> |
     source = null
     const image = orient({ data: pixels, width, height }, header.orientation)
     if (image.width <= THUMB_WIDTHS[0]) return null
-    // JPEG has no alpha; without this a transparent PNG/WebP turns black.
-    // Composite onto white so a sticker or screenshot keeps light edges.
-    for (let i = 0; i < image.data.length; i += 4) {
-      const alpha = image.data[i + 3]
-      if (alpha === 255) continue
-      const a = alpha / 255
-      image.data[i] = Math.round(image.data[i] * a + 255 * (1 - a))
-      image.data[i + 1] = Math.round(image.data[i + 1] * a + 255 * (1 - a))
-      image.data[i + 2] = Math.round(image.data[i + 2] * a + 255 * (1 - a))
-      image.data[i + 3] = 255
+    // Transparent PNG/WebP turns black without this; composite onto white so a
+    // sticker or screenshot keeps light edges. JPEG skips the whole pass.
+    if (!header.opaque) {
+      for (let i = 0; i < image.data.length; i += 4) {
+        const alpha = image.data[i + 3]
+        if (alpha === 255) continue
+        const a = alpha / 255
+        image.data[i] = Math.round(image.data[i] * a + 255 * (1 - a))
+        image.data[i + 1] = Math.round(image.data[i + 1] * a + 255 * (1 - a))
+        image.data[i + 2] = Math.round(image.data[i + 2] * a + 255 * (1 - a))
+        image.data[i + 3] = 255
+      }
     }
     const thumbs = new Map<ThumbWidth, Uint8Array>()
-    for (const target of THUMB_WIDTHS) {
-      if (target > image.width) continue
-      const targetHeight = Math.max(1, Math.round((image.height * target) / image.width))
-      const input = new PhotonImage(image.data, image.width, image.height)
-      const resized = resize(input, target, targetHeight, SamplingFilter.Lanczos3)
+    // Resize the largest width from the full image, then feed each result into
+    // the next smaller width. Four Lanczos3 passes over the 1280px source were
+    // the upload's biggest cost; this shrinks the source as it goes.
+    const targets = [...THUMB_WIDTHS].filter((w) => w <= image.width).sort((a, b) => b - a)
+    let srcData = image.data
+    let srcWidth = image.width
+    let srcHeight = image.height
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i]
+      const targetHeight = Math.max(1, Math.round((srcHeight * target) / srcWidth))
+      const input = new PhotonImage(srcData, srcWidth, srcHeight)
+      // CatmullRom (bicubic) is close to Lanczos3 at thumbnail size and
+      // about twice as fast once the source chain is progressive.
+      const resized = resize(input, target, targetHeight, SamplingFilter.CatmullRom)
       input.free()
       try {
         thumbs.set(target, resized.get_bytes_jpeg(THUMB_QUALITY))
+        if (i + 1 < targets.length) {
+          srcData = resized.get_raw_pixels()
+          srcWidth = resized.get_width()
+          srcHeight = resized.get_height()
+        }
       } finally {
         resized.free()
       }
@@ -212,7 +229,7 @@ export function makeThumbnails(bytes: Uint8Array): Map<ThumbWidth, Uint8Array> |
 
 // Bump when the encoder, alpha handling or width ladder changes: a deploy must
 // not keep serving bytes made by the previous encoder.
-const THUMB_VERSION = 1
+const THUMB_VERSION = 2
 
 /** R2 key for a thumbnail of the media object at `key` (which starts with "m/"). */
 export const thumbKey = (key: string, width: ThumbWidth): string =>

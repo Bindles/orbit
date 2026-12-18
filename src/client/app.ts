@@ -2374,21 +2374,27 @@ function presenceWord(id: string): string {
 function refreshOrbit() {
   if (!S.me) return
   layoutRing()
-  capsuleEl.innerHTML = ''
-  const hereNow = S.members.filter((m) => m.id !== S.me!.id && presenceState(m.id) !== 'off')
-  const summary = el(
-    'span',
-    { class: 'who here' },
-    el('span', { class: 'dot' }),
-    el('b', {}, hereNow.length === 0 ? 'Just you' : `${hereNow.length + 1} here`),
-  )
-  capsuleEl.append(summary)
-  for (const m of S.members) {
-    if (m.id === S.me.id) continue
-    const s = presenceState(m.id)
-    capsuleEl.append(
-      el('span', { class: `who ${s === 'here' ? 'here' : s === 'idle' ? 'idle' : ''}` }, el('span', { class: 'dot' }), m.name),
+  const signature = S.members
+    .map((m) => `${m.id}:${m.name}:${m.id === S.me!.id ? '' : presenceState(m.id)}`)
+    .join('|')
+  if (capsuleEl.dataset.sig !== signature || !capsuleEl.firstChild) {
+    capsuleEl.dataset.sig = signature
+    capsuleEl.innerHTML = ''
+    const hereNow = S.members.filter((m) => m.id !== S.me!.id && presenceState(m.id) !== 'off')
+    const summary = el(
+      'span',
+      { class: 'who here' },
+      el('span', { class: 'dot' }),
+      el('b', {}, hereNow.length === 0 ? 'Just you' : `${hereNow.length + 1} here`),
     )
+    capsuleEl.append(summary)
+    for (const m of S.members) {
+      if (m.id === S.me.id) continue
+      const s = presenceState(m.id)
+      capsuleEl.append(
+        el('span', { class: `who ${s === 'here' ? 'here' : s === 'idle' ? 'idle' : ''}` }, el('span', { class: 'dot' }), m.name),
+      )
+    }
   }
 
   const sub = $('.top .sub span:last-child') as HTMLElement | null
@@ -2893,6 +2899,7 @@ let olderBtnEl: HTMLButtonElement | null = null
 
 const streamKey = (m: Msg) => m.clientId || m.id
 const voiceCleanups = new WeakMap<HTMLElement, () => void>()
+const streamNodeMeta = new WeakMap<HTMLElement, StreamItem>()
 
 function cleanupStreamNode(node: Element) {
   const voice = node.querySelector('.bubble.voice') as HTMLElement | null
@@ -2906,7 +2913,7 @@ function disposeStreamNode(node: Element) {
 
 function quietStream() {
   if (!streamEl) return
-  streamEl.setAttribute('aria-busy', 'true')
+  if (streamEl.getAttribute('aria-busy') !== 'true') streamEl.setAttribute('aria-busy', 'true')
   clearTimeout(quietTimer)
   quietTimer = window.setTimeout(settleStream, 240)
 }
@@ -3018,7 +3025,18 @@ function appendStreamItem(m: Msg): boolean {
 
 function measureStreamNodes(force = false) {
   if (!streamEl?.isConnected || streamNodes.length === 0) return
-  const rects = streamNodes.map((node) => node.getBoundingClientRect())
+  // Read only the rows that need a height (plus the next row for their
+  // pitch). Reading all 60 rects on every window shift made scrolling cost
+  // grow with the window size, even though reused rows keep their height.
+  const rects: Array<DOMRect | null> = new Array(streamNodes.length).fill(null)
+  const rectAt = (i: number): DOMRect => {
+    let rect = rects[i]
+    if (!rect) {
+      rect = streamNodes[i].getBoundingClientRect()
+      rects[i] = rect
+    }
+    return rect
+  }
   for (let i = 0; i < streamNodes.length; i++) {
     const node = streamNodes[i]
     const key = node.dataset.key
@@ -3026,15 +3044,12 @@ function measureStreamNodes(force = false) {
     // Rows already measured keep their height while they scroll; only a width
     // change or a content change needs a re-read.
     if (!force && streamHeights.has(key)) continue
-    // Until the next node, the distance between tops is the real pitch of the
-    // row, including the margin that collapses into its neighbour. That keeps
-    // the spacers honest without a second layout pass.
     // The top-to-top pitch already includes the collapsed margins between
     // neighbours; adding this row's marginTop would inflate every spacer.
     const h =
-      i + 1 < rects.length
-        ? rects[i + 1].top - rects[i].top
-        : rects[i].height + (parseFloat(getComputedStyle(node).marginBottom) || 0)
+      i + 1 < streamNodes.length
+        ? rectAt(i + 1).top - rectAt(i).top
+        : rectAt(i).height + (parseFloat(getComputedStyle(node).marginBottom) || 0)
     if (h > 2) streamHeights.set(key, h)
   }
   syncStreamPrefix()
@@ -3124,15 +3139,25 @@ function restoreStreamAnchor(anchor: StreamAnchor | null) {
 }
 
 function streamItemNode(item: StreamItem): HTMLElement {
-  return item.kind === 'day'
-    ? el('div', { class: 'day', 'data-key': item.key }, item.label)
-    : messageNode(item.m, item.prev)
+  const node =
+    item.kind === 'day'
+      ? el('div', { class: 'day', 'data-key': item.key }, item.label)
+      : messageNode(item.m, item.prev)
+  streamNodeMeta.set(node, item)
+  return node
+}
+
+function canReuseStreamNode(node: HTMLElement, item: StreamItem): boolean {
+  const meta = streamNodeMeta.get(node)
+  if (!meta || meta.kind !== item.kind) return false
+  if (item.kind === 'day') return meta.kind === 'day' && meta.label === item.label
+  return meta.kind === 'msg' && meta.m === item.m && meta.prev === item.prev
 }
 
 function paintStreamWindow(
   start: number,
   end: number,
-  opts: { stick?: boolean; anchor?: StreamAnchor | null } = {},
+  opts: { stick?: boolean; anchor?: StreamAnchor | null; reuse?: boolean } = {},
 ) {
   if (!ensureStreamPad() || !streamEl) return
   // `anchor: null` explicitly means "do not touch the scroll position", which
@@ -3148,19 +3173,48 @@ function paintStreamWindow(
   const n = streamItems.length
   streamStart = Math.max(0, Math.min(start, n - 1))
   streamEnd = Math.max(streamStart, Math.min(end, n - 1))
-  const nodes: HTMLElement[] = []
-  const frag = document.createDocumentFragment()
-  for (let i = streamStart; i <= streamEnd; i++) {
-    const node = streamItemNode(streamItems[i])
-    // Rows were already on screen a moment ago; replaying the entry animation
-    // on every window shift would make scrolling feel like a fresh render.
-    node.style.animation = 'none'
-    nodes.push(node)
-    frag.append(node)
+  // Keep the rows that stay in view. A scroll shift then adds and removes
+  // only the rows crossing the edge instead of rebuilding up to 60 nodes,
+  // their listeners and their decoded avatars every window step.
+  const oldByKey = new Map<string, HTMLElement>()
+  for (const node of streamNodes) {
+    const key = node.dataset.key
+    if (key) oldByKey.set(key, node)
   }
-  for (const node of streamNodes) disposeStreamNode(node)
+  const nodes: HTMLElement[] = []
+  const fresh = new Set<HTMLElement>()
+  for (let i = streamStart; i <= streamEnd; i++) {
+    const item = streamItems[i]
+    const existing = oldByKey.get(item.key)
+    let node: HTMLElement
+    // Only scroll-driven shifts reuse rows; data changes (pin, delete,
+    // reactions, removals) rebuild fresh so an in-place message edit cannot
+    // leave a stale row behind.
+    if (opts.reuse && existing && canReuseStreamNode(existing, item)) {
+      node = existing
+      oldByKey.delete(item.key)
+    } else {
+      node = streamItemNode(item)
+      // Rows were already on screen a moment ago; replaying the entry animation
+      // on every window shift would make scrolling feel like a fresh render.
+      node.style.animation = 'none'
+      fresh.add(node)
+    }
+    nodes.push(node)
+  }
+  const keep = new Set(nodes)
+  for (const node of streamNodes) {
+    if (!keep.has(node)) disposeStreamNode(node)
+  }
+  // Insert new rows right-to-left from the next known row, so they land in
+  // order between the reused nodes without moving any reused node.
+  let next: Node = streamBotPad!
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]
+    if (fresh.has(node)) streamEl.insertBefore(node, next)
+    next = node
+  }
   streamNodes = nodes
-  streamEl.insertBefore(frag, streamBotPad!)
   measureStreamNodes()
   layoutStreamPads()
   if (opts.stick) {
@@ -3170,7 +3224,7 @@ function paintStreamWindow(
   }
 }
 
-function paintStreamEnd(stick: boolean) {
+function paintStreamEnd(stick: boolean, reuse = false) {
   if (streamItems.length === 0) return
   let start = streamItems.length - 1
   let height = 0
@@ -3179,7 +3233,7 @@ function paintStreamEnd(stick: boolean) {
     start--
     height = (streamPrefix[streamItems.length] || 0) - (streamPrefix[start] || 0)
   }
-  paintStreamWindow(start, streamItems.length - 1, { stick })
+  paintStreamWindow(start, streamItems.length - 1, { stick, reuse })
 }
 
 function rebuildStream() {
@@ -3222,12 +3276,12 @@ function settleStream() {
 function updateStreamWindow() {
   if (!streamEl?.isConnected || streamItems.length === 0) return
   if (nearBottom()) {
-    if (streamEnd !== streamItems.length - 1) paintStreamEnd(true)
+    if (streamEnd !== streamItems.length - 1) paintStreamEnd(true, true)
     return
   }
   const range = visibleStreamRange()
   if (range.start === streamStart && range.end === streamEnd) return
-  paintStreamWindow(range.start, range.end, {})
+  paintStreamWindow(range.start, range.end, { reuse: true })
 }
 
 function queueStreamWindow() {
@@ -3322,7 +3376,7 @@ function replaceMessageNode(m: Msg) {
   const anchor = stick ? null : captureStreamAnchor()
   const item = streamItems[idx]
   if (item.kind !== 'msg') return
-  const fresh = messageNode(m, item.prev)
+  const fresh = streamItemNode(item)
   fresh.style.animation = 'none'
   cleanupStreamNode(existing)
   existing.replaceWith(fresh)
@@ -3393,8 +3447,13 @@ function ingest(m: Msg) {
     S.messages[i] = merged
     replaceMessageNode(merged)
   } else {
-    S.messages.push(m)
-    S.messages.sort((a, b) => a.seq - b.seq)
+    const last = S.messages[S.messages.length - 1]
+    if (!last || last.seq <= m.seq) {
+      S.messages.push(m)
+    } else {
+      S.messages.push(m)
+      S.messages.sort((x, y) => x.seq - y.seq)
+    }
     appendMessage(m, atBottom)
     const away = document.hidden || !document.hasFocus()
     if (!atBottom && m.kind !== 'system' && m.memberId !== S.me?.id && !away) {
@@ -7291,10 +7350,13 @@ function scrollTick() {
 
 function onScroll() {
   if (scrollFrame) return
-  scrollFrame = requestAnimationFrame(() => {
+  const run = () => {
     scrollFrame = 0
     scrollTick()
-  })
+  }
+  // rAF pauses in a hidden tab; a timer keeps a scroll position that changed
+  // in the background (or after a programmatic jump) in sync.
+  scrollFrame = document.hidden ? window.setTimeout(run, 16) : requestAnimationFrame(run)
 }
 
 function queueRead() {
