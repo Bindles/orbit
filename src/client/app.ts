@@ -7034,6 +7034,9 @@ class Live {
           void reconcile().then(() => {
             if (openPeopleSheet) openPeople()
           })
+          // Removal rotates the realtime room. Reconnect to the new one and
+          // resync anything sent during the short handover.
+          if (data.action === 'remove') this.cycle()
           break
         }
         if (data.action === 'leave') {

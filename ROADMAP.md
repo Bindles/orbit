@@ -4,7 +4,9 @@ Status: 18 December 2026. Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `eb2470aa30` with member removal, reserved seats,
 one-time re-admit links and three performance passes plus a behavior-neutral
 cleanup (published and checked by preview API benchmarks and local checks; the
-client changes were checked in the local browser before the cleanup). The
+client changes were checked in the local browser before the cleanup). Local
+build `154c2bf133` adds immediate realtime room rotation on removal and reloads
+open rejoin links on the cached 0.9.0 shell; it is not deployed yet. The
 `v0.9.0` tag points to the earlier baseline that built `d419a21dc1`. The newer
 preview build `eb2470aa30` is not in production yet.
 
@@ -41,8 +43,8 @@ Shipped and live:
 - Rate limits on content and account writes. Leaving removes the member's R2
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
-- `bun run check` (215 HTTP checks: 110 feature, 105 smoke), typecheck, a 46.4 kB
-  gzip app bundle, a 67.3 kB gzip shell and a 22.9 kB gzip Worker. Version and
+- `bun run check` (221 HTTP checks: 110 feature, 111 smoke), typecheck, a 46.4 kB
+  gzip app bundle, a 67.5 kB gzip shell and a 23.0 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
 - Performance passes in preview: fewer D1 round trips per request, guarded
   atomic rate limits, cached media signatures, background realtime publish with
@@ -177,12 +179,16 @@ Remove, rejoin and release use conditional writes so two requests cannot both
 consume a link or remove the same seat. Tests cover both removal modes,
 one-time use, newer links cancelling older links, revoked sessions/keys,
 double release and seat limits. Expired seats and links are covered by a local
-test that backdates the reservation in the local D1 file. Gaps: an already-open
-realtime ticket stays valid until its 5-minute expiry (the app signs out at
-once on the remove frame). A device still on the 0.9.0 cached shell can show
-the old gate on the first open of a rejoin link until one reload; the new
-service worker fixes later deploys. T6 partial: self-leave, last-member circle
-delete, photo delete and removal-with-delete cleanup are done with tests; the
+test that backdates the reservation in the local D1 file. Removal rotates the
+circle's realtime room so the removed member's open socket and unused tickets
+receive no further broadcasts at once; the app and mini close and clear the
+session on self-removal, and remaining clients reconnect to the fresh room. A
+service worker upgrade reloads an open rejoin link on a device still on the
+cached 0.9.0 shell, so the link works on first open. Local browser checks
+confirmed the cached 0.9.0 shell auto-reloads to the rejoin gate, mini clears a
+removed session, and main reconnects after another removal. T6 partial:
+self-leave, last-member circle delete, photo delete and removal-with-delete
+cleanup are done with tests; the
 concurrent-leave sweep now deletes media left in the shared circle.
 The orphan check is not built. Local check: a leave with 201 tiny PNG items
 computed 1005 R2 keys across 3 delete chunks and removed all 201 stored

@@ -76,13 +76,19 @@ After 30 days the member row is purged on the next boot, join or expired link
 use. Expired links return 404. Rate limits: remove 10/hour, invite-back link
 20/hour and release 20/hour per member; rejoin 20 per 10 minutes per IP.
 
+Removal rotates the circle's realtime room to a fresh random name. The removed
+member's open WebSocket and any unused ticket remain in the old room and get no
+new broadcasts; stale tickets cannot reach the new room. The app signs out on
+the remove frame, Orbit Now clears its token/snapshot and stops reconnecting,
+and remaining clients reconnect to the new room.
+
 ## Health and checks
 
 - `GET /api/health` returns `{ ok, service, version, build, time }` without
   auth. Use `build` to confirm which build is live.
 - `GET /api/config` and `/api/boot` return the same `version` and `build`.
 - Settings shows version and build in the footer.
-- `bun run check` runs typecheck, build, reset, 110 feature checks and 105 smoke
+- `bun run check` runs typecheck, build, reset, 110 feature checks and 111 smoke
   checks. It uses a server already on `127.0.0.1:8787`, or starts one and stops
   it at the end.
 - `.github/workflows/check.yml` runs `bun run check` on pushes to `main` and on

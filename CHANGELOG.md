@@ -19,12 +19,18 @@ shipped yet.
 - Removal, rejoin and release use atomic claims: two concurrent requests cannot
   consume one link twice or replace a seat twice. A concurrent leave sweep also
   deletes media still stored in the shared circle.
-- Rejoin links are fetched from the network first by the service worker, so
-  future deploys do not hide the rejoin gate behind an older cached shell.
+- Rejoin links are fetched from the network first by the service worker. On a
+  device still running the cached 0.9.0 shell, the new worker reloads an open
+  `?rejoin` window once during activation, so the link opens the rejoin gate on
+  the first try.
+- Removing a member rotates the circle's realtime room. Their open socket and
+  unused tickets stay in the old room and receive no further broadcasts at
+  once; the main app signs out and closes its socket, Orbit Now signs out and
+  stops reconnecting, and remaining clients reconnect to the fresh room.
 - Expired seats and links are tested by backdating a reservation in the local
   D1 file: the expired link returns 404, the seat leaves the reserved list and
   the old name and seat can be used again.
-- 215 HTTP checks: 110 feature and 105 smoke, including react meta normalization, react rate-limit atomicity and ordering, and last-leave cleanup of reserved seats and rejoin links.
+- 221 HTTP checks: 110 feature and 111 smoke, including react meta normalization, react rate-limit atomicity and ordering, last-leave cleanup of reserved seats and rejoin links, removal socket cutoff and rotated-room isolation.
 
 ### Changed
 

@@ -48,9 +48,11 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const mine = await caches.open(VERSION)
       const count = (await mine.keys()).length
+      const keys = await caches.keys()
+      const oldShell = keys.some((k) => k !== VERSION && k !== SHARE_CACHE && k.indexOf('orbit-') === 0)
+      const complete = count >= SHELL.length
       // Never delete a good previous shell while this one is still incomplete.
-      if (count >= SHELL.length) {
-        const keys = await caches.keys()
+      if (complete) {
         await Promise.all(
           keys
             .filter((k) => k !== VERSION && k !== SHARE_CACHE && k.indexOf('orbit-') === 0)
@@ -58,6 +60,23 @@ self.addEventListener('activate', (event) => {
         )
       }
       await self.clients.claim()
+      // A window still showing an older cached shell may already be sitting on
+      // the old gate for a rejoin link. Reload those URLs under this worker,
+      // whose fetch handler asks the network first for `?rejoin`.
+      if (complete && oldShell) {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+        for (const client of windows) {
+          try {
+            // Do not await the navigation: activation has to finish before
+            // this worker can serve the new page.
+            if (new URL(client.url).searchParams.has('rejoin')) {
+              void client.navigate(client.url).catch(() => undefined)
+            }
+          } catch {
+            /* the window may already be closing */
+          }
+        }
+      }
     })(),
   )
 })

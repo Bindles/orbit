@@ -106,6 +106,8 @@ let messages: Msg[] = []
 const presence = new Map<string, string>()
 let ws: WebSocket | null = null
 let retry = 0
+let liveGen = 0
+let retryTimer = 0
 
 const el = (tag: string, cls?: string, text?: string): HTMLElement => {
   const node = document.createElement(tag)
@@ -132,14 +134,7 @@ async function api<T = any>(path: string, method = 'GET', body?: unknown): Promi
   })
   const data = await res.json().catch(() => ({}))
   unauthorized = res.status === 401
-  if (res.status === 401 && token) {
-    token = ''
-    try {
-      localStorage.removeItem(TOKEN_KEY)
-    } catch {
-      /* private mode */
-    }
-  }
+  if (res.status === 401) endSession()
   if (!res.ok) throw new Error(data.error || `http_${res.status}`)
   return data as T
 }
@@ -356,15 +351,54 @@ async function refresh() {
   layout()
 }
 
+function stopLive() {
+  liveGen++
+  window.clearTimeout(retryTimer)
+  retry = 0
+  try {
+    ws?.close()
+  } catch {
+    /* ignore */
+  }
+  ws = null
+}
+
+function reconnectNow() {
+  stopLive()
+  connect()
+}
+
+function endSession() {
+  stopLive()
+  token = ''
+  unauthorized = true
+  offline = false
+  me = null
+  circle = null
+  members = []
+  messages = []
+  presence.clear()
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(SNAP_KEY)
+  } catch {
+    /* private mode */
+  }
+  gate()
+}
+
 function connect() {
+  const gen = ++liveGen
   api<{ websocketUrl: string; expiresAt: number }>('/api/rt/ticket', 'POST')
     .then((ticket) => {
+      if (gen !== liveGen) return
       const socket = new WebSocket(ticket.websocketUrl)
       ws = socket
       socket.onopen = () => {
-        retry = 0
+        if (gen === liveGen) retry = 0
       }
       socket.onmessage = (ev) => {
+        if (gen !== liveGen) return
         let msg: any
         try {
           msg = JSON.parse(ev.data)
@@ -381,14 +415,31 @@ function connect() {
           layout()
           return
         }
+        if (msg.type === 'broadcast' && msg.event === 'member') {
+          const action = msg.data?.action
+          const member = msg.data?.member
+          if (action === 'remove' || action === 'leave') {
+            if (member?.id && member.id === me?.id) {
+              endSession()
+              return
+            }
+            if (action === 'remove') reconnectNow()
+            void refresh().catch(() => undefined)
+            return
+          }
+        }
         if (msg.type === 'broadcast' && (msg.event === 'msg' || msg.event === 'msg.del')) void refresh()
       }
       socket.onclose = () => {
-        ws = null
+        if (gen !== liveGen) return
+        if (ws === socket) ws = null
         retry++
-        setTimeout(connect, Math.min(15000, 600 * Math.pow(1.7, retry)))
+        retryTimer = window.setTimeout(() => {
+          if (gen === liveGen) connect()
+        }, Math.min(15000, 600 * Math.pow(1.7, retry)))
       }
       setTimeout(() => {
+        if (gen !== liveGen) return
         try {
           socket.close()
         } catch {
@@ -396,7 +447,12 @@ function connect() {
         }
       }, 280000)
     })
-    .catch(() => setTimeout(connect, 4000))
+    .catch(() => {
+      if (gen !== liveGen) return
+      retryTimer = window.setTimeout(() => {
+        if (gen === liveGen) connect()
+      }, 4000)
+    })
 }
 
 function send(value: unknown) {

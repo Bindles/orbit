@@ -71,7 +71,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 215 checks
+bun run check              # typecheck, build, server, reset, 221 checks
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -82,7 +82,7 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test               # 215 checks against the running local server
+bun run test               # 221 checks against the running local server
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
@@ -102,12 +102,13 @@ leave them in the local database.
   re-admit links, early seat release, expired seats and links (aged in the
   local D1 file by a test helper), react meta normalization, react rate-limit
   atomicity and ordering, and last-leave cleanup of reserved seats and links.
-- `test/smoke.mjs` — 105 checks: auth, sign-in and sign-out revocation, messages,
+- `test/smoke.mjs` — 111 checks: auth, sign-in and sign-out revocation, messages,
   media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
   native manifest/service-worker contracts, a redacted leave broadcast, a
-  live-socket presence probe, photo delete cleanup, removal-with-delete of a
-  member's messages, moments, photos and thumbnails, one-time re-admit, and
-  removal of the leaver's asks, photos, thumbnails and moments.
+  live-socket presence probe, removed-socket cutoff and rotated-room isolation,
+  photo delete cleanup, removal-with-delete of a member's messages, moments,
+  photos and thumbnails, one-time re-admit, and removal of the leaver's asks,
+  photos, thumbnails and moments.
 
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.

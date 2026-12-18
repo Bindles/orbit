@@ -78,6 +78,77 @@ async function call(path, opts = {}) {
   return { status: res.status, data, text, headers: res.headers }
 }
 
+async function checkSwUpgrade(swText) {
+  const listeners = {}
+  const deleted = []
+  const navigated = []
+  let claimed = false
+  let matchOptions = null
+  const version = (swText.match(/const VERSION = '([^']+)'/) || [])[1] || ''
+  const mine = { keys: async () => Array.from({ length: 64 }, (_, i) => ({ url: '/shell-' + i })) }
+  const self = {
+    addEventListener: (type, fn) => {
+      listeners[type] = fn
+    },
+    location: { origin: 'https://example.test' },
+    clients: {
+      claim: async () => {
+        claimed = true
+      },
+      matchAll: async (options) => {
+        matchOptions = options
+        return [
+          {
+            url: 'https://example.test/?rejoin=token',
+            // Never resolves: awaiting this inside activate would deadlock activation.
+            navigate: (url) => {
+              navigated.push(url)
+              return new Promise(() => {})
+            },
+          },
+          {
+            url: 'https://example.test/',
+            navigate: (url) => {
+              navigated.push(url)
+              return Promise.resolve()
+            },
+          },
+        ]
+      },
+    },
+  }
+  const caches = {
+    open: async (name) => {
+      if (name !== version) throw new Error('opened unexpected cache ' + name)
+      return mine
+    },
+    keys: async () => [version, 'orbit-old009', 'orbit-share-v1'],
+    delete: async (name) => {
+      deleted.push(name)
+      return true
+    },
+  }
+  new Function('self', 'caches', 'URL', swText)(self, caches, URL)
+  if (!listeners.activate) return { ok: false, why: 'no activate listener' }
+  let pending
+  listeners.activate({ waitUntil: (p) => (pending = p) })
+  const resolved = await Promise.race([
+    Promise.resolve(pending).then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), 300)),
+  ])
+  const ok =
+    resolved &&
+    claimed &&
+    version.startsWith('orbit-') &&
+    deleted.length === 1 &&
+    deleted[0] === 'orbit-old009' &&
+    navigated.length === 1 &&
+    navigated[0] === 'https://example.test/?rejoin=token' &&
+    !!matchOptions &&
+    matchOptions.includeUncontrolled === true
+  return { ok, why: JSON.stringify({ resolved, claimed, version, deleted, navigated, matchOptions }) }
+}
+
 function socket(url) {
   return new Promise((resolve, reject) => {
     let ws
@@ -134,6 +205,8 @@ const run = async () => {
     'service worker accepts the share target',
     sw.status === 200 && sw.text.includes("url.pathname === '/share'") && sw.text.includes("getAll('media')"),
   )
+  const swUpgrade = sw.status === 200 ? await checkSwUpgrade(sw.text) : { ok: false, why: 'sw fetch failed' }
+  ok('service worker reloads rejoin windows after a shell upgrade', swUpgrade.ok, swUpgrade.why)
   const miniShell = await call('/mini', { origin: null })
   ok(
     'widget shell serves HTML',
@@ -569,8 +642,61 @@ const run = async () => {
   await call('/api/moments', { method: 'POST', token: t2, body: { title: 'Removed dinner', at: Date.now() + 3600000 } })
   const cleoMediaUrl = cleoPhoto.data.message.mediaUrl
   const cleoThumb = (w) => cleoMediaUrl.replace('/api/m/', '/api/t/') + '&w=' + w
+  const tkRemoveOwner = await call('/api/rt/ticket', { method: 'POST', token: t1 })
+  const tkRemoveGone = await call('/api/rt/ticket', { method: 'POST', token: t2 })
+  let rOwner
+  let rGone
+  let rFresh
+  try {
+    rOwner = await socket(tkRemoveOwner.data.websocketUrl)
+    rGone = await socket(tkRemoveGone.data.websocketUrl)
+    await waitFor(() => rOwner.messages.find((m) => m.type === 'ready'))
+    await waitFor(() => rGone.messages.find((m) => m.type === 'ready'))
+  } catch {
+    rOwner = null
+    rGone = null
+  }
+  ok('removal sockets connect', !!rOwner && !!rGone)
   const removed = await call(`/api/members/${me2.id}/remove`, { method: 'POST', token: t1, body: { deleteContent: true } })
   ok('remove member and delete content', removed.status === 200 && removed.data?.reserved?.id === me2.id, JSON.stringify(removed.data))
+  const removedFrame = await waitFor(() =>
+    rGone?.messages.find(
+      (m) => m.type === 'broadcast' && m.event === 'member' && m.data?.action === 'remove' && m.data?.member?.id === me2.id,
+    ),
+  )
+  ok('removal frame reaches the old room', !!removedFrame)
+  const tkAfterRemove = await call('/api/rt/ticket', { method: 'POST', token: t1 })
+  try {
+    rFresh = await socket(tkAfterRemove.data.websocketUrl)
+    await waitFor(() => rFresh.messages.find((m) => m.type === 'ready'))
+  } catch {
+    rFresh = null
+  }
+  const roomMsg = await call('/api/messages', {
+    method: 'POST',
+    token: t1,
+    body: { kind: 'text', body: 'post-removal room check', clientId: 'smoke-remove-room' },
+  })
+  const freshDelivery = await waitFor(() =>
+    rFresh?.messages.find(
+      (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === roomMsg.data?.message?.id,
+    ),
+  )
+  ok('message reaches the rotated room', !!freshDelivery, JSON.stringify(roomMsg.data))
+  await sleep(700)
+  const oldDelivered = [...(rOwner?.messages || []), ...(rGone?.messages || [])].some(
+    (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === roomMsg.data?.message?.id,
+  )
+  ok('old room sockets are cut off after removal', !oldDelivered)
+  rGone?.ws.send(JSON.stringify({ type: 'broadcast', event: 'typing', data: { name: 'Removed' } }))
+  await sleep(700)
+  const removedBroadcast = (rFresh?.messages || []).some(
+    (m) => m.type === 'broadcast' && m.event === 'typing' && m.userId === me2.id,
+  )
+  ok('removed socket cannot broadcast into the rotated room', !removedBroadcast)
+  rOwner?.ws.close()
+  rGone?.ws.close()
+  rFresh?.ws.close()
   const cleoAfterRemove = await call('/api/me', { token: t2 })
   ok('removed member session is revoked', cleoAfterRemove.status === 401, String(cleoAfterRemove.status))
   const cleoKeySignIn = await call('/api/signin', { method: 'POST', body: { key: avaOldKey } })
