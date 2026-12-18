@@ -5,7 +5,7 @@ passed the checks and the preview steps.
 
 ## Before you start
 
-- [ ] `bun run check` passes: typecheck, build, 75 feature checks, 93 smoke
+- [ ] `bun run check` passes: typecheck, build, 99 feature checks, 105 smoke
       checks.
 - [ ] `CHANGELOG.md` describes the user-visible changes.
 - [ ] Version is updated in `package.json`, `desktop/Cargo.toml` and
@@ -62,7 +62,8 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 
 | Check | Result |
 | --- | --- |
-| Local | `bun run check`: 75 feature checks, 93 smoke checks, typecheck and build pass. |
+| Local | `bun run check`: 99 feature checks, 105 smoke checks, typecheck and build pass. |
+| Next local build (not deployed) | `b4ac02c93a`: member removal, reserved seats, one-time re-admit and invite hiding when full. Server and cleanup checks pass; browser view of the new sheets and rejoin gate not checked yet. |
 | Preview deploy | `d419a21dc1`, published. 17 live API checks passed; a session created before the deploy survived; media cleanup removed all four thumbnail widths. |
 | Settings footer | Viewed in the browser on preview: shows `Orbit 0.9.0 · build d419a21dc1`; no old `Orbit 1.0` label. |
 | Large-room cleanup | Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3 delete chunks and removed all 201 stored originals. Bulk real thumbnails at that scale were not tested. |

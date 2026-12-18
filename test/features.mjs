@@ -238,5 +238,94 @@ check('last member leaves cleanly', lastLeave.status === 200, lastLeave.status)
 const lateJoin = await post('/api/join', { code: last.circle.code, name: 'Late' })
 check('empty circle cannot be joined', lateJoin.status === 404, lateJoin.status)
 
+// member removal, reserved seats and one-time re-admit links
+const rc = await post('/api/circle', { name: 'Remover', circleName: 'Removal Lab' }).then((r) => r.json())
+const rm = await post('/api/join', { code: rc.circle.code, name: 'Removed' }).then((r) => r.json())
+const keepMsg = await post('/api/messages', { kind: 'text', body: 'keep me', clientId: 'rm-keep' }, rm.token).then((r) => r.json())
+const reactMsg = await post('/api/messages', { kind: 'text', body: 'react here', clientId: 'rm-react' }, rc.token).then((r) => r.json())
+await post(`/api/messages/${reactMsg.message.id}/react`, { emoji: '❤️' }, rm.token)
+await post('/api/moments', { title: 'Kept moment', at: Date.now() + 3600000 }, rm.token)
+const selfRemove = await post(`/api/members/${rc.me.id}/remove`, { deleteContent: false }, rc.token)
+check('self removal is rejected', selfRemove.status === 400, selfRemove.status)
+const removed = await post(`/api/members/${rm.me.id}/remove`, { deleteContent: false }, rc.token).then((r) => r.json())
+check(
+  'member removal reserves the seat',
+  removed.ok === true && removed.reserved?.id === rm.me.id && removed.reserved?.expiresAt > Date.now(),
+  removed,
+)
+check('removed member token stops working', (await get('/api/me', rm.token)).status === 401, null)
+check('removed member key stops working', (await post('/api/signin', { key: rm.signInKey })).status === 401, null)
+const ownerMe = await get('/api/me', rc.token).then((r) => r.json())
+check(
+  'owner sees the reserved seat',
+  ownerMe.members.length === 1 && ownerMe.reserved?.some((r) => r.id === rm.me.id),
+  ownerMe.reserved,
+)
+const histKeep = await get('/api/messages?limit=50', rc.token).then((r) => r.json())
+check(
+  'removal keeps history by default',
+  histKeep.messages.some((m) => m.id === keepMsg.message.id) &&
+    histKeep.messages.some((m) => m.kind === 'system' && /was removed/.test(m.body || '')),
+  histKeep.messages.slice(-2),
+)
+const reactRow = histKeep.messages.find((m) => m.id === reactMsg.message.id)
+check(
+  'removed member reactions are stripped',
+  !!reactRow && !(reactRow.meta?.reactions && rm.me.id in reactRow.meta.reactions),
+  reactRow?.meta,
+)
+const keptMoments = await get('/api/moments', rc.token).then((r) => r.json())
+check('removal keeps moments with history', keptMoments.moments.some((m) => m.title === 'Kept moment'), keptMoments.moments)
+const link = await post(`/api/members/${rm.me.id}/rejoin-link`, {}, rc.token).then((r) => r.json())
+check(
+  'rejoin link is created',
+  typeof link.token === 'string' && link.path?.includes(link.token) && link.expiresAt > Date.now(),
+  link,
+)
+const back = await post('/api/rejoin', { token: link.token }).then((r) => r.json())
+check(
+  'rejoin restores the same member',
+  !!back.token && back.me?.id === rm.me.id && back.me?.name === 'Removed' && /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/.test(back.signInKey || ''),
+  back.me,
+)
+check('rejoin link works only once', (await post('/api/rejoin', { token: link.token })).status === 404, null)
+const backMe = await get('/api/me', back.token)
+check('rejoined member session works', backMe.status === 200, backMe.status)
+const histBack = await get('/api/messages?limit=50', back.token).then((r) => r.json())
+check('kept history is visible after rejoin', histBack.messages.some((m) => m.id === keepMsg.message.id), histBack.messages.length)
+await post('/api/messages', { kind: 'text', body: 'delete me', clientId: 'rm-del' }, back.token)
+await post('/api/moments', { title: 'Delete moment', at: Date.now() + 3600000 }, back.token)
+const removed2 = await post(`/api/members/${rm.me.id}/remove`, { deleteContent: true }, rc.token).then((r) => r.json())
+const histDel = await get('/api/messages?limit=50', rc.token).then((r) => r.json())
+const momentsDel = await get('/api/moments', rc.token).then((r) => r.json())
+check(
+  'removal can delete messages and moments',
+  removed2.ok === true &&
+    !histDel.messages.some((m) => m.memberId === rm.me.id) &&
+    !histDel.messages.some((m) => m.id === keepMsg.message.id) &&
+    !momentsDel.moments.some((m) => m.title === 'Delete moment' || m.title === 'Kept moment'),
+  { msgs: histDel.messages.slice(-2), moments: momentsDel.moments },
+)
+check('removed member cannot be removed twice', (await post(`/api/members/${rm.me.id}/remove`, {}, rc.token)).status === 404, null)
+for (let i = 0; i < 4; i++) {
+  const joined = await post('/api/join', { code: rc.circle.code, name: 'Seat ' + i })
+  check('seat ' + i + ' joins while one seat is reserved', joined.status === 200, joined.status)
+}
+const full = await post('/api/join', { code: rc.circle.code, name: 'Seat 5' })
+const fullBody = await full.json()
+check('reserved seat counts toward the six-seat limit', full.status === 409 && fullBody.error === 'circle_full', fullBody)
+const released = await post(`/api/members/${rm.me.id}/release`, {}, rc.token)
+check('reserved seat can be released early', released.status === 200, released.status)
+const seat5 = await post('/api/join', { code: rc.circle.code, name: 'Seat 5' })
+check('released seat can be filled', seat5.status === 200, seat5.status)
+const afterRelease = await get('/api/me', rc.token).then((r) => r.json())
+check(
+  'released seat leaves the reserved list',
+  afterRelease.members.length === 6 && !afterRelease.reserved.some((r) => r.id === rm.me.id),
+  { members: afterRelease.members.length, reserved: afterRelease.reserved },
+)
+const staleLink = await post(`/api/members/${rm.me.id}/rejoin-link`, {}, rc.token)
+check('released seat has no rejoin link', staleLink.status === 404, staleLink.status)
+
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

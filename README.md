@@ -70,7 +70,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 168 checks
+bun run check              # typecheck, build, server, reset, 204 checks
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -81,7 +81,7 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test               # 168 checks against the running local server
+bun run test               # 204 checks against the running local server
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
@@ -91,17 +91,20 @@ no remote.
 The suites create real circles over HTTP and assert on the responses, then
 leave them in the local database.
 
-- `test/features.mjs` — 75 checks: states, places and TTL, reciprocity, phone
+- `test/features.mjs` — 99 checks: states, places and TTL, reciprocity, phone
   and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
   key rotation and revocation, state write rate limits, reaction removal on
-  leave and the last-member circle delete.
-- `test/smoke.mjs` — 93 checks: auth, sign-in and sign-out revocation, messages,
+  leave, the last-member circle delete, member removal with and without
+  content delete, reserved seats counting toward the six seats, one-time
+  re-admit links and early seat release.
+- `test/smoke.mjs` — 105 checks: auth, sign-in and sign-out revocation, messages,
   media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
   native manifest/service-worker contracts, a redacted leave broadcast, a
-  live-socket presence probe, photo delete cleanup, and removal of the leaver's
-  asks, photos, thumbnails and moments.
+  live-socket presence probe, photo delete cleanup, removal-with-delete of a
+  member's messages, moments, photos and thumbnails, one-time re-admit, and
+  removal of the leaver's asks, photos, thumbnails and moments.
 
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.

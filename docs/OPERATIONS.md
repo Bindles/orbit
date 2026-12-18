@@ -73,7 +73,7 @@ stops working and the member's other sessions end at once. Operators do nothing.
   auth. Use `build` to confirm which build is live.
 - `GET /api/config` and `/api/boot` return the same `version` and `build`.
 - Settings shows version and build in the footer.
-- `bun run check` runs typecheck, build, reset, 75 feature checks and 93 smoke
+- `bun run check` runs typecheck, build, reset, 99 feature checks and 105 smoke
   checks. It uses a server already on `127.0.0.1:8787`, or starts one and stops
   it at the end.
 - `.github/workflows/check.yml` runs `bun run check` on pushes to `main` and on

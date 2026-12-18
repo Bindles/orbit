@@ -1,7 +1,8 @@
 # Orbit — Roadmap to 1.0
 
-Status: 18 December 2026. Current build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Preview and production both run `d419a21dc1`.
+Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
+`v0.9.0`). Preview and production both run `d419a21dc1`. The local working tree
+has newer member removal and re-admit work (`b4ac02c93a`, not deployed yet).
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -36,9 +37,14 @@ Shipped and live:
 - Rate limits on content and account writes. Leaving removes the member's R2
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
-- `bun run check` (168 HTTP checks: 75 feature, 93 smoke), typecheck, a 44.3 kB
-  gzip app bundle, a 65.3 kB gzip shell and an 18.3 kB gzip Worker. Version and
+- `bun run check` (204 HTTP checks: 99 feature, 105 smoke), typecheck, a 45.9 kB
+  gzip app bundle, a 66.8 kB gzip shell and a 19.6 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
+- Local build only, not deployed yet: any member can remove another member
+  (keep history or delete their messages), the seat stays reserved for 30 days,
+  a one-time link restores the same identity and key, and a reserved seat can
+  be released early. A full circle hides invite actions and shows reserved
+  seats in its place.
 - Local Git repository tagged `v0.9.0`, `.gitignore` for generated files,
   `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md` and a GitHub Actions
   workflow for `bun run check`.
@@ -135,13 +141,21 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T2 partial: limits cover every content and account write
-except sign-out; one 429 test covers state writes, more per-group 429 tests
-still needed. T6 partial: self-leave, last-member circle delete and photo
-delete cleanup are done with tests; removal-with-delete (T4) and the orphan
-check are not built. Local check: a leave with 201 tiny PNG items computed 1005
-R2 keys across 3 delete chunks and removed all 201 stored originals; bulk real
-thumbnail deletion at that scale was not tested. Other items not started.
+Progress (18 Dec 2026): T4 and T5 done in the local build, not deployed yet:
+any member can remove another with confirmation (keep history or delete
+messages/moments and all R2 originals and thumbnails), reserved seats count
+toward the six seats for 30 days, a one-time link restores the same member and
+issues a new sign-in key, and a reserved seat can be released early. Tests
+cover both removal modes, one-time use, revoked sessions/keys and seat limits.
+T6 partial: self-leave, last-member circle delete, photo delete and
+removal-with-delete cleanup are done with tests; the orphan check is not built.
+Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3
+delete chunks and removed all 201 stored originals; bulk real thumbnail
+deletion at that scale was not tested. T9 partial: a full circle hides invite
+actions; one-time or 24-hour invite links are not built. T2 partial: limits
+cover every content and account write except sign-out and the new
+remove/rejoin-link/release routes; more per-group 429 tests still needed.
+Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 
@@ -247,7 +261,7 @@ the key; passkeys or TOTP; native wrappers; translated UI.
 
 1. Initialize Git with safe ignores. Commit the current tree. Tag `v0.9.0`.
 2. Set `package.json` and `desktop/Cargo.toml` to `0.9.0`.
-3. Add `bun run check` and a CI workflow. Make it run all 168 checks.
+3. Add `bun run check` and a CI workflow. Make it run all checks.
 4. Write the operations note: URLs, site ID, bindings, secret locations,
    owners, and rotation steps.
 5. Run a D1 export on preview and restore it. Decide where R2 media copies

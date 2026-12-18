@@ -3,6 +3,21 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [Unreleased]
+
+### Added
+
+- Remove a member from their profile card after a confirm. Choose **keep their
+  history** or **delete their messages and moments**; their sessions, push
+  subscriptions, phone, note, place and sign-in key stop at once. The seat stays
+  reserved for 30 days and counts toward the six seats.
+- Reserved seats appear in People with **Invite back** and **Release seat**.
+  **Invite back** makes a one-time link that restores the same member, replaces
+  their sign-in key and posts a system line. The link fails after one use or
+  after the seat ends.
+- A full circle hides the invite code, link and rotate actions and says why.
+- 204 HTTP checks: 99 feature and 105 smoke.
+
 ## [0.9.0] — 2026-12-18
 
 First version-controlled baseline.

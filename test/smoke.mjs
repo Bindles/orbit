@@ -218,7 +218,7 @@ const run = async () => {
   // join
   const join = await call('/api/join', { method: 'POST', body: { code, name: 'Ava' } })
   ok('join with code', join.status === 200 && !!join.data?.token)
-  const t2 = join.data.token
+  let t2 = join.data.token
   const me2 = join.data.me
 
   const joinBad = await call('/api/join', { method: 'POST', body: { code: 'ZZZZZZZ', name: 'Nobody' } })
@@ -550,6 +550,79 @@ const run = async () => {
     s1.ws.close()
     s2.ws.close()
   }
+
+  // removal: a member loses access, and optionally their content, while the seat stays reserved
+  const avaOldKey = join.data.signInKey
+  const cleoUp = await call('/api/media', {
+    method: 'POST',
+    token: t2,
+    raw: true,
+    body: fixture,
+    headers: { 'content-type': 'image/jpeg' },
+  })
+  const cleoPhoto = await call('/api/messages', {
+    method: 'POST',
+    token: t2,
+    body: { kind: 'photo', mediaKey: cleoUp.data.key, meta: { w: 800, h: 600 }, clientId: 'smoke-remove-photo' },
+  })
+  ok('removed member photo posted', cleoPhoto.status === 200 && !!cleoPhoto.data?.message?.mediaUrl, JSON.stringify(cleoPhoto.data))
+  await call('/api/moments', { method: 'POST', token: t2, body: { title: 'Removed dinner', at: Date.now() + 3600000 } })
+  const cleoMediaUrl = cleoPhoto.data.message.mediaUrl
+  const cleoThumb = (w) => cleoMediaUrl.replace('/api/m/', '/api/t/') + '&w=' + w
+  const removed = await call(`/api/members/${me2.id}/remove`, { method: 'POST', token: t1, body: { deleteContent: true } })
+  ok('remove member and delete content', removed.status === 200 && removed.data?.reserved?.id === me2.id, JSON.stringify(removed.data))
+  const cleoAfterRemove = await call('/api/me', { token: t2 })
+  ok('removed member session is revoked', cleoAfterRemove.status === 401, String(cleoAfterRemove.status))
+  const cleoKeySignIn = await call('/api/signin', { method: 'POST', body: { key: avaOldKey } })
+  ok('removed member key cannot sign in', cleoKeySignIn.status === 401, String(cleoKeySignIn.status))
+  const afterRemoveHistory = await call('/api/messages?limit=50', { token: t1 })
+  ok(
+    'removed member messages are gone',
+    afterRemoveHistory.status === 200 && !afterRemoveHistory.data.messages.some((m) => m.memberId === me2.id),
+    String(afterRemoveHistory.status),
+  )
+  const afterRemoveMoments = await call('/api/moments', { token: t1 })
+  ok(
+    'removed member moments are gone',
+    afterRemoveMoments.status === 200 && !afterRemoveMoments.data.moments.some((m) => m.title === 'Removed dinner'),
+  )
+  const goneCleoMedia = await call(cleoMediaUrl, { origin: null, raw: true })
+  const goneCleoThumbs = await Promise.all([320, 480, 520, 640].map((w) => call(cleoThumb(w), { origin: null, raw: true })))
+  ok(
+    'removed member media and thumbnails are gone',
+    goneCleoMedia.status === 404 && goneCleoThumbs.every((r) => r.status === 404),
+    [goneCleoMedia.status, ...goneCleoThumbs.map((r) => r.status)].join(','),
+  )
+  const ownerAfterRemove = await call('/api/me', { token: t1 })
+  ok(
+    'removed seat is reserved',
+    ownerAfterRemove.status === 200 && ownerAfterRemove.data.reserved?.some((r) => r.id === me2.id),
+    JSON.stringify(ownerAfterRemove.data.reserved),
+  )
+  const cleoLink = await call(`/api/members/${me2.id}/rejoin-link`, { method: 'POST', token: t1 })
+  ok(
+    'rejoin link is made',
+    cleoLink.status === 200 && typeof cleoLink.data?.token === 'string' && cleoLink.data?.path?.includes('rejoin='),
+    String(cleoLink.status),
+  )
+  const cleoBack = await call('/api/rejoin', { method: 'POST', body: { token: cleoLink.data.token } })
+  ok(
+    'rejoin restores the same member',
+    cleoBack.status === 200 &&
+      cleoBack.data?.me?.id === me2.id &&
+      /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/.test(String(cleoBack.data?.signInKey || '')),
+    JSON.stringify(cleoBack.data?.me),
+  )
+  const cleoLinkAgain = await call('/api/rejoin', { method: 'POST', body: { token: cleoLink.data.token } })
+  ok('rejoin link works once', cleoLinkAgain.status === 404, String(cleoLinkAgain.status))
+  const cleoBackToken = cleoBack.data?.token
+  t2 = cleoBackToken
+  const cleoBackMe = await call('/api/me', { token: t2 })
+  ok(
+    'rejoined member is active again',
+    cleoBackMe.status === 200 && cleoBackMe.data?.me?.id === me2.id && cleoBackMe.data?.me?.name === 'Ava',
+    String(cleoBackMe.status),
+  )
 
   // leave: the room must learn the id, but not the phone or a fresh place
   const askLeave = await call('/api/messages', {

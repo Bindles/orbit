@@ -21,6 +21,7 @@ type Me = {
   hasPlace?: boolean
   hasKey?: boolean
 }
+type Reserved = { id: string; name: string; hue: number; removedAt: number; expiresAt: number }
 type Circle = { id: string; name: string; code: string; createdAt: number }
 type MsgKind = 'text' | 'pulse' | 'voice' | 'photo' | 'system' | 'ask' | 'spark'
 type Msg = {
@@ -200,6 +201,7 @@ const S = {
   me: null as Me | null,
   circle: null as Circle | null,
   members: [] as Me[],
+  reserved: [] as Reserved[],
   messages: [] as Msg[],
   pinned: null as Msg | null,
   moments: [] as Moment[],
@@ -626,6 +628,7 @@ function signOut() {
   S.circle = null
   S.messages = []
   S.members = []
+  S.reserved = []
   S.pinned = null
   S.moments = []
   S.sparks = []
@@ -644,7 +647,10 @@ function signOut() {
   S.lastReadSent = 0
   updateBadge()
   hydrated = false
-  renderGate('create')
+  // A fresh rejoin link is still waiting in the address bar: keep it in view.
+  const pendingRejoin = new URLSearchParams(location.search).get('rejoin')
+  if (pendingRejoin) renderRejoinGate(pendingRejoin)
+  else renderGate('create')
 }
 
 /* ------------------------------------------------------------------ */
@@ -693,6 +699,9 @@ function errorText(code: string): string {
     invalid_note: 'Keep it under 80 plain characters — no angle brackets.',
     invalid_target: 'That person is no longer in your orbit.',
     invalid_emoji: 'That reaction is not available.',
+    invalid_rejoin: 'That rejoin link is invalid or has already been used.',
+    cannot_remove_self: 'Use Leave the circle to remove yourself.',
+    not_found: 'That is no longer available.',
   }
   return map[code] || 'Something went wrong. Try again.'
 }
@@ -1270,6 +1279,7 @@ type Boot = {
   me: Me
   circle: Circle
   members: Me[]
+  reserved: Reserved[]
   messages: Msg[]
   pinned: Msg | null
   moments: Moment[]
@@ -1341,6 +1351,7 @@ function writeSnapshot() {
         me: S.me!,
         circle: S.circle!,
         members: S.members,
+        reserved: S.reserved,
         messages: S.messages.slice(-SNAP_MESSAGES),
         pinned: S.pinned,
         moments: S.moments,
@@ -1385,6 +1396,7 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   S.me = data.me
   S.circle = data.circle
   S.members = data.members
+  S.reserved = Array.isArray(data.reserved) ? data.reserved : []
   // A background reconcile can land while a message is still uploading. The
   // server payload cannot contain that optimistic row yet, so keep it and let
   // its own response confirm it instead of making the bubble disappear.
@@ -1481,6 +1493,14 @@ async function boot() {
   applyTheme()
   applyAtmo()
 
+  const rejoin = new URLSearchParams(location.search).get('rejoin')
+  // A one-time invite back needs no session. A dead old session signs out into
+  // this same gate from signOut(), so the link is never hidden by a stale tab.
+  if (!S.token && rejoin) {
+    renderRejoinGate(rejoin)
+    return
+  }
+
   const deep = new URLSearchParams(location.search).get('code') || location.hash.match(/join\/([A-Za-z0-9]+)/)?.[1]
 
   // Fast path: the last screen is on disk, so paint it now and reconcile after.
@@ -1517,6 +1537,93 @@ function learnReads() {
 /* ------------------------------------------------------------------ */
 /* gate                                                               */
 /* ------------------------------------------------------------------ */
+
+function renderRejoinGate(token: string) {
+  const app = $('#app')!
+  app.hidden = false
+  app.innerHTML = ''
+  const err = el('div', { class: 'err', role: 'alert' })
+  const submit = el('button', { class: 'btn primary', type: 'submit' }, 'Rejoin the circle')
+  let busy = false
+  const form = el(
+    'form',
+    {
+      onsubmit: async (ev: Event) => {
+        ev.preventDefault()
+        if (busy) return
+        busy = true
+        submit.disabled = true
+        err.textContent = ''
+        submit.textContent = 'Joining…'
+        try {
+          const result = await api<{
+            token: string
+            signInKey?: string
+            me: Me
+            circle: Circle
+            members: Me[]
+            reserved?: Reserved[]
+          }>('/api/rejoin', { body: { token } })
+          S.token = result.token
+          localStorage.setItem(LS.token, result.token)
+          history.replaceState(null, '', location.pathname + location.hash)
+          const next = await fetchBoot()
+          const fallback: Boot = {
+            me: result.me,
+            circle: result.circle,
+            members: result.members || [result.me],
+            reserved: result.reserved || [],
+            messages: [],
+            pinned: null,
+            moments: [],
+            counts: { messages: 0, photos: 0 },
+            sparks: [],
+            memories: [],
+            config: S.config,
+          }
+          hydrate(next ?? fallback, 'server')
+          if (result.signInKey) {
+            const freshKey = result.signInKey
+            setTimeout(() => openSignInKeySheet(freshKey, 'first'), 700)
+          }
+        } catch (e) {
+          err.textContent = errorText(e instanceof ApiError ? e.code : 'network')
+          submit.disabled = false
+          submit.textContent = 'Rejoin the circle'
+          busy = false
+        }
+      },
+    },
+    el('p', { class: 'hint' }, 'This one-time link restores your seat in the circle. You will get a new sign-in key.'),
+    submit,
+    err,
+  )
+  app.append(
+    el(
+      'div',
+      { class: 'gate' },
+      el(
+        'div',
+        { class: 'mark', 'aria-hidden': 'true' },
+        el('img', { class: 'mark-img', src: '/icon-192.png', alt: '', width: 84, height: 84 }),
+      ),
+      el('h1', {}, 'Welcome ', el('span', {}, 'back.')),
+      form,
+      el(
+        'button',
+        {
+          class: 'gate-alt',
+          type: 'button',
+          onclick: () => {
+            history.replaceState(null, '', location.pathname + location.hash)
+            renderGate('create')
+          },
+        },
+        'Use a sign-in key instead',
+      ),
+    ),
+  )
+}
 
 function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
   const app = $('#app')!
@@ -1614,6 +1721,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
             me: Me
             circle: Circle
             members: Me[]
+            reserved?: Reserved[]
             signInKey?: string
           }>(path, { body })
           S.token = result.token
@@ -1627,6 +1735,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
             me: result.me,
             circle: result.circle,
             members: result.members || [result.me],
+            reserved: result.reserved || [],
             messages: [],
             pinned: null,
             moments: [],
@@ -2432,7 +2541,12 @@ function emptyState(title: string, text: string): HTMLElement {
 /* ------------------------------------------------------------------ */
 
 function memberOf(id: string): Me | undefined {
-  return S.members.find((m) => m.id === id)
+  const active = S.members.find((m) => m.id === id)
+  if (active) return active
+  // A removed member keeps their name on old messages while the seat is
+  // reserved. After that, callers show "Former member".
+  const held = S.reserved.find((r) => r.id === id)
+  return held ? ({ id: held.id, name: held.name, hue: held.hue } as Me) : undefined
 }
 
 function bubbleFor(m: Msg): HTMLElement {
@@ -2680,7 +2794,7 @@ function messageNode(m: Msg, prev: Msg | undefined): HTMLElement {
 
   const stack = el('div', { class: 'stack' })
   if (!mine && !run) {
-    stack.append(el('div', { class: 'meta-line' }, el('b', { style: { fontWeight: '600', color: 'var(--ink-soft)' } }, author?.name || 'Someone'), clock(m.createdAt)))
+    stack.append(el('div', { class: 'meta-line' }, el('b', { style: { fontWeight: '600', color: 'var(--ink-soft)' } }, author?.name || 'Former member'), clock(m.createdAt)))
   }
   stack.append(bubbleFor(m))
   const reacts = reactionRow(m)
@@ -5054,14 +5168,139 @@ function openPerson(m: Me) {
         ),
       ),
     )
+    panel.append(
+      el(
+        'button',
+        {
+          class: 'btn small danger',
+          type: 'button',
+          style: { width: '100%', marginTop: '12px' },
+          onclick: () => openRemoveMember(m),
+        },
+        'Remove from orbit',
+      ),
+    )
   })
+}
+
+function openRemoveMember(m: Me) {
+  openSheet((panel) => {
+    panel.append(el('h2', {}, `Remove ${m.name}?`))
+    panel.append(
+      el(
+        'p',
+        { class: 'hint' },
+        'They lose access at once and their sign-in key stops working. The seat stays reserved for 30 days, so you can invite them back with a one-time link.',
+      ),
+    )
+    let busy = false
+    const go = async (deleteContent: boolean) => {
+      if (busy) return
+      busy = true
+      try {
+        await api(`/api/members/${m.id}/remove`, { method: 'POST', body: { deleteContent } })
+        closeSheet(false, false, true)
+        await reconcile()
+        toast(deleteContent ? `${m.name} removed and their content deleted` : `${m.name} removed from the orbit`)
+      } catch (e) {
+        busy = false
+        toast(errorText(e instanceof ApiError ? e.code : 'network'))
+      }
+    }
+    panel.append(
+      el(
+        'button',
+        { class: 'btn', type: 'button', style: { width: '100%', marginBottom: '8px' }, onclick: () => void go(false) },
+        'Remove and keep their history',
+      ),
+      el(
+        'button',
+        { class: 'btn danger', type: 'button', style: { width: '100%', marginBottom: '8px' }, onclick: () => void go(true) },
+        'Remove and delete their messages',
+      ),
+      el('button', { class: 'btn small', type: 'button', onclick: () => openPerson(m) }, 'Cancel'),
+    )
+  })
+}
+
+async function releaseReserved(r: Reserved) {
+  if (!confirm(`Release the seat held for ${r.name}? Any invite-back link stops working.`)) return
+  try {
+    await api(`/api/members/${r.id}/release`, { method: 'POST' })
+    await reconcile()
+    if (document.querySelector('.sheet')) openPeople()
+    toast('Reserved seat released')
+  } catch (e) {
+    toast(errorText(e instanceof ApiError ? e.code : 'network'))
+  }
+}
+
+async function openRejoinLink(r: Reserved) {
+  try {
+    const res = await api<{ token: string; path: string; expiresAt: number }>(`/api/members/${r.id}/rejoin-link`, {
+      method: 'POST',
+    })
+    const url = location.origin + res.path
+    const until = new Date(res.expiresAt).toLocaleDateString()
+    openSheet((panel) => {
+      panel.append(el('h2', {}, `Invite ${r.name} back`))
+      panel.append(
+        el(
+          'p',
+          { class: 'hint' },
+          `A one-time link that restores ${r.name}'s seat until ${until}. It works once; making a new link cancels this one.`,
+        ),
+      )
+      panel.append(
+        el(
+          'div',
+          { class: 'codebox' },
+          el('div', { class: 'code', style: { fontSize: '12px', wordBreak: 'break-all', userSelect: 'all' } }, url),
+        ),
+      )
+      panel.append(
+        el(
+          'div',
+          { class: 'row', style: { marginBottom: '8px' } },
+          el('button', { class: 'btn primary', type: 'button', onclick: () => copyText(url) }, 'Copy link'),
+          el(
+            'button',
+            {
+              class: 'btn',
+              type: 'button',
+              onclick: () => {
+                if (navigator.share) {
+                  navigator
+                    .share({
+                      title: `Come back to ${S.circle?.name || 'Orbit'}`,
+                      text: `Your seat in ${S.circle?.name || 'our orbit'} is still here. This link rejoins you once.`,
+                      url,
+                    })
+                    .catch(() => {})
+                } else {
+                  copyText(url)
+                }
+              },
+            },
+            'Share',
+          ),
+        ),
+      )
+      panel.append(
+        el('button', { class: 'btn small', type: 'button', style: { width: '100%' }, onclick: () => openPeople() }, 'Back to people'),
+      )
+    })
+  } catch (e) {
+    toast(errorText(e instanceof ApiError ? e.code : 'network'))
+  }
 }
 
 function openPeople(invite = false) {
   if (!S.circle) return
   openSheet((panel) => {
     openPeopleSheet = true
-    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${S.members.length} of ${S.config.capacity} seats filled · live presence updates instantly.`))
+    const seats = S.members.length + S.reserved.length
+    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${seats} of ${S.config.capacity} seats filled · live presence updates instantly.`))
 
     const ownPhone = S.me?.phone
     panel.append(
@@ -5213,6 +5452,43 @@ function openPeople(invite = false) {
     }
     panel.append(el('div', { class: 'field', style: { marginTop: '10px' } }, el('label', {}, 'Your state — everyone sees it'), segState))
 
+    const seatsFull = seats >= S.config.capacity
+    if (S.reserved.length) {
+      panel.append(el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Reserved seats — held for 30 days'))
+      const held = el('div', { class: 'people-list' })
+      for (const r of S.reserved) {
+        const daysLeft = Math.max(1, Math.ceil((r.expiresAt - Date.now()) / 86400000))
+        held.append(
+          el(
+            'div',
+            { class: 'person', 'data-id': r.id, style: { flexDirection: 'column', alignItems: 'stretch', gap: '8px' } },
+            el(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
+              avatar(r.name, r.hue, 'away'),
+              el(
+                'div',
+                { class: 'person-text' },
+                el('div', { class: 'nm' }, r.name),
+                el('div', { class: 'st' }, `Seat held · ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`),
+              ),
+            ),
+            el(
+              'div',
+              { class: 'row' },
+              el('button', { class: 'btn small', type: 'button', onclick: () => void openRejoinLink(r) }, 'Invite back'),
+              el('button', { class: 'btn small', type: 'button', onclick: () => void releaseReserved(r) }, 'Release seat'),
+            ),
+          ),
+        )
+      }
+      panel.append(held)
+    }
+    if (seatsFull) {
+      panel.append(
+        el('p', { class: 'hint' }, 'The circle is full. Remove a member or release a reserved seat to invite someone new.'),
+      )
+    } else {
     const code = S.circle!.code
     const codeButton = el(
       'button',
@@ -5303,6 +5579,7 @@ function openPeople(invite = false) {
         'Rotate the invite code',
       ),
     )
+    }
     if (invite) panel.querySelector('.codebox')?.scrollIntoView({ block: 'center' })
   })
 }
@@ -6648,6 +6925,36 @@ class Live {
           void refreshMembers()
           break
         }
+        if (data.action === 'remove' || data.action === 'release') {
+          if (data.action === 'remove' && updated.id === S.me?.id) {
+            signOut()
+            toast('You were removed from the circle.', 5000)
+            break
+          }
+          S.members = S.members.filter((m) => m.id !== updated.id)
+          S.presence.delete(updated.id)
+          S.read.delete(updated.id)
+          S.typing.delete(updated.id)
+          if (data.action === 'remove' && data.deleteContent) {
+            S.messages = S.messages.filter(
+              (m) => m.memberId !== updated.id && !(m.kind === 'ask' && m.meta?.to === updated.id),
+            )
+            for (const m of S.messages) {
+              if (m.meta?.reactions && updated.id in m.meta.reactions) delete m.meta.reactions[updated.id]
+            }
+            if (S.pinned?.memberId === updated.id || S.pinned?.meta?.to === updated.id) S.pinned = null
+          }
+          if (openPersonId === updated.id) closeSheet()
+          closeMenu()
+          rebuildStream()
+          refreshOrbit()
+          refreshCards()
+          paintWhere()
+          void reconcile().then(() => {
+            if (openPeopleSheet) openPeople()
+          })
+          break
+        }
         if (data.action === 'leave') {
           // The server has already deleted this member's messages. Mirror that
           // here so an open client cannot keep calling or exporting them.
@@ -6693,6 +7000,7 @@ class Live {
         } else {
           S.members.push(updated)
         }
+        if (data.action === 'join') S.reserved = S.reserved.filter((r) => r.id !== updated.id)
         if (updated.id === S.me?.id && S.me) {
           S.me.state = updated.state
           S.me.phone = updated.phone ?? null
@@ -6798,11 +7106,12 @@ for (const ev of ['pointerdown', 'keydown', 'touchstart'] as const) {
 async function refreshMembers() {
   const token = S.token
   try {
-    const res = await api<{ me: Me; circle: Circle; members: Me[] }>('/api/me')
+    const res = await api<{ me: Me; circle: Circle; members: Me[]; reserved?: Reserved[] }>('/api/me')
     if (token !== S.token) return
     S.me = res.me
     S.circle = res.circle
     S.members = res.members
+    if (Array.isArray(res.reserved)) S.reserved = res.reserved
     learnReads()
     refreshOrbit()
     paintWhere()
