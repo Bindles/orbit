@@ -56,6 +56,43 @@ async function backdateReservation(memberId, removedAt) {
   return false
 }
 
+/** Local-only test helper: set a message's raw meta JSON in the local D1 file. */
+async function setMessageMeta(messageId, meta) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    for (const file of sqliteFiles('dev/.wrangler')) {
+      try {
+        const db = new Database(file)
+        db.exec('PRAGMA busy_timeout = 1000')
+        const result = db.query('UPDATE messages SET meta = ? WHERE id = ?').run(meta, messageId)
+        db.close()
+        if (result.changes > 0) return true
+      } catch {
+        /* another database file or a short lock: try again */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  return false
+}
+
+/** Local-only test helper: clear local rate limits before the smoke suite runs next. */
+async function resetLocalAttempts() {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    for (const file of sqliteFiles('dev/.wrangler')) {
+      try {
+        const db = new Database(file)
+        db.exec('PRAGMA busy_timeout = 1000')
+        db.exec('DELETE FROM attempts')
+        db.close()
+        return
+      } catch {
+        /* another database file or a short lock: try again */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+}
+
 const owner = await post('/api/circle', { name: 'Owner', circleName: 'Feature Lab' }).then((r) => r.json())
 const code = owner.circle.code
 const a = await post('/api/join', { code, name: 'Ava' }).then((r) => r.json())
@@ -146,6 +183,38 @@ const r3 = await post(`/api/messages/${msg.message.id}/react`, { emoji: '💀' }
 check('unknown emoji rejected', r3.status === 400, r3.status)
 const r4 = await post(`/api/messages/${msg.message.id}/react`, { emoji: '👍' }, a.token).then((r) => r.json())
 check('second reaction replaces', r4.meta && r4.meta.reactions[a.me.id] === '👍', r4)
+
+// one-batch react: normalize odd meta and leave the meta unchanged on 429
+await setMessageMeta(msg.message.id, '{"x":1,"reactions":"bad"}')
+const normRes = await post(`/api/messages/${msg.message.id}/react`, { emoji: '👍' }, a.token)
+const normBody = await normRes.json()
+check(
+  'react normalizes non-object reactions and keeps other meta',
+  normRes.status === 200 && normBody.meta?.x === 1 && normBody.meta?.reactions?.[a.me.id] === '👍',
+  normBody,
+)
+await setMessageMeta(msg.message.id, 'not json')
+const broken = await post(`/api/messages/${msg.message.id}/react`, { emoji: '❤️' }, a.token).then((r) => r.json())
+check('react recovers invalid meta', broken.meta?.reactions?.[a.me.id] === '❤️', broken)
+const missingBad = await post('/api/messages/m_missing/react', { emoji: '💀' }, owner.token)
+check('react missing message beats invalid emoji', missingBad.status === 404, missingBad.status)
+let rlOk = 0
+let rlLimited = 0
+for (let i = 0; i < 121; i++) {
+  const r = await post(`/api/messages/${msg.message.id}/react`, { emoji: '👍' }, owner.token)
+  if (r.status === 200) rlOk++
+  else if (r.status === 429) rlLimited++
+}
+check('reaction writes are rate limited', rlOk === 120 && rlLimited === 1, { rlOk, rlLimited })
+const rlBoot = await get('/api/boot?limit=50', owner.token).then((r) => r.json())
+const rlAfter = rlBoot.messages.find((m) => m.id === msg.message.id)
+check(
+  'rate-limited reaction leaves meta unchanged',
+  !!rlAfter && !(rlAfter.meta?.reactions && owner.me.id in rlAfter.meta.reactions),
+  rlAfter?.meta,
+)
+const limitedBad = await post(`/api/messages/${msg.message.id}/react`, { emoji: '💀' }, owner.token)
+check('rate limit beats invalid emoji', limitedBad.status === 429, limitedBad.status)
 
 // sparks are ordinary stored messages with a little prompt metadata
 const spark = await post(
@@ -270,12 +339,20 @@ check(
   targetAfter?.meta,
 )
 
-// the last member closes the circle, its messages and its seats
+// the last member closes the circle, its messages, seats and pending links
 const last = await post('/api/circle', { name: 'Last', circleName: 'Last Seat Lab' }).then((r) => r.json())
+const lastTemp = await post('/api/join', { code: last.circle.code, name: 'Temp' }).then((r) => r.json())
+const lastLink = await post(`/api/members/${lastTemp.me.id}/rejoin-link`, {}, last.token).then((r) => r.json())
+await post(`/api/members/${lastTemp.me.id}/remove`, { deleteContent: false }, last.token)
 const lastLeave = await post('/api/leave', {}, last.token)
 check('last member leaves cleanly', lastLeave.status === 200, lastLeave.status)
+const rejoinAfterLast = await post('/api/rejoin', { token: lastLink.token })
 const lateJoin = await post('/api/join', { code: last.circle.code, name: 'Late' })
-check('empty circle cannot be joined', lateJoin.status === 404, lateJoin.status)
+check(
+  'last leave removes reserved seats and rejoin links',
+  rejoinAfterLast.status === 404 && lateJoin.status === 404,
+  [rejoinAfterLast.status, lateJoin.status],
+)
 
 // member removal, reserved seats and one-time re-admit links
 const rc = await post('/api/circle', { name: 'Remover', circleName: 'Removal Lab' }).then((r) => r.json())
@@ -384,5 +461,6 @@ check('released seat has no rejoin link', staleLink.status === 404, staleLink.st
 const releaseAgain = await post(`/api/members/${reusedId}/release`, {}, rc.token)
 check('releasing a seat twice returns 404', releaseAgain.status === 404, releaseAgain.status)
 
+await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

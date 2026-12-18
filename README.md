@@ -19,7 +19,7 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client (~46.4 kB gzip
-app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.8 kB gzip,
+app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.9 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 
@@ -71,7 +71,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 209 checks
+bun run check              # typecheck, build, server, reset, 215 checks
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -82,7 +82,7 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test               # 209 checks against the running local server
+bun run test               # 215 checks against the running local server
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
@@ -92,15 +92,16 @@ no remote.
 The suites create real circles over HTTP and assert on the responses, then
 leave them in the local database.
 
-- `test/features.mjs` — 104 checks: states, places and TTL, reciprocity, phone
+- `test/features.mjs` — 110 checks: states, places and TTL, reciprocity, phone
   and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
   key rotation and revocation, state write rate limits, reaction removal on
   leave, the last-member circle delete, member removal with and without
   content delete, reserved seats counting toward the six seats, one-time
-  re-admit links, early seat release, and expired seats and links (aged in the
-  local D1 file by a test helper).
+  re-admit links, early seat release, expired seats and links (aged in the
+  local D1 file by a test helper), react meta normalization, react rate-limit
+  atomicity and ordering, and last-leave cleanup of reserved seats and links.
 - `test/smoke.mjs` — 105 checks: auth, sign-in and sign-out revocation, messages,
   media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
   native manifest/service-worker contracts, a redacted leave broadcast, a
@@ -329,12 +330,13 @@ it opens production.
   the snapshot, then reconciles. Signing out or leaving the circle deletes it.
 - **Fewer D1 round trips.** Message, state, read, place and profile writes batch
   auth, rate limit and the guarded write into one D1 round trip. React uses one
-  D1 batch; leave uses one read batch, R2 media removal and one write batch;
-  upload reads the body while auth runs. Cold starts check the schema in one
-  query, skip it for health, config and media, and skip cleanup when nothing is
-  expired. Preview medians on build `f5a0e9d746`: react 119.8 ms (from 207.0),
-  send 123.8 ms, state 120.2 ms, boot 113.1 ms, history 108.2 ms; cleanup
-  218.7 ms (from 445.7). Message actions share one
+  D1 batch with a capped body read; leave uses one read batch, R2 media removal
+  and one write batch. Cold starts check the schema in one query, skip it for
+  health, config and media, and skip cleanup when nothing is expired. Preview
+  medians on build `d91f499fc0`: react 120.7–128.6 ms (from 207.0), send
+  122.8–126.3 ms, state 124.8–129.8 ms, boot 114.8–126.8 ms, history 109.3–111.3
+  ms; cleanup single-call samples 251.3 and 524.6 ms (earlier runs 218.7–245.4
+  ms, median 245.4 vs 445.7 baseline). Message actions share one
   stream listener, voice audio starts on first play, and the live dot pulse only
   changes transform and opacity.
 - **A windowed transcript.** Only the rows near the viewport stay in the DOM;

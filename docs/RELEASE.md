@@ -5,7 +5,7 @@ passed the checks and the preview steps.
 
 ## Before you start
 
-- [ ] `bun run check` passes: typecheck, build, 104 feature checks, 105 smoke
+- [ ] `bun run check` passes: typecheck, build, 110 feature checks, 105 smoke
       checks.
 - [ ] `CHANGELOG.md` describes the user-visible changes.
 - [ ] Version is updated in `package.json`, `desktop/Cargo.toml` and
@@ -74,13 +74,13 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Local build | `f5a0e9d746` |
-| Preview build | `f5a0e9d746` (published) |
+| Local build | `d91f499fc0` |
+| Preview build | `d91f499fc0` (published) |
 | Production build | `d419a21dc1` (unchanged; waits for user approval) |
 
 | Check | Result |
 | --- | --- |
-| Local | `bun run check` on `f5a0e9d746`: 104 feature checks, 105 smoke checks, typecheck and build pass. Local benchmark after the third pass was noisy (react 16.4 ms, state 19.2 ms, send 10.3 ms, cleanup 9.5 ms); earlier local browser scroll test on `b636be1c3a` covered row reuse. |
-| Preview API | `f5a0e9d746` health/config confirmed and published. Live API benchmark passed and cleaned up its circles (`leave` 200): medians `b297102a08` → `f5a0e9d746`: boot 111.5 → 113.1 ms, history 106.9 → 108.2 ms, me 105.6 → 108.0 ms, send 117.7 → 123.8 ms, react 207.0 → 119.8 ms (1.7× faster), state 114.6 → 120.2 ms, read 113.8 → 121.2 ms, ticket 144.2 → 163.0 ms, PNG upload 445.9 → 432.8 ms, JPEG upload 557.7 → 530.9 ms (noisy), cleanup 445.7 → 218.7 ms (2.0× faster). Repeat runs on the same Worker code gave react 120.3–122.9 ms and cleanup 241.2–245.4 ms. Other routes stayed near the previous range within network noise; upload overlap showed no clear preview change. |
-| Local browser | On `f5a0e9d746` with new assets loaded after clearing the service worker and caches: `orbit:stream` 2.5 ms (3.3 ms on `b297102a08`); `/api/boot` started at 43 ms and ended at 57 ms against `orbit:painted` 57.6 ms in the same run; 258 DOM nodes, 15 rows and 0 `audio` elements. The preview UI, message menu, voice playback and normal-motion animation were not rechecked this round; earlier local checks on `f617e9a52f` covered the message menu and earlier preview browser checks covered the gate, rejoin, key sheet, reserved seat, Invite back, full circle and live removal. |
+| Local | `bun run check` on `d91f499fc0`: 110 feature checks, 105 smoke checks, typecheck and build pass. Local benchmark medians: boot 8.1 ms, history 7.3 ms, me 7.0 ms, send 11.0 ms, react 9.1 ms, state 13.8 ms, read 19.2 ms, PNG upload 63.9 ms, JPEG upload 193.6 ms, cleanup 9.7–10.5 ms over three runs. Earlier local browser scroll test on `b636be1c3a` covered row reuse. |
+| Preview API | `d91f499fc0` health/config confirmed and published. Two live API benchmark runs on `d91f499fc0` passed and cleaned up their circles (`leave` 200); baseline is the single `b297102a08` run. React 207.0 → 120.7–128.6 ms (earlier runs 119.8–122.9 ms). Cleanup single-call samples 251.3 and 524.6 ms vs 445.7 ms; earlier runs 218.7–245.4 ms, median 245.4 ms (1.8× faster); single-call cleanup is noisy. Other routes were 2–14% slower than the earlier baseline run in both runs (boot 111.5 → 114.8–126.8 ms, history 106.9 → 109.3–111.3 ms, me 105.6 → 108.5–112.2 ms, send 117.7 → 122.8–126.3 ms, state 114.6 → 124.8–129.8 ms, read 113.8 → 120.1–123.8 ms, ticket 144.2 → 169.0 ms, PNG upload 445.9 → 457.4–516.8 ms, JPEG upload 557.7 → 595.3–634.6 ms), consistent with network drift; no other route showed a clear speedup. The benchmark's leave has no media attached to messages and no stale reactions, so media and reaction cleanup are covered by smoke checks, not timed; its upload fixtures stay unreferenced in R2. |
+| Local browser | Client code is the same as `f5a0e9d746`; assets loaded after clearing the service worker and caches: `orbit:stream` 2.5 ms (3.3 ms on `b297102a08`); `/api/boot` started at 43 ms and ended at 57 ms against `orbit:painted` 57.6 ms in the same run; 258 DOM nodes, 15 rows and 0 `audio` elements. The preview UI, message menu, voice playback and normal-motion animation were not rechecked this round; earlier local checks on `f617e9a52f` covered the message menu and earlier preview browser checks covered the gate, rejoin, key sheet, reserved seat, Invite back, full circle and live removal. |
 | Not done | Production deploy waits for explicit user approval. The 30-day expiry is tested by backdating the local D1 row, not by waiting 30 days. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. A device still on the 0.9.0 cached shell can show the old gate on the first open of a rejoin link until one reload; the new service worker fixes later deploys. |

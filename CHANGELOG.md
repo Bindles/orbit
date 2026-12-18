@@ -24,7 +24,7 @@ shipped yet.
 - Expired seats and links are tested by backdating a reservation in the local
   D1 file: the expired link returns 404, the seat leaves the reserved list and
   the old name and seat can be used again.
-- 209 HTTP checks: 104 feature and 105 smoke.
+- 215 HTTP checks: 110 feature and 105 smoke, including react meta normalization, react rate-limit atomicity and ordering, and last-leave cleanup of reserved seats and rejoin links.
 
 ### Changed
 
@@ -65,24 +65,29 @@ shipped yet.
   the final build keeps that path. Local browser `orbit:stream` 6.2 → 3.3 ms,
   with no Audio objects before play. Current gzip sizes: app 46.4 kB, shell
   67.3 kB, Worker 22.3 kB. The 8x/4x aims were still not reached.
-- Third performance pass (`f5a0e9d746`): react toggles a reaction in one D1
-  round trip with a guarded JSON update; leave reads session, rate limit,
-  member count, media keys and stale reactions in one batch, removes R2 media,
-  then deletes rows in one batch with the empty-circle sweep; upload reads the
-  request body while auth and rate limit run; the signed thumbnail fallback
-  reuses the full bytes it already read; the client starts `/api/boot` before
-  reading the snapshot and painting. Preview medians (`b297102a08` →
-  `f5a0e9d746`): react 207.0 → 119.8 ms (1.7× faster), cleanup 445.7 → 218.7 ms
-  (2.0× faster); repeat runs on the same Worker code gave react 120.3–122.9 ms
-  and cleanup 241.2–245.4 ms. Other routes stayed near the previous range within
-  network noise: boot 111.5 → 113.1 ms, history 106.9 → 108.2 ms, me 105.6 →
-  108.0 ms, send 117.7 → 123.8 ms, state 114.6 → 120.2 ms, read 113.8 →
-  121.2 ms, ticket 144.2 → 163.0 ms. PNG upload 445.9 → 432.8 ms and JPEG
-  upload 557.7 → 530.9 ms (noisy; upload overlap showed no clear preview
-  change). Local browser on `f5a0e9d746`: `orbit:stream` 3.3 → 2.5 ms;
-  `/api/boot` started at 43 ms and ended at 57 ms against `orbit:painted`
-  57.6 ms in the same run. Worker gzip 22.3 → 22.8 kB; app 46.4 kB and shell
-  67.3 kB unchanged. The 8x/4x aims were still not reached.
+- Third performance pass (`d91f499fc0`): react toggles a reaction in one D1
+  round trip with a guarded JSON update and a capped 4 kB body reader; leave
+  reads session, rate limit, member count, scoped media keys and stale
+  reactions in one batch, removes R2 media, then deletes rows and sweeps the
+  empty circle in one batch; the signed thumbnail fallback reuses the full
+  bytes it already read; the client starts `/api/boot` before reading the
+  snapshot and painting. An upload body-read overlap was tried and removed
+  after review: it gave no clear preview gain and read a body before auth.
+  Preview medians on `d91f499fc0` (two runs; baseline `b297102a08`): react
+  120.7–128.6 ms vs 207.0 ms (1.6–1.7× faster; earlier runs of this code
+  119.8–122.9 ms); cleanup single-call samples 251.3 and 524.6 ms vs 445.7 ms
+  (single calls are noisy; earlier runs gave 218.7–245.4 ms, median 245.4 ms,
+  1.8× faster). Other routes measured 2–14% slower than the earlier baseline
+  run in both runs (for example boot 114.8–126.8 ms vs 111.5 ms, send
+  122.8–126.3 ms vs 117.7 ms, PNG upload 457.4–516.8 ms vs 445.9 ms), consistent
+  with network drift; no other route showed a clear speedup. The cleanup
+  benchmark is a last-member leave with no media attached to messages and no
+  stale reactions, so media and reaction cleanup paths are covered by smoke
+  checks, not timed here; its upload fixtures stay unreferenced in R2. Local
+  browser on the same client code: `orbit:stream` 3.3 → 2.5 ms; `/api/boot`
+  started at 43 ms and ended at 57 ms against `orbit:painted` 57.6 ms. Worker
+  gzip 22.3 → 22.9 kB; app 46.4 kB and shell 67.3 kB unchanged. The 8x/4x aims
+  were still not reached.
 
 ## [0.9.0] — 2026-12-18
 

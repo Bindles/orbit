@@ -673,6 +673,40 @@ async function tokenRef(req: Request): Promise<TokenRef | null> {
   return { token, hash: await sha256hex(token) }
 }
 
+/** Read a small JSON body without letting an unauthenticated caller buffer an unbounded stream. */
+async function readJsonLimited(req: Request, maxBytes = 4096): Promise<any> {
+  const declared = Number(req.headers.get('content-length') || 0)
+  if (declared > maxBytes || !req.body) return null
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return null
+  }
+  try {
+    const bytes = new Uint8Array(size)
+    let at = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, at)
+      at += chunk.byteLength
+    }
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    return null
+  }
+}
+
 function toSession(row: AuthRow): Session {
   return {
     member: row,
@@ -1794,7 +1828,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const ref = await tokenRef(req)
     if (!ref) return fail('unauthorized', 401)
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
-    const body = (await req.json().catch(() => null)) as any
+    const body = await readJsonLimited(req)
     const emoji = String(body?.emoji || '')
     const validEmoji = REACTIONS.has(emoji)
     const now = Date.now()
@@ -1889,26 +1923,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/media' && method === 'POST') {
-    const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
-    if (!sameOrigin(req, env)) return fail('origin_denied', 403)
+    const started = await startLimited(req, env, ctx, { prefix: 'up:', max: 120, windowMs: 3_600_000 })
+    if (!started.ok) return started.response
+    const { circle } = started.session
     const declared = Number(req.headers.get('content-length') || 0)
+    if (declared > MAX_UPLOAD) return fail('too_large', 413)
     const contentType = (req.headers.get('content-type') || '').split(';')[0].trim()
-    const tooLarge = declared > MAX_UPLOAD
-    const badType = !MEDIA_TYPES.test(contentType)
-    // Read the body while the auth and rate-limit batch is in flight.
-    const bodyPromise = tooLarge || badType ? null : req.arrayBuffer().catch(() => null)
-    const parts = await env.DB.batch([
-      env.DB.prepare(AUTH_SQL).bind(ref.hash),
-      allowBySessionStmt(env, ref.hash, 'up:', 120, 3_600_000),
-    ])
-    const outcome = limitedOutcome(env, ctx, ref, parts, 0, 1, 120)
-    if (!outcome.ok) return outcome.response
-    const { circle } = outcome.session
-    if (tooLarge) return fail('too_large', 413)
-    if (badType) return fail('unsupported_media', 415)
-    const buf = await bodyPromise
-    if (!buf || buf.byteLength === 0) return fail('empty', 400)
+    if (!MEDIA_TYPES.test(contentType)) return fail('unsupported_media', 415)
+    const buf = await req.arrayBuffer()
+    if (buf.byteLength === 0) return fail('empty', 400)
     if (buf.byteLength > MAX_UPLOAD) return fail('too_large', 413)
     const key = `m/${circle.id}/${hex(rand(16))}`
     await env.FILES.put(key, buf, {
@@ -1940,13 +1963,17 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       `SELECT COUNT(*) AS n FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NULL`,
     ).bind(ref.hash)
     const mediaStmt = env.DB.prepare(
-      `SELECT member_id, media_key FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL`,
-    ).bind(ref.hash)
+      `SELECT member_id, media_key FROM messages
+       WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL
+         AND (member_id = (SELECT member_id FROM sessions WHERE token_hash = ?)
+           OR (SELECT COUNT(*) FROM members WHERE circle_id = messages.circle_id AND removed_at IS NULL) <= 1)`,
+    ).bind(ref.hash, ref.hash)
     const reactionsStmt = env.DB.prepare(
       `SELECT id, seq, meta FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION}
         AND member_id != (SELECT member_id FROM sessions WHERE token_hash = ?)
-        AND meta LIKE '%"reactions"%'`,
-    ).bind(ref.hash, ref.hash)
+        AND meta LIKE '%"reactions"%'
+        AND meta LIKE '%' || (SELECT member_id FROM sessions WHERE token_hash = ?) || '%'`,
+    ).bind(ref.hash, ref.hash, ref.hash)
     const parts = await env.DB.batch([
       authStmt,
       allowBySessionStmt(env, ref.hash, 'leave:', 5, 3_600_000, now),
