@@ -1,7 +1,8 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Current build: `c9f18c9656` (version `0.9.0`, tagged
-`v0.9.0`). Live on preview and production.
+`v0.9.0`). Preview runs `c9f18c9656`; production runs `41d8ed275e` until the
+0.9.0 production deploy is approved.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -27,7 +28,7 @@ with no warnings except the limits we document.
 
 ## Where Orbit is today
 
-Shipped and live:
+Shipped:
 
 - Private circles of up to six people, with presence, messages, voice notes,
   photos and thumbnails, one-tap signals, moments, sparks, asks and a status note.
