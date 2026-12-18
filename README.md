@@ -18,8 +18,8 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~45.9 kB gzip
-app bundle, ~66.8 kB for the whole shell), one Cloudflare Worker (19.6 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (~46.2 kB gzip
+app bundle, ~67.1 kB for the whole shell), one Cloudflare Worker (20.1 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 

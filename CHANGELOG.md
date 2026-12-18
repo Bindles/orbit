@@ -26,6 +26,30 @@ shipped yet.
   the old name and seat can be used again.
 - 209 HTTP checks: 104 feature and 105 smoke.
 
+### Changed
+
+- Performance pass: auth loads the circle in the same D1 query, rate limits use
+  one guarded atomic statement (denied requests stay read-only), boot, People
+  and history batch their reads, media URLs cache one HMAC per circle and week,
+  and realtime publish runs after the response with ordered event groups and
+  paced retries.
+- Photo thumbnails resize down a shrinking source chain with Catmull-Rom,
+  skip the alpha pass for JPEG and use v2 keys. Upload thumbnails run in
+  `waitUntil`; the signed thumbnail route still regenerates on a miss. A local
+  1280px thumbnail encode fell from 210.6 to 101.1 ms and total bytes fell about
+  6%. Local upload medians: JPEG 384.5 → 173.9 ms, PNG 152.3 → 73.1 ms.
+- Transcript scroll shifts reuse rows that stay in view and measure only new
+  rows. A browser test on 10 shifts of 180 px added 21 rows and removed 12,
+  instead of rebuilding the 13–22-row window each shift. Orbit capsules skip
+  unchanged rebuilds.
+- Measured local medians (before → after): message send 36.9 → 15.8 ms,
+  reaction 28.9 → 11.5 ms, state 27.7 → 11.5 ms, `/api/boot` 17.4 → 9.7 ms,
+  history 16.9 → 8.2 ms. Preview medians on `b636be1c3a`: boot 354 → 184 ms,
+  history 418 → 175 ms, message send 809 → 285 ms, reaction 589 → 356 ms,
+  state 541 → 357 ms, JPEG upload 1455 → 893 ms (noisy). The 8x/4x aims were
+  not reached; gzip rose slightly (app 45.9 → 46.2 kB, shell 66.8 → 67.1 kB,
+  Worker 19.6 → 20.1 kB).
+
 ## [0.9.0] — 2026-12-18
 
 First version-controlled baseline.

@@ -1,9 +1,10 @@
 # Orbit — Roadmap to 1.0
 
 Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Production runs `d419a21dc1`. Preview runs `c784056010` with member
-removal, reserved seats and one-time re-admit links (published and checked by
-API and browser tests). This build is not in production yet.
+`v0.9.0`). Production runs `d419a21dc1`. Preview runs `b636be1c3a` with member
+removal, reserved seats, one-time re-admit links and the performance pass
+(published and checked by API and browser tests). This build is not in
+production yet.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -38,9 +39,17 @@ Shipped and live:
 - Rate limits on content and account writes. Leaving removes the member's R2
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
-- `bun run check` (209 HTTP checks: 104 feature, 105 smoke), typecheck, a 45.9 kB
-  gzip app bundle, a 66.8 kB gzip shell and a 19.6 kB gzip Worker. Version and
+- `bun run check` (209 HTTP checks: 104 feature, 105 smoke), typecheck, a 46.2 kB
+  gzip app bundle, a 67.1 kB gzip shell and a 20.1 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
+- Performance pass in preview: fewer D1 round trips per request, guarded atomic
+  rate limits, cached media signatures, background realtime publish with ordered
+  event groups, progressive Catmull-Rom thumbnails and reused transcript rows
+  while scrolling. Local medians: message send 36.9 → 15.8 ms, boot 17.4 →
+  9.7 ms, JPEG upload 384.5 → 173.9 ms. Preview medians: boot 354 → 184 ms,
+  history 418 → 175 ms, message send 809 → 285 ms. The 8x speed and 4x
+  lightness aims were not reached; bundles grew slightly (client +0.3 kB,
+  Worker +0.5 kB gzip).
 - Preview build only, not in production yet: any member can remove another member
   (keep history or delete their messages), the seat stays reserved for 30 days,
   a one-time link restores the same identity and key, and a reserved seat can
@@ -142,7 +151,7 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T4 and T5 are done in preview (`c784056010`), not in
+Progress (18 Dec 2026): T4 and T5 are done in preview (`b636be1c3a`), not in
 production. Any member can remove another with confirmation (keep history or
 delete messages/moments and all R2 originals and thumbnails). Reserved seats
 count toward the six seats for 30 days. A one-time link restores the same
