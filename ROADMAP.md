@@ -1,11 +1,12 @@
 # Orbit — Roadmap to 1.0
 
-Status: 18 December 2026. Deployed build: `d419a21dc1` (version `0.9.0`, tagged
-`v0.9.0`). Production runs `d419a21dc1`. Preview runs `eb2470aa30` with member
-removal, reserved seats, one-time re-admit links and three performance passes
-plus a behavior-neutral cleanup (published and checked by preview API benchmarks
-and local checks; the client changes were checked in the local browser before
-the cleanup). This build is not in production yet.
+Status: 18 December 2026. Production runs `b636be1c3a` (version `0.9.0`, built
+from `136bb4f`). Preview runs `eb2470aa30` with member removal, reserved seats,
+one-time re-admit links and three performance passes plus a behavior-neutral
+cleanup (published and checked by preview API benchmarks and local checks; the
+client changes were checked in the local browser before the cleanup). The
+`v0.9.0` tag points to the earlier baseline that built `d419a21dc1`. The newer
+preview build `eb2470aa30` is not in production yet.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -65,11 +66,12 @@ Shipped and live:
   `orbit:stream` measure, and keeps the same round trips (local: boot 8.0, send
   11.0, react 10.5 ms, cleanup 9.8 ms). The 8x speed and 4x lightness aims were
   not reached; Worker gzip is 22.9 kB and client 67.3 kB.
-- Preview build only, not in production yet: any member can remove another member
-  (keep history or delete their messages), the seat stays reserved for 30 days,
-  a one-time link restores the same identity and key, and a reserved seat can
-  be released early. A full circle hides invite actions and shows reserved
-  seats in its place.
+- Member removal, reserved seats and one-time re-admit links are live in
+  production build `b636be1c3a`: any member can remove another member (keep
+  history or delete their messages), the seat stays reserved for 30 days, a
+  one-time link restores the same identity and key, and a reserved seat can be
+  released early. A full circle hides invite actions and shows reserved seats
+  in its place. Preview `eb2470aa30` has later performance passes.
 - Local Git repository tagged `v0.9.0`, `.gitignore` for generated files,
   `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md` and a GitHub Actions
   workflow for `bun run check`.
@@ -79,8 +81,8 @@ Not ready for 1.0:
 
 - The repository and tag are local only. CI has not run on GitHub, the rollback
   drill is not tested, and no authenticated check ran on production.
-- No way to remove another member, revoke their sessions, or re-admit a member
-  who lost both key and devices.
+- A signed-in member who loses both key and devices still needs another member
+  to remove them and send a one-time rejoin link.
 - No orphan-media check yet. Backup and restore for D1 and R2 is not set up,
   and RPO/RTO are not recorded.
 - No circle or message export (only vCard and calendar files), no delete-circle
@@ -166,9 +168,9 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T4 and T5 are done in preview (`b636be1c3a`), not in
-production. Any member can remove another with confirmation (keep history or
-delete messages/moments and all R2 originals and thumbnails). Reserved seats
+Progress (18 Dec 2026): T4 and T5 are live in production (`b636be1c3a`). Any
+member can remove another with confirmation (keep history or delete
+messages/moments and all R2 originals and thumbnails). Reserved seats
 count toward the six seats for 30 days. A one-time link restores the same
 member and issues a new sign-in key, and a reserved seat can be released early.
 Remove, rejoin and release use conditional writes so two requests cannot both

@@ -53,8 +53,8 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Build | `d419a21dc1` |
-| Tag | `v0.9.0` |
+| Build | `b636be1c3a` |
+| Tag | `v0.9.0` (earlier baseline `d419a21dc1`) |
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |
 
@@ -66,21 +66,20 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Preview deploy | `d419a21dc1`, published. 17 live API checks passed; a session created before the deploy survived; media cleanup removed all four thumbnail widths. |
 | Settings footer | Viewed in the browser on preview: shows `Orbit 0.9.0 · build d419a21dc1`; no old `Orbit 1.0` label. |
 | Large-room cleanup | Local check: a leave with 201 tiny PNG items computed 1005 R2 keys across 3 delete chunks and removed all 201 stored originals. Bulk real thumbnails at that scale were not tested. |
-| Production deploy | `d419a21dc1`, published. Read-only checks passed: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, wrong-origin write 403. Authenticated production check skipped to avoid changing production data. |
+| Production deploy | `b636be1c3a`, published (built from `136bb4f`). Verification used unauthenticated GET requests only: health/config version and build, shell and assets 200, `/api/boot` and `/api/me` 401, `/api/config` 200. An incognito browser load rendered the gate with `app.js` and `styles.css` 200 and no console errors. Build `b636be1c3a` runs its startup schema check on the first API request. No authenticated or HTTP write requests were made; D1 write count and R2 class A count stayed unchanged during verification. |
 | Not done | No real-device pass. Backup and restore (R5) and the rollback drill (R6) are not run. |
 
-## Next build (not in production)
+## Preview and local build
 
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
 | Local build | `eb2470aa30` |
-| Preview build | `eb2470aa30` (published) |
-| Production build | `d419a21dc1` (unchanged; waits for user approval) |
+| Preview build | `eb2470aa30` (published; not deployed to production) |
 
 | Check | Result |
 | --- | --- |
 | Local | `bun run check` on `eb2470aa30`: 110 feature checks, 105 smoke checks, typecheck and build pass. Local benchmark (one run, ticket skipped): boot 8.0 ms, history 6.8 ms, me 7.3 ms, send 11.0 ms, react 10.5 ms, state 11.5 ms, read 17.1 ms, PNG upload 63.7 ms, JPEG upload 180.7 ms, cleanup 9.8 ms; in line with `d91f499fc0` medians. Earlier local browser scroll test on `b636be1c3a` covered row reuse. |
 | Preview API | `eb2470aa30` health/config confirmed and published; `/api/boot` returns 401 without auth. Route benchmarks were run on `d91f499fc0` before the behavior-neutral cleanup; batching and round trips are unchanged. Two live API runs on `d91f499fc0` passed and cleaned up their circles (`leave` 200); baseline is the single `b297102a08` run. React 207.0 → 120.7–128.6 ms (earlier runs 119.8–122.9 ms). Cleanup single-call samples 251.3 and 524.6 ms vs 445.7 ms; earlier runs 218.7–245.4 ms, median 245.4 ms (1.8× faster); single-call cleanup is noisy. Other routes were 2–14% slower than the earlier baseline run in both runs (boot 111.5 → 114.8–126.8 ms, history 106.9 → 109.3–111.3 ms, me 105.6 → 108.5–112.2 ms, send 117.7 → 122.8–126.3 ms, state 114.6 → 124.8–129.8 ms, read 113.8 → 120.1–123.8 ms, ticket 144.2 → 169.0 ms, PNG upload 445.9 → 457.4–516.8 ms, JPEG upload 557.7 → 595.3–634.6 ms), consistent with network drift; no other route showed a clear speedup. The benchmark's leave has no media attached to messages and no stale reactions, so media and reaction cleanup are covered by smoke checks, not timed; its upload fixtures stay unreferenced in R2. |
 | Local browser | Last browser run used client code from `f5a0e9d746`; assets loaded after clearing the service worker and caches: `orbit:stream` 2.5 ms (3.3 ms on `b297102a08`); `/api/boot` started at 43 ms and ended at 57 ms against `orbit:painted` 57.6 ms in the same run; 258 DOM nodes, 15 rows and 0 `audio` elements. The cleanup removed the profiling-only `orbit:stream` measure; `orbit:painted` remains. The cleaned client was not rechecked in a browser this round; earlier local checks on `f617e9a52f` covered the message menu and earlier preview browser checks covered the gate, rejoin, key sheet, reserved seat, Invite back, full circle and live removal. |
-| Not done | Production deploy waits for explicit user approval. The 30-day expiry is tested by backdating the local D1 row, not by waiting 30 days. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. A device still on the 0.9.0 cached shell can show the old gate on the first open of a rejoin link until one reload; the new service worker fixes later deploys. |
+| Not done | Production is on `b636be1c3a`, not the newer preview build `eb2470aa30`. The 30-day expiry is tested by backdating the local D1 row, not by waiting 30 days. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. A device still on the 0.9.0 cached shell can show the old gate on the first open of a rejoin link until one reload; the new service worker fixes later deploys. |
