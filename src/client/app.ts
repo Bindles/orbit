@@ -2015,6 +2015,7 @@ function renderHome() {
   // role=log is the screen-reader contract for a live conversation: new
   // messages are announced without re-reading the whole transcript.
   streamEl = el('div', { class: 'stream', role: 'log', 'aria-label': 'Conversation' })
+  attachStreamActions(streamEl)
   resetStreamWindow()
   // Windowed rows are not reachable by a virtual cursor until they are mounted;
   // this real button gives keyboard and screen-reader users a way to ask for
@@ -2656,19 +2657,17 @@ function bubbleFor(m: Msg): HTMLElement {
     const play = el('button', { class: 'vplay', type: 'button', 'aria-label': 'Play voice note', html: ICON.play })
     const time = el('span', { class: 'vtime' }, duration(dur))
     const bubble = el('div', { class: 'bubble voice' }, play, wave, time)
-    const audio = new Audio()
-    audio.preload = 'metadata'
-    audio.src = m.mediaUrl || ''
+    let audio: HTMLAudioElement | null = null
     let raf = 0
     let dead = false
     const cleanup = () => {
       dead = true
-      audio.pause()
+      audio?.pause()
       cancelAnimationFrame(raf)
     }
     voiceCleanups.set(bubble, cleanup)
     const paint = () => {
-      if (dead) return
+      if (dead || !audio) return
       const total = audio.duration || dur || 1
       const ratio = clamp((audio.currentTime || 0) / total, 0, 1)
       const on = Math.round(ratio * bars.length)
@@ -2676,22 +2675,30 @@ function bubbleFor(m: Msg): HTMLElement {
       time.textContent = duration(dur || total)
       if (!audio.paused) raf = requestAnimationFrame(paint)
     }
+    const ensureAudio = () => {
+      if (audio) return audio
+      audio = new Audio()
+      audio.preload = 'metadata'
+      audio.src = m.mediaUrl || ''
+      audio.addEventListener('ended', () => {
+        if (dead || !audio) return
+        play.innerHTML = ICON.play
+        cancelAnimationFrame(raf)
+        paint()
+      })
+      return audio
+    }
     play.addEventListener('click', () => {
       if (dead) return
-      if (audio.paused) {
+      const track = ensureAudio()
+      if (track.paused) {
         document.querySelectorAll('audio').forEach((a) => a.pause())
-        audio.play().then(paint).catch(() => toast('Could not play that note.'))
+        track.play().then(paint).catch(() => toast('Could not play that note.'))
         play.innerHTML = ICON.pause
       } else {
-        audio.pause()
+        track.pause()
         play.innerHTML = ICON.play
       }
-    })
-    audio.addEventListener('ended', () => {
-      if (dead) return
-      play.innerHTML = ICON.play
-      cancelAnimationFrame(raf)
-      paint()
     })
     return bubble
   }
@@ -2809,7 +2816,6 @@ function messageNode(m: Msg, prev: Msg | undefined): HTMLElement {
   }
   node.append(stack)
 
-  attachMessageActions(node, m)
   return node
 }
 
@@ -3510,30 +3516,54 @@ function armMenuDismiss() {
   }, 0)
 }
 
-function attachMessageActions(node: HTMLElement, m: Msg) {
-  if (m.kind === 'system' || m.deleted) return
-  let timer = 0
-  let longPressed = false
-  const start = () => {
-    longPressed = false
-    timer = window.setTimeout(() => {
-      longPressed = true
-      openMessageMenu(m, node)
-    }, 480)
+/** One set of listeners on the stream handles every message row, so window
+ *  shifts and new rows do not attach six listeners each. */
+function attachStreamActions(stream: HTMLElement) {
+  let press: { node: HTMLElement; m: Msg; timer: number } | null = null
+  let longNode: HTMLElement | null = null
+  const rowFor = (ev: Event): { node: HTMLElement; m: Msg } | null => {
+    const target = ev.target instanceof Element ? ev.target : null
+    const node = target?.closest('.msg') as HTMLElement | null
+    if (!node || !stream.contains(node)) return null
+    const meta = streamNodeMeta.get(node)
+    if (!meta || meta.kind !== 'msg' || meta.m.deleted) return null
+    return { node, m: meta.m }
   }
-  const cancel = () => clearTimeout(timer)
-  node.addEventListener('pointerdown', start)
-  node.addEventListener('pointerup', cancel)
-  node.addEventListener('pointermove', cancel)
-  node.addEventListener('pointercancel', cancel)
-  node.addEventListener('contextmenu', (ev) => {
-    ev.preventDefault()
-    openMessageMenu(m, node)
+  const cancel = () => {
+    if (!press) return
+    clearTimeout(press.timer)
+    press = null
+  }
+  stream.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return
+    cancel()
+    const hit = rowFor(ev)
+    if (!hit) return
+    longNode = null
+    const timer = window.setTimeout(() => {
+      press = null
+      longNode = hit.node
+      openMessageMenu(hit.m, hit.node)
+    }, 480)
+    press = { ...hit, timer }
   })
-  node.addEventListener('click', (ev) => {
-    if (longPressed) {
+  stream.addEventListener('pointerup', cancel)
+  stream.addEventListener('pointermove', cancel)
+  stream.addEventListener('pointercancel', cancel)
+  stream.addEventListener('contextmenu', (ev) => {
+    const hit = rowFor(ev)
+    if (!hit) return
+    ev.preventDefault()
+    cancel()
+    longNode = null
+    openMessageMenu(hit.m, hit.node)
+  })
+  stream.addEventListener('click', (ev) => {
+    if (!longNode) return
+    const hit = rowFor(ev)
+    if (hit && hit.node === longNode) {
       ev.stopPropagation()
-      longPressed = false
+      longNode = null
     }
   })
 }

@@ -387,16 +387,25 @@ button[aria-disabled='true'] {
 }
 
 .live-dot {
+  position: relative;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--dim);
-  box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.5);
   flex: 0 0 auto;
 }
 
 .live-dot.on {
   background: var(--mint);
+}
+
+.live-dot.on::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgba(94, 234, 212, 0.45);
+  pointer-events: none;
   animation: breathe 2.6s ease-in-out infinite;
 }
 
@@ -407,10 +416,12 @@ button[aria-disabled='true'] {
 @keyframes breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.45);
+    transform: scale(1);
+    opacity: 0.55;
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(94, 234, 212, 0);
+    transform: scale(2.1);
+    opacity: 0;
   }
 }
 
@@ -4538,7 +4549,7 @@ body {
   .palette,
   .spark-card.dealt .spark-q,
   .ring.alive .orbit-node.you .avatar::before,
-  .live-dot.on,
+  .live-dot.on::after,
   .pulse-halo,
   .typing .dots i,
   .cbtn.rec {

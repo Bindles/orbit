@@ -49,6 +49,22 @@ shipped yet.
   state 541 → 357 ms, JPEG upload 1455 → 893 ms (noisy). The 8x/4x aims were
   not reached; gzip rose slightly (app 45.9 → 46.2 kB, shell 66.8 → 67.1 kB,
   Worker 19.6 → 20.1 kB).
+- Second performance pass (`b297102a08`): cold starts check the schema and
+  cleanup counts in one query, skip cleanup when nothing is expired, and skip
+  schema work on health, config and media. Message, state, read, place and
+  profile writes batch auth, rate limit and the guarded write into one D1 round
+  trip; react uses two round trips, while ticket and upload add their helper or
+  R2 call after the batch. Message actions delegate to one stream listener,
+  voice audio is created on first play and the live dot pulse uses only
+  transform and opacity. Preview medians (`b636be1c3a` → `b297102a08`): boot
+  189.6 → 111.5 ms, history 187.5 → 106.9 ms, me 190.3 → 105.6 ms, send 298.0 →
+  117.7 ms, react 385.4 → 207.0 ms, state 380.5 → 114.6 ms, read 294.0 →
+  113.8 ms, ticket 231.4 → 144.2 ms, PNG upload 527.5 → 445.9 ms, JPEG upload
+  608.7 → 557.7 ms (noisy), cleanup 530.9 → 445.7 ms (noisy; leave route
+  unchanged). Cold preview `/api/health` on `f617e9a52f` 1.57–1.70 s → 0.50 s;
+  the final build keeps that path. Local browser `orbit:stream` 6.2 → 3.3 ms,
+  with no Audio objects before play. Current gzip sizes: app 46.4 kB, shell
+  67.3 kB, Worker 22.3 kB. The 8x/4x aims were still not reached.
 
 ## [0.9.0] — 2026-12-18
 

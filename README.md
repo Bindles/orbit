@@ -18,8 +18,8 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~46.2 kB gzip
-app bundle, ~67.1 kB for the whole shell), one Cloudflare Worker (20.1 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (~46.4 kB gzip
+app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.3 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 
@@ -327,6 +327,14 @@ it opens production.
 - **Instant relaunch.** The last screen is snapshotted to `localStorage`; a
   launch paints it before the network answers, then reconciles. Signing out or
   leaving the circle deletes it.
+- **Fewer D1 round trips.** Message, state, read, place and profile writes batch
+  auth, rate limit and the guarded write into one D1 round trip (react uses two),
+  while cold starts check the schema in one query, skip it for health, config
+  and media, and skip cleanup when nothing is expired. Preview medians on build
+  `b297102a08`: send 117.7 ms, state 114.6 ms, boot 111.5 ms, history 106.9 ms.
+  Message actions share one
+  stream listener, voice audio starts on first play, and the live dot pulse only
+  changes transform and opacity.
 - **A windowed transcript.** Only the rows near the viewport stay in the DOM;
   two spacers preserve the scrollbar, measured heights keep it honest, and a
   restored anchor holds the line being read in place while rows enter and leave.

@@ -74,13 +74,13 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Local build | `b636be1c3a` |
-| Preview build | `b636be1c3a` (published) |
+| Local build | `b297102a08` |
+| Preview build | `b297102a08` (published) |
 | Production build | `d419a21dc1` (unchanged; waits for user approval) |
 
 | Check | Result |
 | --- | --- |
-| Local | `bun run check` on `b636be1c3a`: 104 feature checks, 105 smoke checks, typecheck and build pass. Guarded rate limit returned 429 on the 121st message; local benchmarks baseline → final medians: message send 36.9 → 15.8 ms, boot 17.4 → 9.7 ms, JPEG upload 384.5 → 173.9 ms. Browser scroll test: 10 shifts of 180 px added 21 rows and removed 12 with unique, sorted rows. |
-| Preview API | `b636be1c3a` health/config confirmed; live API benchmark passed and cleaned up its circle (`leave` 200): medians baseline `c784056010` → `b636be1c3a`: message send 809 → 285 ms, reaction 589 → 356 ms, state 541 → 357 ms, JPEG upload 1455 → 893 ms (noisy), boot 354 → 184 ms, history 418 → 175 ms. Earlier functional checks on `c784056010` (24 checks: removal, reserved seats, rejoin links, service worker, cleanup) still describe the feature code. |
-| Preview browser | Preview gate loaded on `b636be1c3a` with assets and no console errors. Earlier browser checks on `b4ac02c93a` and `c784056010` covered the rejoin gate, key sheet, reserved seat card, Invite back sheet, full-circle state and live removal. |
+| Local | `bun run check` on `b297102a08`: 104 feature checks, 105 smoke checks, typecheck and build pass. Local benchmarks after the second pass: boot 8.4 ms, history 7.1 ms, me 6.8 ms, send 11.0 ms, react 10.6 ms, state 15.0 ms, read 22.6 ms, PNG upload 80.0 ms, JPEG upload 161.7 ms, cleanup 12.6 ms. Earlier browser scroll test on `b636be1c3a` covered row reuse. |
+| Preview API | `b297102a08` health/config confirmed and published. Live API benchmark passed and cleaned up its circle (`leave` 200): medians `b636be1c3a` → `b297102a08`: boot 189.6 → 111.5 ms, history 187.5 → 106.9 ms, me 190.3 → 105.6 ms, send 298.0 → 117.7 ms, react 385.4 → 207.0 ms, state 380.5 → 114.6 ms, read 294.0 → 113.8 ms, ticket 231.4 → 144.2 ms, PNG upload 527.5 → 445.9 ms, JPEG upload 608.7 → 557.7 ms (noisy), cleanup 530.9 → 445.7 ms (noisy; leave route unchanged). Cold `/api/health` on `f617e9a52f` 1.57–1.70 s → 0.50 s; the final build keeps that path. Earlier functional checks on `c784056010` (24 checks: removal, reserved seats, rejoin links, service worker, cleanup) still describe the feature code. |
+| Local browser | On `f617e9a52f` (same client code as `b297102a08` except indentation in the voice branch) with new assets loaded: context menu and long-press open and close the message menu; `orbit:stream` 3.3 ms (6.2 ms on `b636be1c3a`); 0 `audio` elements before play. Actual voice playback and normal-motion animation were not rechecked. Earlier preview browser checks on `b636be1c3a`, `b4ac02c93a` and `c784056010` covered the gate, rejoin, key sheet, reserved seat, Invite back, full circle and live removal. |
 | Not done | Production deploy waits for explicit user approval. The 30-day expiry is tested by backdating the local D1 row, not by waiting 30 days. An open realtime ticket stays valid until its 5-minute expiry; the app signs out at once on the remove frame. A device still on the 0.9.0 cached shell can show the old gate on the first open of a rejoin link until one reload; the new service worker fixes later deploys. |
