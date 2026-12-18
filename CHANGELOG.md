@@ -25,8 +25,10 @@ shipped yet.
   the first try.
 - Removing a member rotates the circle's realtime room. Their open socket and
   unused tickets stay in the old room and receive no further broadcasts at
-  once; the main app signs out and closes its socket, Orbit Now signs out and
-  stops reconnecting, and remaining clients reconnect to the fresh room.
+  once; other events look up the current room at publish time, so a request
+  that started before removal lands in the fresh room. The main app signs out
+  and closes its socket, Orbit Now signs out and stops reconnecting, and
+  remaining clients reconnect to the fresh room.
 - Expired seats and links are tested by backdating a reservation in the local
   D1 file: the expired link returns 404, the seat leaves the reserved list and
   the old name and seat can be used again.

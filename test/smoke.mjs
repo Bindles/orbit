@@ -644,8 +644,10 @@ const run = async () => {
   const cleoThumb = (w) => cleoMediaUrl.replace('/api/m/', '/api/t/') + '&w=' + w
   const tkRemoveOwner = await call('/api/rt/ticket', { method: 'POST', token: t1 })
   const tkRemoveGone = await call('/api/rt/ticket', { method: 'POST', token: t2 })
+  const tkRemoveSpare = await call('/api/rt/ticket', { method: 'POST', token: t2 })
   let rOwner
   let rGone
+  let rSpare
   let rFresh
   try {
     rOwner = await socket(tkRemoveOwner.data.websocketUrl)
@@ -669,8 +671,13 @@ const run = async () => {
   try {
     rFresh = await socket(tkAfterRemove.data.websocketUrl)
     await waitFor(() => rFresh.messages.find((m) => m.type === 'ready'))
+    // A ticket minted before removal stays in the old room and cannot listen to
+    // the rotated room even if it is redeemed after the removal.
+    rSpare = await socket(tkRemoveSpare.data.websocketUrl)
+    await waitFor(() => rSpare.messages.find((m) => m.type === 'ready'))
   } catch {
     rFresh = null
+    rSpare = null
   }
   const roomMsg = await call('/api/messages', {
     method: 'POST',
@@ -684,8 +691,10 @@ const run = async () => {
   )
   ok('message reaches the rotated room', !!freshDelivery, JSON.stringify(roomMsg.data))
   await sleep(700)
-  const oldDelivered = [...(rOwner?.messages || []), ...(rGone?.messages || [])].some(
-    (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === roomMsg.data?.message?.id,
+  const oldDelivered = [rOwner, rGone, rSpare].some((sock) =>
+    (sock?.messages || []).some(
+      (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === roomMsg.data?.message?.id,
+    ),
   )
   ok('old room sockets are cut off after removal', !oldDelivered)
   rGone?.ws.send(JSON.stringify({ type: 'broadcast', event: 'typing', data: { name: 'Removed' } }))
@@ -696,6 +705,7 @@ const run = async () => {
   ok('removed socket cannot broadcast into the rotated room', !removedBroadcast)
   rOwner?.ws.close()
   rGone?.ws.close()
+  rSpare?.ws.close()
   rFresh?.ws.close()
   const cleoAfterRemove = await call('/api/me', { token: t2 })
   ok('removed member session is revoked', cleoAfterRemove.status === 401, String(cleoAfterRemove.status))

@@ -78,9 +78,10 @@ use. Expired links return 404. Rate limits: remove 10/hour, invite-back link
 
 Removal rotates the circle's realtime room to a fresh random name. The removed
 member's open WebSocket and any unused ticket remain in the old room and get no
-new broadcasts; stale tickets cannot reach the new room. The app signs out on
-the remove frame, Orbit Now clears its token/snapshot and stops reconnecting,
-and remaining clients reconnect to the new room.
+new broadcasts; stale tickets cannot reach the new room. Other events look up
+the circle's current room at publish time. The app signs out on the remove
+frame, Orbit Now clears its token/snapshot and stops reconnecting, and
+remaining clients reconnect to the new room.
 
 ## Health and checks
 

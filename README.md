@@ -105,8 +105,8 @@ leave them in the local database.
 - `test/smoke.mjs` — 111 checks: auth, sign-in and sign-out revocation, messages,
   media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
   native manifest/service-worker contracts, a redacted leave broadcast, a
-  live-socket presence probe, removed-socket cutoff and rotated-room isolation,
-  photo delete cleanup, removal-with-delete of a member's messages, moments,
+  live-socket presence probe, removed-socket and stale-ticket cutoff,
+  rotated-room isolation, photo delete cleanup, removal-with-delete of a member's messages, moments,
   photos and thumbnails, one-time re-admit, and removal of the leaver's asks,
   photos, thumbnails and moments.
 

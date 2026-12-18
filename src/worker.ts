@@ -501,13 +501,40 @@ async function sendEvent(env: Env, room: string, event: string, data: unknown): 
   }
 }
 
-function publish(env: Env, ctx: ExecutionContext, room: string, event: string, data: unknown): void {
+async function sendCircleEvents(
+  env: Env,
+  circleId: string,
+  events: Array<{ event: string; data: unknown }>,
+): Promise<void> {
+  try {
+    // A request can finish after a removal rotated the room. Resolve the
+    // current room at publish time so an event never lands in the old room
+    // alongside the removed socket.
+    const row = await env.DB.prepare('SELECT rt_room FROM circles WHERE id = ?')
+      .bind(circleId)
+      .first<{ rt_room?: string | null }>()
+    if (!row) return
+    const room = roomFor({ id: circleId, rt_room: row.rt_room })
+    for (const item of events) await sendEvent(env, room, item.event, item.data)
+  } catch {
+    /* realtime is best-effort */
+  }
+}
+
+function publish(env: Env, ctx: ExecutionContext, circleId: string, event: string, data: unknown): void {
   // The response must not wait for the Durable Object.
-  ctx.waitUntil(sendEvent(env, room, event, data))
+  ctx.waitUntil(sendCircleEvents(env, circleId, [{ event, data }]))
 }
 
 // Routes that publish several events send them in order in one background task.
-function publishAll(env: Env, ctx: ExecutionContext, room: string, events: Array<{ event: string; data: unknown }>): void {
+function publishAll(env: Env, ctx: ExecutionContext, circleId: string, events: Array<{ event: string; data: unknown }>): void {
+  if (events.length === 0) return
+  ctx.waitUntil(sendCircleEvents(env, circleId, events))
+}
+
+// Removal still has to tell the old room that the member is gone before the
+// remaining clients reconnect to the rotated room.
+function publishRoom(env: Env, ctx: ExecutionContext, room: string, events: Array<{ event: string; data: unknown }>): void {
   if (events.length === 0) return
   ctx.waitUntil(
     (async () => {
@@ -1246,7 +1273,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       { event: 'member', data: { action: 'join', member: memberEvent(member) } },
     ]
     if (joined) joinEvents.push({ event: 'msg', data: { message: await messageOut(env, origin, joined) } })
-    publishAll(env, ctx, roomFor(circle), joinEvents)
+    publishAll(env, ctx, circle.id, joinEvents)
 
     return withCookie(
       json({
@@ -1355,7 +1382,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       { event: 'member', data: { action: 'join', member: memberEvent(updated) } },
     ]
     if (joined) joinEvents.push({ event: 'msg', data: { message: await messageOut(env, origin, joined) } })
-    publishAll(env, ctx, roomFor(joinedCircle), joinEvents)
+    publishAll(env, ctx, joinedCircle.id, joinEvents)
     return withCookie(
       json({
         token: fresh.token,
@@ -1629,7 +1656,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
     if (!row) throw new Error('message insert returned no row')
     const out = await messageOut(env, origin, row)
-    publish(env, ctx, roomFor(circle), 'msg', { message: out })
+    publish(env, ctx, circle.id, 'msg', { message: out })
     ctx.waitUntil(
       (async () => {
         try {
@@ -1673,7 +1700,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
-    publish(env, ctx, roomFor(circle), 'member', { action: 'state', member: memberEvent(fresh) })
+    publish(env, ctx, circle.id, 'member', { action: 'state', member: memberEvent(fresh) })
     return json({ me: selfOut(fresh) })
   }
 
@@ -1702,7 +1729,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const parts = await env.DB.batch([authStmt, update, allowStmt])
     const outcome = limitedOutcome(env, ctx, ref, parts, 2, 240)
     if (!outcome.ok) return outcome.response
-    publish(env, ctx, roomFor(outcome.session.circle), 'read', { memberId: outcome.session.member.id, seq })
+    publish(env, ctx, outcome.session.circle.id, 'read', { memberId: outcome.session.member.id, seq })
     return json({ ok: true })
   }
 
@@ -1754,7 +1781,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
-    publish(env, ctx, roomFor(circle), 'member', { action: 'place', member: memberEvent(fresh) })
+    publish(env, ctx, circle.id, 'member', { action: 'place', member: memberEvent(fresh) })
     return json({ me: selfOut(fresh) })
   }
 
@@ -1785,7 +1812,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
-    publish(env, ctx, roomFor(circle), 'member', { action: 'update', member: memberEvent(fresh) })
+    publish(env, ctx, circle.id, 'member', { action: 'update', member: memberEvent(fresh) })
     return json({ me: selfOut(fresh) })
   }
 
@@ -1816,7 +1843,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
-    publish(env, ctx, roomFor(circle), 'member', { action: 'update', member: memberEvent(fresh) })
+    publish(env, ctx, circle.id, 'member', { action: 'update', member: memberEvent(fresh) })
     return json({ me: selfOut(fresh) })
   }
 
@@ -1850,7 +1877,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const { member, circle } = outcome.session
     const fresh = resultRows<MemberRow>(parts[3])[0] || member
     if (fresh.name !== name) return fail('name_taken', 409)
-    publish(env, ctx, roomFor(circle), 'member', { action: 'update', member: memberEvent(fresh) })
+    publish(env, ctx, circle.id, 'member', { action: 'update', member: memberEvent(fresh) })
     return json({ me: selfOut(fresh) })
   }
 
@@ -1916,7 +1943,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     } catch {
       meta = { reactions: {} }
     }
-    publish(env, ctx, roomFor(session.circle), 'msg.meta', { id, meta, seq: row.seq })
+    publish(env, ctx, session.circle.id, 'msg.meta', { id, meta, seq: row.seq })
     return json({ ok: true, meta })
   }
 
@@ -2076,7 +2103,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       for (const row of staleReactions) {
         leaveEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
       }
-      publishAll(env, ctx, roomFor(circle), leaveEvents)
+      publishAll(env, ctx, circle.id, leaveEvents)
     }
     return json({ ok: true })
   }
@@ -2232,7 +2259,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       for (const row of staleReactions) {
         removeEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
       }
-      publishAll(env, ctx, oldRoom, removeEvents)
+      publishRoom(env, ctx, oldRoom, removeEvents)
       return json({
         ok: true,
         reserved: {
@@ -2269,7 +2296,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .bind(target.id, circle.id, Date.now() - RESERVE_TTL)
       .run()
     if ((dropped.meta?.changes || 0) !== 1) return fail('not_found', 404)
-    publish(env, ctx, roomFor(circle), 'member', { action: 'release', member: { id: target.id, name: target.name } })
+    publish(env, ctx, circle.id, 'member', { action: 'release', member: { id: target.id, name: target.name } })
     return json({ ok: true })
   }
 
@@ -2292,7 +2319,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       if (!text) return fail('empty')
       const now = Date.now()
       await env.DB.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?').bind(text, now, id).run()
-      publish(env, ctx, roomFor(circle), 'msg.edit', { id, body: text, editedAt: now, seq: row.seq })
+      publish(env, ctx, circle.id, 'msg.edit', { id, body: text, editedAt: now, seq: row.seq })
       return json({ ok: true, body: text, editedAt: now })
     }
 
@@ -2306,7 +2333,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       )
         .bind(id)
         .run()
-      publish(env, ctx, roomFor(circle), 'msg.del', { id, seq: row.seq })
+      publish(env, ctx, circle.id, 'msg.del', { id, seq: row.seq })
       return json({ ok: true })
     }
 
@@ -2327,7 +2354,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       meta.answer = { by: member.id, at: Date.now(), value: body?.value === 'yes' ? 'yes' : 'no' }
       const packed = JSON.stringify(meta).slice(0, 2000)
       await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(packed, id).run()
-      publish(env, ctx, roomFor(circle), 'msg.meta', { id, meta, seq: row.seq })
+      publish(env, ctx, circle.id, 'msg.meta', { id, meta, seq: row.seq })
       return json({ ok: true, meta })
     }
 
@@ -2337,7 +2364,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const pinned = body?.pinned !== false
       await env.DB.prepare('UPDATE messages SET pinned = 0 WHERE circle_id = ?').bind(circle.id).run()
       if (pinned) await env.DB.prepare('UPDATE messages SET pinned = 1 WHERE id = ?').bind(id).run()
-      publish(env, ctx, roomFor(circle), 'pin', { id: pinned ? id : null })
+      publish(env, ctx, circle.id, 'pin', { id: pinned ? id : null })
       return json({ ok: true, pinned })
     }
   }
@@ -2357,7 +2384,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .bind(id, circle.id, title, at, body?.kind === 'note' ? 'note' : 'moment', member.id, now)
       .run()
     const moment = { id, title, at, kind: body?.kind === 'note' ? 'note' : 'moment', createdBy: member.id, createdAt: now }
-    publish(env, ctx, roomFor(circle), 'moments', { action: 'add', moment })
+    publish(env, ctx, circle.id, 'moments', { action: 'add', moment })
     return json({ moment })
   }
 
@@ -2370,7 +2397,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .first<any>()
     if (!row) return fail('not_found', 404)
     await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ?').bind(id).run()
-    publish(env, ctx, roomFor(circle), 'moments', { action: 'done', id })
+    publish(env, ctx, circle.id, 'moments', { action: 'done', id })
     return json({ ok: true })
   }
 

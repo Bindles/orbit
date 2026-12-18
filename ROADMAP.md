@@ -5,7 +5,7 @@ from `136bb4f`). Preview runs `eb2470aa30` with member removal, reserved seats,
 one-time re-admit links and three performance passes plus a behavior-neutral
 cleanup (published and checked by preview API benchmarks and local checks; the
 client changes were checked in the local browser before the cleanup). Local
-build `154c2bf133` adds immediate realtime room rotation on removal and reloads
+build `93f864e29c` adds immediate realtime room rotation on removal and reloads
 open rejoin links on the cached 0.9.0 shell; it is not deployed yet. The
 `v0.9.0` tag points to the earlier baseline that built `d419a21dc1`. The newer
 preview build `eb2470aa30` is not in production yet.
@@ -44,7 +44,7 @@ Shipped and live:
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
 - `bun run check` (221 HTTP checks: 110 feature, 111 smoke), typecheck, a 46.4 kB
-  gzip app bundle, a 67.5 kB gzip shell and a 23.0 kB gzip Worker. Version and
+  gzip app bundle, a 67.5 kB gzip shell and a 23.1 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
 - Performance passes in preview: fewer D1 round trips per request, guarded
   atomic rate limits, cached media signatures, background realtime publish with
@@ -181,8 +181,9 @@ one-time use, newer links cancelling older links, revoked sessions/keys,
 double release and seat limits. Expired seats and links are covered by a local
 test that backdates the reservation in the local D1 file. Removal rotates the
 circle's realtime room so the removed member's open socket and unused tickets
-receive no further broadcasts at once; the app and mini close and clear the
-session on self-removal, and remaining clients reconnect to the fresh room. A
+receive no further broadcasts at once; other events resolve the current room
+at publish time. The app and mini close and clear the session on self-removal,
+and remaining clients reconnect to the fresh room. A
 service worker upgrade reloads an open rejoin link on a device still on the
 cached 0.9.0 shell, so the link works on first open. Local browser checks
 confirmed the cached 0.9.0 shell auto-reloads to the rejoin gate, mini clears a
