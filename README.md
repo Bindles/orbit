@@ -18,7 +18,7 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client (~44.3 kB gzip
-app bundle, ~65.3 kB for the whole shell), one Cloudflare Worker (18.2 kB gzip,
+app bundle, ~65.3 kB for the whole shell), one Cloudflare Worker (18.3 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows.
 

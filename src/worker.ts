@@ -695,8 +695,12 @@ async function checkMedia(
   return null
 }
 
-// Delete an original and every generated thumbnail in one R2 call. Missing
-// objects are fine: deletions must be safe to retry.
+// Delete originals and every generated thumbnail in chunks of 500 keys. R2
+// accepts at most 1000 keys per delete call (5 keys per media item), so one
+// call silently failed for large rooms. A failed chunk throws: callers remove
+// media before their D1 rows so the same request can be retried safely.
+const MEDIA_DELETE_CHUNK = 500
+
 async function deleteMedia(env: Env, keys: Array<string | null | undefined>): Promise<void> {
   const all = new Set<string>()
   for (const key of keys) {
@@ -704,11 +708,20 @@ async function deleteMedia(env: Env, keys: Array<string | null | undefined>): Pr
     all.add(key)
     for (const width of THUMB_WIDTHS) all.add(thumbKey(key, width))
   }
-  if (all.size === 0) return
-  try {
-    await env.FILES.delete([...all])
-  } catch {
-    /* an object already gone must not block the rest of the delete */
+  const list = [...all]
+  for (let i = 0; i < list.length; i += MEDIA_DELETE_CHUNK) {
+    await env.FILES.delete(list.slice(i, i + MEDIA_DELETE_CHUNK))
+  }
+}
+
+function publicConfig(env: Env) {
+  return {
+    pushKey: vapidPublicKey(env.VAPID_JWK),
+    ai: !!env.OPENAI_API_KEY,
+    capacity: CAPACITY,
+    name: 'Orbit',
+    version: __APP_VERSION__,
+    build: __BUILD_HASH__,
   }
 }
 
@@ -722,14 +735,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (method === 'GET' && path === '/api/config') {
-    return json({
-      pushKey: vapidPublicKey(env.VAPID_JWK),
-      ai: !!env.OPENAI_API_KEY,
-      capacity: CAPACITY,
-      name: 'Orbit',
-      version: __APP_VERSION__,
-      build: __BUILD_HASH__,
-    })
+    return json(publicConfig(env))
   }
 
   /* ---- signed media (no bearer token: the URL is the capability) ---- */
@@ -1051,14 +1057,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       counts: { messages: Number(countRow.messages) || 0, photos: Number(countRow.photos) || 0 },
       sparks: sparkRows.map((r) => ({ id: r.id, createdAt: r.created_at })),
       memories: await Promise.all(memoryRows.map((r) => messageOut(env, origin, r))),
-      config: {
-        pushKey: vapidPublicKey(env.VAPID_JWK),
-        ai: !!env.OPENAI_API_KEY,
-        capacity: CAPACITY,
-        name: 'Orbit',
-        version: __APP_VERSION__,
-        build: __BUILD_HASH__,
-      },
+      config: publicConfig(env),
     })
   }
 
@@ -1307,14 +1306,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (action === '/delete' && method === 'POST') {
       if (!(await allow(env, `del:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
       if (row.member_id !== member.id) return fail('forbidden', 403)
+      // Media first: if R2 fails, the row stays and the delete can be retried.
+      if (row.media_key) await deleteMedia(env, [row.media_key])
       await env.DB.prepare(
         'UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, pinned = 0 WHERE id = ?',
       )
         .bind(id)
         .run()
-      if (row.media_key) {
-        await deleteMedia(env, [row.media_key])
-      }
       await publish(env, circle.id, 'msg.del', { id, seq: row.seq })
       return json({ ok: true })
     }
@@ -1662,9 +1660,23 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
       ...(last ? [env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id)] : []),
     ]
-    await env.DB.batch(statements)
+    // Remove media before the rows: a failed R2 delete leaves the member in
+    // place so the leave request can be retried. Missing keys are a no-op.
     await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
+    await env.DB.batch(statements)
+    let circleGone = last
     if (!last) {
+      // Two members leaving at the same moment can both see a count above one.
+      // Remove the circle once the last member row is gone so an empty circle
+      // can never accept a join.
+      const swept = await env.DB.prepare(
+        'DELETE FROM circles WHERE id = ? AND NOT EXISTS (SELECT 1 FROM members WHERE circle_id = ?)',
+      )
+        .bind(circle.id, circle.id)
+        .run()
+      circleGone = (swept.meta?.changes || 0) > 0
+    }
+    if (!circleGone) {
       // A departure frame only needs an id on the other clients. It must never
       // carry the member's phone or a still-fresh place to the room.
       await publish(env, circle.id, 'member', { action: 'leave', member: { id: member.id, name: member.name } })

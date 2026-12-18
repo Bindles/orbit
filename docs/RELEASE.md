@@ -53,9 +53,10 @@ Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Build | `c9f18c9656` |
+| Build | `d419a21dc1` |
 | Tag | `v0.9.0` |
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |
-| Preview deploy | `c9f18c9656`, verified 18 Dec 2026 with 17 API checks |
+| Preview deploy | `d419a21dc1`, verified 18 Dec 2026 with 17 API checks, a session created before the deploy, and media cleanup at every thumbnail width |
+| Preview skipped | Settings footer not viewed in a browser; no real-device pass yet |
 | Production deploy | Pending approval; currently `41d8ed275e` |

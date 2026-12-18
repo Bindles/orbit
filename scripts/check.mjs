@@ -7,6 +7,7 @@ const root = path.resolve(import.meta.dirname, '..')
 const bun = process.execPath
 const BASE = 'http://127.0.0.1:8787'
 
+let server = null
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function run(args) {
@@ -49,7 +50,13 @@ function stop(child) {
   }
 }
 
-let server = null
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    stop(server)
+    process.exit(130)
+  })
+}
+
 let code = 0
 
 try {

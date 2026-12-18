@@ -6354,7 +6354,7 @@ function openSettings() {
       el(
         'p',
         { class: 'fine', style: { marginTop: '16px' } },
-        `Orbit ${S.config.version || '0.9.0'}${S.config.build ? ` · build ${S.config.build}` : ''} · messages, photos and shared spots live only in your circle’s own database.`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · messages, photos and shared spots live only in your circle’s own database.`,
       ),
     )
   })

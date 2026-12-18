@@ -38,6 +38,11 @@ async function stampVersion() {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
   hash.update(await readFile(path.join(root, 'public/favicon.svg')))
+  // Worker code and the version are part of the build identity too: a
+  // worker-only or version-only change must produce a new build hash.
+  hash.update(await readFile(path.join(root, 'package.json')))
+  const serverSources = (await readdir(path.join(root, 'src'))).filter((f) => f.endsWith('.ts')).sort()
+  for (const f of serverSources) hash.update(await readFile(path.join(root, 'src', f)))
   return hash.digest('hex').slice(0, 10)
 }
 

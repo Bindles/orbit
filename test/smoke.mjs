@@ -395,9 +395,13 @@ const run = async () => {
   const delPhoto = await call(`/api/messages/${photo2.data.message.id}/delete`, { method: 'POST', token: t1 })
   ok('delete photo message', delPhoto.status === 200, String(delPhoto.status))
   const goneOriginal = await call(media2, { origin: null, raw: true })
-  const goneThumb = await call(thumb(320), { origin: null, raw: true })
   ok('deleting a photo removes its original', goneOriginal.status === 404, String(goneOriginal.status))
-  ok('deleting a photo removes its thumbnail', goneThumb.status === 404, String(goneThumb.status))
+  const goneThumbs = await Promise.all([320, 480, 520, 640].map((w) => call(thumb(w), { origin: null, raw: true })))
+  ok(
+    'deleting a photo removes every thumbnail width',
+    goneThumbs.every((r) => r.status === 404),
+    goneThumbs.map((r) => r.status).join(','),
+  )
 
   // a camera photo stores its EXIF orientation; the thumbnail must be upright
   const exifBlock = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex')
@@ -585,7 +589,7 @@ const run = async () => {
   })
   ok('leaver photo message', leavePhoto.status === 200 && !!leavePhoto.data.message.mediaUrl, JSON.stringify(leavePhoto.data))
   const leaveMediaUrl = leavePhoto.data.message.mediaUrl
-  const leaveThumbUrl = leaveMediaUrl.replace('/api/m/', '/api/t/') + '&w=320'
+  const leaveThumb = (w) => leaveMediaUrl.replace('/api/m/', '/api/t/') + '&w=' + w
   const leave = await call('/api/leave', { method: 'POST', token: t2 })
   const leaveFrame = await waitFor(
     () => sLeave.messages.find((m) => m.type === 'broadcast' && m.event === 'member' && m.data?.action === 'leave' && m.data?.member?.id === me2.id),
@@ -602,8 +606,12 @@ const run = async () => {
   ok('leave circle', leave.status === 200)
   const goneLeaveMedia = await call(leaveMediaUrl, { origin: null, raw: true })
   ok('leaving removes their media', goneLeaveMedia.status === 404, String(goneLeaveMedia.status))
-  const goneLeaveThumb = await call(leaveThumbUrl, { origin: null, raw: true })
-  ok('leaving removes their thumbnails', goneLeaveThumb.status === 404, String(goneLeaveThumb.status))
+  const goneLeaveThumbs = await Promise.all([320, 480, 520, 640].map((w) => call(leaveThumb(w), { origin: null, raw: true })))
+  ok(
+    'leaving removes every thumbnail width',
+    goneLeaveThumbs.every((r) => r.status === 404),
+    goneLeaveThumbs.map((r) => r.status).join(','),
+  )
   const momentsAfterLeave = await call('/api/moments', { token: t1 })
   ok(
     'leaving removes their moments',

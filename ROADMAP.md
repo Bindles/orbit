@@ -1,7 +1,7 @@
 # Orbit — Roadmap to 1.0
 
-Status: 18 December 2026. Current build: `c9f18c9656` (version `0.9.0`, tagged
-`v0.9.0`). Preview runs `c9f18c9656`; production runs `41d8ed275e` until the
+Status: 18 December 2026. Current build: `d419a21dc1` (version `0.9.0`, tagged
+`v0.9.0`). Preview runs `d419a21dc1`; production runs `41d8ed275e` until the
 0.9.0 production deploy is approved.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
@@ -38,7 +38,7 @@ Shipped:
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
 - `bun run check` (168 HTTP checks: 75 feature, 93 smoke), typecheck, a 44.3 kB
-  gzip app bundle, a 65.3 kB gzip shell and an 18.2 kB gzip Worker. Version and
+  gzip app bundle, a 65.3 kB gzip shell and an 18.3 kB gzip Worker. Version and
   build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
 - Local Git repository tagged `v0.9.0`, `.gitignore` for generated files,
   `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md` and a GitHub Actions
@@ -56,8 +56,8 @@ Not ready for 1.0:
 - No circle or message export (only vCard and calendar files), no delete-circle
   flow and no privacy note.
 - Security headers apply only to `/api/` responses. The schema migration runs at
-  boot with no automated migration test. Rate limits exist on all mutating
-  routes, but the 429 test covers state writes only.
+  boot with no automated migration test. Rate limits exist on every content and
+  account write except sign-out, but the 429 test covers state writes only.
 - Settings labels, contrast and zoom are not audited. No browser or device test
   matrix is recorded.
 - The Windows shell has no installer, signing or update path. It can open a
@@ -134,10 +134,10 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T2 limits added to every mutating route, with one 429
-test on state writes; more per-group 429 tests still needed. T6 cleanup done
-for leave, last-member circle delete and photo delete, with tests; the orphan
-check is not built. Other items not started.
+Progress (18 Dec 2026): T2 limits added to every content and account write
+except sign-out, with one 429 test on state writes; more per-group 429 tests
+still needed. T6 cleanup done for leave, last-member circle delete and photo
+delete, with tests; the orphan check is not built. Other items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 

@@ -24,11 +24,16 @@ First version-controlled baseline.
 - Leaving a circle now deletes the member's R2 originals and every thumbnail,
   their moments, and their reactions on remaining messages. The last member
   leaving deletes the whole circle, its messages, media and push subscriptions.
+  If two members leave at the same moment, the empty circle is still removed.
 - Deleting a photo message now deletes its original and every thumbnail, not
-  only the original.
-- Per-member rate limits cover all content and account writes: messages,
-  edits, deletes, answers, reactions, pins, state, place clear, read receipts,
-  moments, push, leave, profile and companion cookie refresh.
+  only the original. Media cleanup runs in chunks of 500 R2 keys before the
+  database rows, so large rooms are fully cleaned and a failed delete can be
+  retried.
+- Per-member rate limits cover every content and account write except sign-out:
+  messages, edits, deletes, answers, reactions, pins, state, place clear, read
+  receipts, moments, push, leave, profile and companion cookie refresh.
+- The build hash now covers Worker source files and `package.json` too, so a
+  Worker-only change gets a new build.
 
 ### Fixed
 
