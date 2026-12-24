@@ -2,7 +2,6 @@
 
 :root {
   --bg: #07060c;
-  --bg-2: #0b0913;
   --bg-fade: rgba(7, 6, 12, 0.86);
   --orbit-cut: rgba(7, 6, 12, 0.9);
   --sheet-a: #14111e;
@@ -26,12 +25,10 @@
   --accent-ink: #170a12;
   --accent-grad-start: var(--gold);
   --own-ink: #170a12;
-  --radius: 18px;
   --shadow: 0 18px 48px -20px rgba(0, 0, 0, 0.9);
   --nav: 60px;
   --t-xs: 10.5px;
   --t-sm: 12px;
-  --t-md: 13.5px;
   --t-lg: 17px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
@@ -45,7 +42,6 @@
   --amber-25: rgba(255, 184, 107, 0.25);
   --amber-32: rgba(255, 184, 107, 0.32);
   --amber-40: rgba(255, 184, 107, 0.4);
-  --amber-42: rgba(255, 184, 107, 0.42);
   --amber-45: rgba(255, 184, 107, 0.45);
   --amber-55: rgba(255, 184, 107, 0.55);
   --amber-60: rgba(255, 184, 107, 0.6);
@@ -4248,7 +4244,6 @@ body {
 
 :root[data-atmos='dawn'] {
   --bg: #0b0709;
-  --bg-2: #160d11;
   --bg-fade: rgba(11, 7, 9, 0.86);
   --orbit-cut: rgba(11, 7, 9, 0.9);
   --sheet-a: #1a1116;
@@ -4266,7 +4261,6 @@ body {
 
 :root[data-atmos='grove'] {
   --bg: #060b09;
-  --bg-2: #0a1411;
   --bg-fade: rgba(6, 11, 9, 0.86);
   --orbit-cut: rgba(6, 11, 9, 0.9);
   --sheet-a: #0e1714;
@@ -4284,7 +4278,6 @@ body {
 
 :root[data-atmos='tide'] {
   --bg: #060a10;
-  --bg-2: #0a111b;
   --bg-fade: rgba(6, 10, 16, 0.86);
   --orbit-cut: rgba(6, 10, 16, 0.9);
   --sheet-a: #0e151f;

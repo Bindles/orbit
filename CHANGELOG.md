@@ -3,6 +3,14 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.3.4] — 2026-12-24
+
+Trim pass for M6 room, local build `d7f0538a65`; not deployed.
+
+- **No new features**: shared the repeated error-toast/error-code lookup behind `errCode` and `toastError`, shortened UI copy across errors, Settings, install help, People, Moments, Play and privacy-sheet fallback, and removed unused CSS custom properties (`--bg-2`, `--radius`, `--t-md`, `--amber-42` and the three `--bg-2` theme overrides in `styles.css`; `--rose` in `mini.css`). Privacy notices, offline copy and tested labels are unchanged. Strict unused checks found no dead functions, unused icons or unreferenced CSS classes.
+- **Boundary and debug check**: client modules import no Worker/server modules (`worker`, `push`, `thumbs`, `security`, `migrations`, `zip`); the built client contains no debug logging, `debugger`, TODO/FIXME or server secrets. Worker logging stays at the existing `console.warn`/`console.error` lines.
+- **Check**: typecheck clean; build passes; 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 15/15; proof 6/6; browser check on the trimmed app 8/8 (boot, home, People, Moments, Play, Settings, composer send, no JS errors). App gzip **48,970 B** (2,230 B under the cap; 694 B spare over the proof floor, up 675 B from 19 B); client total 73.9 kB; Worker 29.8 kB.
+
 ## [1.3.3] — 2026-12-24
 
 Privacy choices, local build `0898268d3a`; not deployed.

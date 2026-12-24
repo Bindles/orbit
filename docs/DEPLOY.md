@@ -2,7 +2,7 @@
 
 Status: 24 December 2026. Preview only. Do not deploy production.
 Current live preview: `8b55878a5b`. Production stays on `b636be1c3a`.
-This runbook deploys local build **`0898268d3a`** (version `0.9.0`).
+This runbook deploys local build **`d7f0538a65`** (version `0.9.0`).
 It adds no route, table, migration or permission.
 
 ## Site
@@ -16,7 +16,7 @@ It adds no route, table, migration or permission.
 | Manifest | `deploy.json` in the repo root |
 | Built Worker | `dist/worker.js` and `dist/photon_rs_bg.wasm` |
 | Built assets | `dist/public` |
-| Build hash to deploy | `0898268d3a` |
+| Build hash to deploy | `d7f0538a65` |
 
 ## 1. Build locally (exact commands)
 
@@ -30,7 +30,7 @@ bun run test:proof
 ```
 
 The build prints the version and build hash. Confirm they match `0.9.0` and
-`0898268d3a`. To run every local test and proof, use `bun run check` with the
+`d7f0538a65`. To run every local test and proof, use `bun run check` with the
 local server on `127.0.0.1:8787`, then `bun run test:proof`. Do not deploy if
 any check fails.
 
@@ -79,7 +79,7 @@ Run these against the preview URL:
    curl -fsS https://orbit-1e0esj-preview.freebuff.site/api/health
    ```
 
-   Expected: `ok: true`, `version: "0.9.0"` and `build: "0898268d3a"`.
+   Expected: `ok: true`, `version: "0.9.0"` and `build: "d7f0538a65"`.
    The build hash must match the local build.
 
 2. **Config and push key**
@@ -88,7 +88,7 @@ Run these against the preview URL:
    curl -fsS https://orbit-1e0esj-preview.freebuff.site/api/config
    ```
 
-   Expected: `version: "0.9.0"`, `build: "0898268d3a"` and a non-null
+   Expected: `version: "0.9.0"`, `build: "d7f0538a65"` and a non-null
    `pushKey` string. If `pushKey` is null, recheck `VAPID_JWK` in Sites →
    Secrets, deploy again, and do not run the push phone check.
 
@@ -98,7 +98,7 @@ Run these against the preview URL:
    curl -fsS https://orbit-1e0esj-preview.freebuff.site/sw.js | grep -o "orbit-[a-z0-9]*"
    ```
 
-   Expected: `orbit-0898268d3a`. Also open the preview URL and confirm the gate
+   Expected: `orbit-d7f0538a65`. Also open the preview URL and confirm the gate
    draws with no browser error.
 
 ## 5. Push check on the preview
@@ -133,11 +133,12 @@ rolling back code alone.
 
 ## 7. Local rehearsal (24 December 2026, no deploy)
 
-- Build command `bun run build`: build `0898268d3a`, app gzip **49,645 B** /
-  51,200 B (**1,555 B under** the cap; proof minimum margin is 1,536 B, so
-  19 B spare), client total **74.6 kB**, Worker **29.8 kB**.
+- Build command `bun run build`: build `d7f0538a65`, app gzip **48,970 B** /
+  51,200 B (**2,230 B under** the cap; proof minimum margin is 1,536 B, so
+  694 B spare), client total **73.9 kB**, Worker **29.8 kB**.
 - `bun run check`: pass (19 migration, 209 feature, 153 smoke, M5.1 8/8,
   M5.2 2/2, M5.3 5/5, M6 15/15). `bun run test:proof`: **6/6** pass.
+  Trim-pass browser check on the built app: **8/8** pass.
 - The rehearsal used the local server on `http://127.0.0.1:8787`. With no
   local VAPID, `/api/config` has `pushKey: null`; preview needs `VAPID_JWK` set
   before deploy.
