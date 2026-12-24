@@ -167,13 +167,15 @@ function slugify(value) {
 }
 
 test.afterEach(async ({ page }, testInfo) => {
-  if (testInfo.status === 'passed') return
-  const file = join('test-results', 'e2e', `${slugify(testInfo.title)}.png`)
+  if (testInfo.status === 'passed' || testInfo.status === 'skipped') return
+  const browser = testInfo.project.name || 'browser'
+  const dir = join('test-results', 'e2e', browser)
+  const file = join(dir, `${slugify(testInfo.title)}.png`)
   try {
-    await fs.mkdir(join('test-results', 'e2e'), { recursive: true })
-    await page.screenshot({ path: file, fullPage: true })
+    await fs.mkdir(dir, { recursive: true })
+    await page.screenshot({ path: file, fullPage: true, timeout: 5000 })
     await testInfo.attach('failure screenshot', { path: file, contentType: 'image/png' })
-    console.log(`\nFailure screenshot: ${file.replace(/\\/g, '/')}\n`)
+    console.log(`\nFailure screenshot (${browser}): ${file.replace(/\\/g, '/')}\n`)
   } catch (e) {
     console.error(`Could not save failure screenshot: ${e?.message || e}`)
   }

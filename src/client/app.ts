@@ -701,7 +701,17 @@ function signOut() {
   }
   // Everything else belongs to the circle we are leaving: a receipt marker,
   // an edit target or an unread count must never leak into the next one.
-  closeSheet()
+  // Replace the overlay history entry instead of calling history.back() while
+  // the gate replaces the room: WebKit turns that pending back into a reload.
+  closeSheet(false, false, true)
+  if (overlayHistory) {
+    overlayHistory = false
+  }
+  try {
+    history.replaceState(null, '', location.pathname + location.search + location.hash)
+  } catch {
+    /* history is optional */
+  }
   closeMenu()
   S.me = null
   S.circle = null
@@ -5078,6 +5088,7 @@ let paletteIndex = 0
 let palettePreviousFocus: HTMLElement | null = null
 
 function closePalette(restoreFocus = true, fromHistory = false, keepHistory = false) {
+  const wasOpen = !!paletteEl
   const previous = palettePreviousFocus
   palettePreviousFocus = null
   paletteEl?.remove()
@@ -5089,7 +5100,7 @@ function closePalette(restoreFocus = true, fromHistory = false, keepHistory = fa
   paletteItems = []
   setInert(false)
   if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true })
-  if (!fromHistory && !keepHistory) dropOverlayHistory()
+  if (wasOpen && !fromHistory && !keepHistory) dropOverlayHistory()
 }
 
 function paletteActions(): PaletteItem[] {
@@ -7443,16 +7454,21 @@ function openSettings() {
     else if (Notification.permission === 'denied') paintPush('Notifications are blocked.', false)
     else {
       paintPush(pushOffNote)
-      void navigator.serviceWorker.ready
-        .then((reg) => reg.pushManager.getSubscription())
-        .then((sub) => {
-          if (!pushInput.isConnected || pushBusy || pushTouched) return
-          if (sub && Notification.permission === 'granted') {
-            pushOn = true
-            paintPush('Notifications are on.')
-          }
-        })
-        .catch(() => undefined)
+      // Without granted permission there is no push subscription to read, and
+      // Playwright WebKit can freeze while querying PushManager on an active
+      // worker. Only read it when the browser has allowed notifications.
+      if (Notification.permission === 'granted') {
+        void navigator.serviceWorker.ready
+          .then((reg) => reg.pushManager.getSubscription())
+          .then((sub) => {
+            if (!pushInput.isConnected || pushBusy || pushTouched) return
+            if (sub) {
+              pushOn = true
+              paintPush('Notifications are on.')
+            }
+          })
+          .catch(() => undefined)
+      }
     }
     pushInput.addEventListener('change', async () => {
       if (pushBusy) return
@@ -7706,7 +7722,10 @@ function openSettings() {
               toast(errorText(code))
               return
             }
-            closeSheet()
+            // The realtime leave broadcast can land before this response and
+            // already close the sheet, sign out and toast once. Do not do it
+            // a second time; signOut() closes the sheet without history.back().
+            if (!S.token) return
             signOut()
             toast('You left the circle.', 4000)
           },
@@ -8726,9 +8745,13 @@ async function disablePush(): Promise<boolean> {
 }
 
 function dropPush(): void {
-  if (!('serviceWorker' in navigator)) return
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return
+  // No granted permission means there cannot be a push subscription to drop;
+  // reading PushManager in Playwright WebKit can freeze the page. Without a
+  // controller the worker is not active for this page yet either.
+  if (Notification.permission !== 'granted' || !navigator.serviceWorker.controller) return
   void navigator.serviceWorker.ready
-    .then((reg) => reg.pushManager.getSubscription())
+    .then((reg) => reg.pushManager?.getSubscription())
     .then((sub) => sub?.unsubscribe())
     .catch(() => undefined)
 }

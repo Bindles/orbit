@@ -79,7 +79,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 
 ```bash
 bun run check              # typecheck, build, server, reset, 320 checks
-bun run test:e2e           # Playwright + Chromium browser flows, fresh circle per test
+bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -92,9 +92,11 @@ bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 12 schema-migration checks (no server needed)
 bun run test               # migrations + 308 checks against the local server
-bun run test:e2e           # build, server, reset, 11 browser flows in Chromium
+bun run test:e2e           # build, server, reset, 11 flows in Chromium, Firefox and WebKit
+bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
+bun run playwright install chromium firefox webkit  # browser binaries, if missing
 bun run board              # list roadmap cards by column
 bun run board check        # cards match ROADMAP.md (id, priority, size, done-when)
 ```
@@ -153,21 +155,35 @@ re-run.
 
 `bun run test:e2e` builds the app, reuses a local server already on
 `127.0.0.1:8787` or starts and stops its own, clears the local rate-limit table,
-and runs the Playwright suite in `test/e2e/orbit.spec.mjs` with Chromium and one
-worker. Each test gets a fresh browser context and its own test circle, then
-removes that circle in its fixture and checks that the old session and sign-in
-key stop working. The 11 flows cover: sign in with a key and open the room,
-send a message, edit it, react, add a moment, copy an invite link and join with
-it, open the settings sheets (devices, self-check, privacy note, install),
-open the keyboard menu on a message, close sheets with the back gesture,
-reload in airplane mode with the cached chat, and leave a circle (the leaver is
-the browser user). A full run takes about 17–40 seconds on this machine
-including build and local server (about 11–18 seconds inside Playwright),
-depending on how warm the toolchain is; `--no-build` with the server already
-up is faster. On failure, Playwright prints the failing
-step and saves a full-page screenshot at `test-results/e2e/<test-title>.png`
-(for example `test-results/e2e/leave-the-circle.png`); the pattern is
-`test-results/e2e/<slug-of-test-title>.png`.
+and runs the Playwright suite in `test/e2e/orbit.spec.mjs` with one worker. By
+default it runs every flow in **Chromium, Firefox and WebKit**; use
+`--browser chromium`, `--browser firefox` or `--browser webkit` to run one
+browser, or `--browser all` to spell out the default. Install the browser
+binaries once with `bun run playwright install chromium firefox webkit`.
+
+Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
+failed, skipped (with reason) and time, for example:
+`firefox: passed 11, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+browser context and its own test circle, then removes that circle in its
+fixture and checks that the old session and sign-in key stop working. The 11
+flows cover: sign in with a key and open the room, send a message, edit it,
+react, add a moment, copy an invite link and join with it, open the settings
+sheets (devices, self-check, privacy note, install), open the keyboard menu on
+a message, close sheets with the back gesture, reload in airplane mode with
+the cached chat, and leave a circle (the leaver is the browser user). One
+browser takes about 10–30 seconds including build and local server; the
+default three-browser run takes about 60–90 seconds. `--no-build` with the
+server already up is faster.
+
+The invite test is the only browser-specific part: Playwright can grant
+clipboard-read permission only in Chromium, so only Chromium reads the copied
+text back. Firefox and WebKit still run the same flow, verify the `Invite
+copied` toast and join with the invite token; the test adds a note with that
+reason to its result. No flow is skipped. On failure, Playwright prints the
+failing step and saves a full-page screenshot at
+`test-results/e2e/<browser>/<test-slug>.png` (for example
+`test-results/e2e/firefox/leave-the-circle.png`); the pattern is
+`test-results/e2e/<browser>/<slug-of-test-title>.png`.
 
 ## Deploy
 

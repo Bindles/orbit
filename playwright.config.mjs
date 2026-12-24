@@ -12,11 +12,10 @@ export default {
   workers: 1,
   retries: 0,
   forbidOnly: true,
-  reporter: [['list']],
+  reporter: [['list'], ['./test/e2e/reporter.mjs']],
   outputDir: 'test-results/e2e',
   use: {
     baseURL: BASE,
-    browserName: 'chromium',
     headless: true,
     viewport: { width: 390, height: 844 },
     locale: 'en-US',
@@ -24,4 +23,9 @@ export default {
     video: 'off',
     screenshot: 'off',
   },
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    { name: 'firefox', use: { browserName: 'firefox' } },
+    { name: 'webkit', use: { browserName: 'webkit' } },
+  ],
 }

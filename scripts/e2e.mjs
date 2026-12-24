@@ -1,13 +1,15 @@
 // One command for the browser end-to-end suite.
 // Builds the app, reuses a healthy local server on :8787 or starts and stops
-// its own, resets rate limits, and runs Playwright with Chromium.
+// its own, resets rate limits, and runs Playwright with Chromium, Firefox or
+// WebKit. Default: all three; select one with `--browser chromium|firefox|webkit`.
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 
 const root = path.resolve(import.meta.dirname, '..')
 const bun = process.execPath
 const BASE = process.env.E2E_BASE_URL || 'http://127.0.0.1:8787'
-const SCREENSHOT_PATTERN = 'test-results/e2e/<test-title>.png'
+const SCREENSHOT_PATTERN = 'test-results/e2e/<browser>/<test-slug>.png'
+const BROWSERS = ['chromium', 'firefox', 'webkit']
 
 let server = null
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -63,11 +65,22 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
 function parseArgs(argv) {
   let build = true
+  let browser = 'all'
   const passthrough = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--no-build') {
       build = false
+      continue
+    }
+    if (arg === '--browser' || arg.startsWith('--browser=')) {
+      const value = arg === '--browser' ? argv[++i] : arg.slice('--browser='.length)
+      if (!value) throw new Error('--browser needs one of: all, chromium, firefox, webkit')
+      const name = value.toLowerCase()
+      if (name !== 'all' && !BROWSERS.includes(name)) {
+        throw new Error(`Unknown browser "${value}". Use: all, chromium, firefox, webkit`)
+      }
+      browser = name
       continue
     }
     if (arg === '--only') {
@@ -78,7 +91,7 @@ function parseArgs(argv) {
     }
     passthrough.push(arg)
   }
-  return { build, passthrough }
+  return { build, browser, passthrough }
 }
 
 function resetAttempts() {
@@ -92,7 +105,7 @@ let code = 0
 const started = Date.now()
 
 try {
-  const { build, passthrough } = parseArgs(process.argv.slice(2))
+  const { build, browser, passthrough } = parseArgs(process.argv.slice(2))
   if (build) run(['run', 'build'])
 
   if (await healthy()) {
@@ -110,14 +123,18 @@ try {
   }
 
   resetAttempts()
-  console.log('\n  Running the browser end-to-end suite...\n')
-  const result = spawnSync(bun, ['run', 'playwright', 'test', ...passthrough], {
-    cwd: root,
-    stdio: 'inherit',
-  })
-  code = result.status ?? 1
+  const selected = browser === 'all' ? BROWSERS : [browser]
+  for (const name of selected) {
+    console.log(`\n  Running the browser end-to-end suite (${name})...\n`)
+    const result = spawnSync(bun, ['run', 'playwright', 'test', `--project=${name}`, ...passthrough], {
+      cwd: root,
+      stdio: 'inherit',
+    })
+    if ((result.status ?? 1) !== 0) code = 1
+    resetAttempts()
+  }
   if (code !== 0) {
-    console.error(`\nE2E FAILED (exit code ${code}).`)
+    console.error('\nE2E FAILED (one or more browsers failed).')
     console.error(`Failure screenshot pattern: ${SCREENSHOT_PATTERN}`)
   }
 } catch (e) {

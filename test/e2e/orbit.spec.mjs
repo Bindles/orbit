@@ -81,17 +81,33 @@ test('add a moment', async ({ page, circle }) => {
   expect(moments.data.moments.some((m) => m.title === title)).toBe(true)
 })
 
-test('share an invite link', async ({ page, context, circle }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })
+test('share an invite link', async ({ page, context, circle, browserName }) => {
+  // Playwright can grant clipboard permissions only in Chromium. Firefox and
+  // WebKit verify the copy flow through the invite token and a real join.
+  const canReadClipboard = browserName === 'chromium'
+  if (canReadClipboard) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })
+  if (!canReadClipboard) {
+    test.info().annotations.push({
+      type: 'note',
+      description: `${browserName}: Playwright cannot grant clipboard-read; invite verified by joining with its token`,
+    })
+  }
   await enterRoom(page, circle)
   await openView(page, 'people')
   await expect(visibleSheet(page).locator('h2')).toHaveText('In your orbit')
+  const inviteResponse = page.waitForResponse(
+    (res) => res.url() === BASE + '/api/invites' && res.request().method() === 'POST',
+  )
   await visibleSheet(page).getByRole('button', { name: 'Copy one-time link' }).click()
-  await expect(page.locator('.toast').filter({ hasText: 'Invite copied' })).toBeVisible()
-  const copied = await page.evaluate(() => navigator.clipboard.readText())
-  expect(copied).toMatch(/^http:\/\/127\.0\.0\.1:8787\/\?invite=[A-Za-z0-9_-]+$/)
-  const invite = new URL(copied).searchParams.get('invite')
+  const inviteRes = await inviteResponse
+  expect(inviteRes.status()).toBe(200)
+  const invite = (await inviteRes.json()).token
   expect(invite).toBeTruthy()
+  await expect(page.locator('.toast').filter({ hasText: 'Invite copied' })).toBeVisible()
+  if (canReadClipboard) {
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toBe(`${BASE}/?invite=${encodeURIComponent(invite)}`)
+  }
   const guest = await circle.addMember('Link Guest', { invite })
   const boot = await request('GET', '/api/boot', { token: circle.owner.token })
   expect(boot.status).toBe(200)
