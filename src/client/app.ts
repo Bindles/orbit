@@ -748,7 +748,7 @@ function errorText(code: string): string {
   const map: Record<string, string> = {
     invalid_code: "That code doesn't match a circle.",
     invalid_key: 'That sign-in key did not work.',
-    key_exists: 'A sign-in key is already saved. Open Settings again to replace it.',
+    key_exists: 'A key is already saved. Open Settings again to replace it.',
     circle_full: 'That circle is already full (6 people).',
     name_taken: 'Someone there already uses that name.',
     invalid_name: 'Pick a name between 1 and 24 characters.',
@@ -1226,7 +1226,7 @@ async function setSharing(on: boolean) {
     paintWhere()
     if (watchId) navigator.geolocation.clearWatch(watchId)
     watchId = navigator.geolocation.watchPosition(onFix, onFixError, GEO_OPTS)
-    toast('Sharing your spot until you turn it off — and for 30 minutes after Orbit closes.', 4200)
+    toast('Sharing your spot until you turn it off, and 30 minutes after Orbit closes.', 4200)
   } else {
     S.sharing = false
     S.myPlace = null
@@ -1881,7 +1881,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     'div',
     { class: 'field' },
     el('label', {}, 'Invite link'),
-    el('p', { class: 'fine' }, 'You opened an invite link. It works once or expires in 24 hours.'),
+    el('p', { class: 'fine' }, 'Invite link: works once or expires in 24 hours.'),
     el('button', { class: 'gate-alt', type: 'button', onclick: () => useCode() }, 'Use the code instead'),
   )
   const keyField = el(
@@ -1892,7 +1892,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     el(
       'p',
       { class: 'fine', style: { marginTop: '6px' } },
-      'The 16-character key you saved. Joined before keys? Make one in Settings on a signed-in device.',
+      'The 16-character key you saved. Joined before keys? Make one in Settings.',
     ),
   )
 
@@ -2043,7 +2043,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'lede' },
-        'A private circle of up to six. Live presence, one-tap signals, voice notes and plans — always a tap from your home screen.',
+        'A private circle of up to six. Presence, one-tap signals, voice notes and plans — a tap from your home screen.',
       ),
       seg,
       form,
@@ -2051,7 +2051,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'fine' },
-        'No passwords. One invite code or link to join. One key to come back on a new device.',
+        'No passwords. One invite code or link to join. One key to come back.',
       ),
       el('a', { class: 'gate-alt', href: '/privacy' }, 'Privacy note'),
     ),
@@ -2063,11 +2063,11 @@ function openSignInKeySheet(key: string, mode: 'first' | 'created' | 'rotated') 
   const copy = {
     first: {
       title: 'Save your sign-in key',
-      hint: 'This key is the way back in on a new device. It is shown once, so keep it somewhere safe.',
+      hint: 'This key is the way back in on a new device. It is shown once; keep it safe.',
     },
     created: {
       title: 'Your sign-in key',
-      hint: 'This is the way back in on a new device. It is shown once, so keep it somewhere safe.',
+      hint: 'This is the way back in on a new device. It is shown once; keep it safe.',
     },
     rotated: {
       title: 'Your new sign-in key',
@@ -2168,7 +2168,7 @@ function openSignInKeyNudge() {
       el(
         'p',
         { class: 'hint' },
-        'You joined before sign-in keys. Make one now so you can return on a new device without losing your seat.',
+        'You joined before sign-in keys. Make one now to return on a new device without losing your seat.',
       ),
     )
     const make = el('button', { class: 'btn primary', type: 'button' }, 'Create a sign-in key')
@@ -3100,6 +3100,7 @@ function messageNode(m: Msg, prev: Msg | undefined): HTMLElement {
   const author = memberOf(m.memberId)
   const run = !!prev && prev.memberId === m.memberId && prev.kind !== 'system' && m.createdAt - prev.createdAt < 180000
   const node = el('div', { class: `msg ${mine ? 'own' : ''} ${run ? '' : 'run'}`, 'data-key': m.clientId || m.id })
+  if (!m.deleted) node.tabIndex = 0
   applyJumpHit(node, node.dataset.key || '')
 
   if (!mine) {
@@ -3778,9 +3779,12 @@ function ingest(m: Msg) {
 
 let menuEl: HTMLElement | null = null
 let menuDismiss: ((ev: Event) => void) | null = null
+let menuFocusReturn: HTMLElement | null = null
 
 function closeMenu(fromHistory = false) {
   const wasOpen = !!menuEl
+  const back = menuFocusReturn
+  menuFocusReturn = null
   menuEl?.remove()
   menuEl = null
   if (menuDismiss) {
@@ -3788,6 +3792,7 @@ function closeMenu(fromHistory = false) {
     menuDismiss = null
   }
   if (wasOpen && !fromHistory) dropOverlayHistory()
+  if (back?.isConnected) back.focus({ preventScroll: true })
 }
 
 /** Closes on the next pointerdown outside the menu — never one inside it, or the
@@ -3844,6 +3849,15 @@ function attachStreamActions(stream: HTMLElement) {
     longNode = null
     openMessageMenu(hit.m, hit.node)
   })
+  stream.addEventListener('keydown', (ev) => {
+    const target = ev.target as HTMLElement
+    if (!target.classList?.contains('msg')) return
+    if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'ContextMenu' && !(ev.shiftKey && ev.key === 'F10')) return
+    const hit = rowFor(ev)
+    if (!hit) return
+    ev.preventDefault()
+    openMessageMenu(hit.m, hit.node)
+  })
   stream.addEventListener('click', (ev) => {
     if (!longNode) return
     const hit = rowFor(ev)
@@ -3864,7 +3878,7 @@ function openMessageMenu(m: Msg, node: HTMLElement) {
     menu.append(el('button', { type: 'button', onclick: () => { navigator.clipboard.writeText(m.body || ''); toast('Copied'); closeMenu() } }, m.kind === 'spark' ? 'Copy prompt' : 'Copy text'))
   }
   if (mine && (m.kind === 'text' || m.kind === 'spark')) {
-    menu.append(el('button', { type: 'button', onclick: () => { beginEdit(m); closeMenu() } }, 'Edit'))
+    menu.append(el('button', { type: 'button', onclick: () => { closeMenu(); beginEdit(m) } }, 'Edit'))
   }
   const from = memberOf(m.memberId)
   if (from && from.id !== S.me?.id && from.phone) {
@@ -3891,6 +3905,14 @@ function openMessageMenu(m: Msg, node: HTMLElement) {
   if (mine) {
     menu.append(el('button', { class: 'danger', type: 'button', onclick: () => { deleteMessage(m); closeMenu() } }, 'Delete'))
   }
+  menu.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab' && ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('button,a[href]'))
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    const d = ev.key === 'ArrowUp' || (ev.key === 'Tab' && ev.shiftKey) ? -1 : 1
+    ev.preventDefault()
+    items[(at + d + items.length) % items.length]?.focus()
+  })
   document.body.append(menu)
   const w = menu.offsetWidth
   const h = menu.offsetHeight
@@ -3898,8 +3920,10 @@ function openMessageMenu(m: Msg, node: HTMLElement) {
   const top = box.top - h - 6
   menu.style.top = `${top > 10 ? top : Math.min(box.bottom + 6, innerHeight - h - 10)}px`
   menuEl = menu
+  menuFocusReturn = node
   pushOverlayHistory()
   armMenuDismiss()
+  menu.querySelector<HTMLElement>('button,a[href]')?.focus()
 }
 
 async function pinMessage(m: Msg) {
@@ -4650,7 +4674,7 @@ async function openShared(id: string) {
       sendLabel.textContent = left === 1 ? 'Retry 1 item' : `Retry ${left} items`
       status.className = 'share-status bad'
       status.textContent = result.sent
-        ? 'Some items made it. The rest did not — check your connection and try again.'
+        ?         'Some items made it. The rest did not — check your connection.'
         : 'Nothing sent yet. Check your connection and try again.'
     }
     send.addEventListener('click', () => void attempt())
@@ -5697,7 +5721,7 @@ function openPerson(m: Me, replace = false) {
         ),
       )
     } else {
-      panel.append(el('p', { class: 'hint' }, 'They have not added a number yet. Ask them to add it in Settings.'))
+      panel.append(el('p', { class: 'hint' }, 'No number yet. Ask them to add it in Settings.'))
     }
     if (place) {
       panel.append(
@@ -5772,7 +5796,7 @@ function openRemoveMember(m: Me) {
       el(
         'p',
         { class: 'hint' },
-        'They lose access at once and their sign-in key stops working. The seat stays reserved for 30 days, so you can invite them back with a one-time link.',
+        'They lose access at once. The seat stays reserved for 30 days; invite them back with a link.',
       ),
     )
     let busy = false
@@ -5830,7 +5854,7 @@ async function openRejoinLink(r: Reserved) {
         el(
           'p',
           { class: 'hint' },
-          `A one-time link that restores ${r.name}'s seat until ${until}. It works once; making a new link cancels this one.`,
+          `A one-time link that restores ${r.name}'s seat until ${until}. Making a new link cancels this one.`,
         ),
       )
       panel.append(
@@ -5883,7 +5907,7 @@ function openPeople(invite = false, replace = false) {
     activeView = 'people'
     openPeopleSheet = true
     const seats = S.members.length + S.reserved.length
-    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${seats} of ${S.config.capacity} seats filled · live presence updates instantly.`))
+    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' },       `${seats} of ${S.config.capacity} seats filled · live presence.`))
 
     const ownPhone = S.me?.phone
     panel.append(
@@ -6070,7 +6094,7 @@ function openPeople(invite = false, replace = false) {
     }
     if (seatsFull) {
       panel.append(
-        el('p', { class: 'hint' }, 'The circle is full. Remove a member or release a reserved seat to invite someone new.'),
+        el('p', { class: 'hint' }, 'The circle is full. Remove a member or release a seat to invite someone.'),
       )
     } else {
     const code = S.circle!.code
@@ -6119,7 +6143,7 @@ function openPeople(invite = false, replace = false) {
       }
     }
     panel.append(
-      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Invite links expire in 24 hours. A one-time link stops after one join.'),
+      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links expire in 24 hours. A one-time link stops after one join.'),
       el(
         'div',
         { class: 'row invite-more', style: { marginBottom: '8px' } },
@@ -6586,7 +6610,7 @@ function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
     subtitle = 'Safari adds it from the share sheet.'
     first = 'Tap Share'
     second = 'Add to Home Screen'
-    note = 'Open Orbit in Safari first — it lands next to your other apps.'
+    note = 'Open Orbit in Safari first; it lands with your other apps.'
   } else if (kind === 'android') {
     title = 'On Android'
     subtitle = 'Chrome installs it from the menu.'
@@ -6635,9 +6659,9 @@ function openInstall() {
       ? 'This window is the app — no browser bar, no tabs.'
       : 'Installed and ready. No address bar, just your people.'
     : native
-      ? 'One tap and Orbit lives beside your other apps — full screen, always one tap away.'
+      ? 'Install Orbit: full screen, one tap away.'
       : kind === 'ios'
-        ? 'Safari adds it from the share sheet — no app store, no password.'
+        ? 'Add from Safari’s share sheet — no store, no password.'
         : 'Nestle it beside your other apps — no store, no password.'
   const heroTitle = el('h2', {}, title)
   const heroHint = el('p', { class: 'hint' }, subtitle)
@@ -6700,7 +6724,7 @@ function openInstall() {
         nativeNote.remove()
         heroTitle.textContent = kind === 'ios' ? 'Orbit, in two taps' : kind === 'desktop' ? 'Orbit, on your desktop' : 'Orbit, on your home screen'
         heroHint.textContent = kind === 'ios'
-          ? 'Safari adds it from the share sheet — no app store, no password.'
+          ? 'Add it from Safari’s share sheet — no store, no password.'
           : 'Install it from your browser menu — no store, no password.'
         fallbackSlot.append(installFallback(kind))
       })
@@ -6813,7 +6837,7 @@ function openPrivacyNote() {
           el(
             'p',
             { class: 'fine' },
-            'Could not load the note. Read /privacy for the full text, including the Lost key rule and an honest description for a small private circle.',
+            'Could not load the note. Read /privacy for the Lost key rule and an honest description for a small private circle.',
           ),
         )
       })
@@ -6833,7 +6857,7 @@ function openSelfCheck() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Self-check'),
-      el('p', { class: 'hint' }, 'Private checks on this device. No tokens or other members’ data are shown.'),
+      el('p', { class: 'hint' }, 'Private checks on this device. No tokens or members’ data are shown.'),
     )
     const summary = el('p', { class: 'hint' }, 'Running checks…')
     const list = el('ul', { class: 'check-list' })
@@ -6893,7 +6917,7 @@ function openDevices() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Signed-in devices'),
-      el('p', { class: 'hint' }, 'Every device signed in to your seat. Signing one out does not change your sign-in key.'),
+      el('p', { class: 'hint' }, 'Devices signed in to your seat. Signing one out keeps your key.'),
     )
     const err = el('p', { class: 'err-line', role: 'alert' })
     const list = el('div', {})
@@ -6918,7 +6942,7 @@ function openDevices() {
           return
         }
         const n = others.length
-        if (!confirm(`Sign out all other devices (${n})? Only this device will stay signed in. Your sign-in key still works.`)) return
+        if (!confirm(`Sign out all other devices (${n})? Only this device stays signed in. Your key still works.`)) return
         try {
           const res = await api<{ signedOut: number }>('/api/sessions/signout-others', { method: 'POST', body: {} })
           const count = res.signedOut || 0
@@ -6995,7 +7019,7 @@ function openDevices() {
             toast(KEY_NEED, 4200)
             return
           }
-          if (!confirm(`Sign out "${s.label}"? That device will need your sign-in key to come back.`)) return
+          if (!confirm(      `Sign out "${s.label}"? That device needs your key to come back.`)) return
           try {
             await api(`/api/sessions/${s.id}`, { method: 'DELETE' })
             toast(`Signed out ${s.label}`)
@@ -7166,7 +7190,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           el('button', { class: 'btn small', type: 'button', onclick: () => openDevices() }, 'Manage devices'),
-          el('span', { class: 'phone-note' }, 'See where you are signed in, and sign out a lost or shared device.'),
+          el('span', { class: 'phone-note' }, 'See where you are signed in and sign out a lost device.'),
         ),
       ),
     )
@@ -7464,10 +7488,10 @@ function openSettings() {
           'p',
           { class: 'hint' },
           kind === 'ios'
-            ? 'Add to home screen: in Safari, tap Share, then Add to Home Screen.'
+            ? 'Safari: Share, then Add to Home Screen.'
             : kind === 'android'
-              ? 'Add to home screen: in Chrome, open the menu and tap Install app or Add to Home screen.'
-              : 'Add to home screen: use the install icon in the address bar, or your browser menu.',
+              ? 'Chrome: menu, then Install app or Add to Home screen.'
+              :         'Use the install icon in the address bar or your browser menu.',
         ),
       )
     }
@@ -7490,7 +7514,7 @@ function openSettings() {
     clearLocalBtn.addEventListener('click', async () => {
       if (
         !confirm(
-          'Clear local data on this device? This removes the offline snapshot, drafts and cached app shell. You stay signed in.',
+          'Clear local data on this device? Removes the snapshot, drafts and app shell. You stay signed in.',
         )
       )
         return
@@ -7508,7 +7532,7 @@ function openSettings() {
         { class: 'field' },
         el('label', {}, 'This device'),
         el('div', { class: 'phone-row' }, selfCheckBtn, clearLocalBtn),
-        el('span', { class: 'phone-note' }, 'Self-check runs private checks. Clear local data removes the snapshot, drafts and offline shell cache.'),
+        el('span', { class: 'phone-note' }, 'Self-check runs private checks. Clear local data removes snapshot, drafts and shell cache.'),
       ),
     )
 
@@ -7569,7 +7593,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Export downloads a zip. Delete my data marks messages deleted and removes media, moments and reactions.'),
+        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes messages, media, moments and reactions.'),
       ),
     )
     panel.append(
@@ -7584,7 +7608,7 @@ function openSettings() {
               toast(KEY_NEED, 4200)
               return
             }
-            if (!confirm('Sign out on this device? Your seat stays. You need your sign-in key to come back.')) return
+            if (!confirm('Sign out on this device? Your seat stays. You need your key to come back.')) return
             closeSheet()
             signOut()
           },
@@ -7601,7 +7625,7 @@ function openSettings() {
           type: 'button',
           style: { marginTop: '10px' },
           onclick: async () => {
-            if (!confirm('Leave this circle? Your messages, photos and moments are removed. This cannot be undone.')) return
+            if (!confirm('Leave this circle? Your messages, photos and moments are removed for good.')) return
             try {
               await api('/api/leave', { method: 'POST' })
             } catch (e) {
@@ -7634,7 +7658,7 @@ function openSettings() {
             onclick: async () => {
               if (
                 !confirm(
-                  `Delete "${S.circle?.name || 'this circle'}" for everyone? Every message, photo, moment and shared spot is erased. This cannot be undone.`,
+                  `Delete "${S.circle?.name || 'this circle'}" for everyone? Every message, photo, moment and shared spot is erased for good.`,
                 )
               )
                 return
@@ -7671,7 +7695,7 @@ function openWidgetHelp(url: string) {
       el(
         'p',
         { class: 'fine' },
-        'This installed app has no browser install button. Open this link in Safari, Chrome or Edge, then use its install control.',
+        'Open this link in Safari, Chrome or Edge, then use its install control.',
       ),
     )
     const link = el('div', { class: 'linkrow' }, el('code', {}, url))

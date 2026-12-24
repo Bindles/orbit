@@ -3,9 +3,18 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.3.2] — 2026-12-24
+
+Keyboard message menu, local build `348a3ba866`; not deployed.
+
+- **Keyboard path to message actions**: message rows are focusable. Enter, Space, the Menu key or Shift+F10 opens the per-message action menu and focuses its first item. Arrow keys and Tab move through items (Tab wraps at the ends). Escape, Back, or choosing an item closes the menu and returns focus to the same message row. Edit still puts focus in the text box. Long press, right click and the pointer path are unchanged.
+- **Room in the budget**: small copy trims keep the app at 49,633 B gzip (1,567 B under the 50 KiB cap; proof minimum is a 1,536 B margin, so 31 B of proof room remains; client total 74.8 kB).
+- **Checks**: `bun run check` passes 19 migration, 208 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5 and M6 13/13 checks. `bun run test:proof` passes 6/6. A browser run on the built app confirmed Tab focus, Enter/Space/Menu open, arrow/Tab cycling, Escape focus return, action close focus return, long press and right click (7/7).
+- **Handoff**: the new `docs/STATUS.md` is the one-page status for Nick, and `docs/DEPLOY.md` now names build `348a3ba866`.
+
 ## [1.3.1] — 2026-12-24
 
-Accessibility pass, local build `15d71a356c`; not deployed.
+Accessibility pass, local build `15d71a356c` (keyboard message menu closed in `[1.3.2]`); not deployed.
 
 - **Names and labels**: icon-only moment buttons now have names, the moment inputs are labelled, and the Orbit Now quick-message input has a screen-reader label. The Settings, People, Moments, Play, share preview and mini screens scans show no unnamed controls.
 - **44 px tap targets**: fixed the small moment done/edit buttons, emoji tray at narrow widths, custom accent input, share preview link, mini Open Orbit link, quick-message field, Send button, Add button and note links. A browser scan at 390×844 now finds no control under 44×44 on the Settings, Moments, share preview or mini screens.

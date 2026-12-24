@@ -314,6 +314,24 @@ check(
   `labels ${a11yLabels}, targets ${a11yTargets}, contrast ${a11yContrast}, focus ${a11yFocus}`,
 )
 
+// Keyboard message actions: rows are focusable, Enter/Space/Menu open the
+// per-message menu, arrows/Tab cycle items, and closing returns focus to the row.
+const keyboardMenu =
+  appSource.includes('if (!m.deleted) node.tabIndex = 0') &&
+  squashedApp.includes("target.classList?.contains('msg')") &&
+  squashedApp.includes("if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'ContextMenu' && !(ev.shiftKey && ev.key === 'F10')) return") &&
+  squashedApp.includes('openMessageMenu(hit.m, hit.node)') &&
+  squashedApp.includes("if (ev.key !== 'Tab' && ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return") &&
+  squashedApp.includes('items[(at + d + items.length) % items.length]?.focus()') &&
+  squashedApp.includes('menuFocusReturn = node') &&
+  squashedApp.includes('if (back?.isConnected) back.focus({ preventScroll: true })') &&
+  squashedApp.includes('onclick: () => { closeMenu(); beginEdit(m) }')
+check(
+  'keyboard opens the message menu, cycles items and returns focus to the row',
+  keyboardMenu,
+  'tabindex on message rows; Enter/Space/Menu/Shift+F10; arrows/Tab wrap; focus return',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++
