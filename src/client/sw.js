@@ -1,5 +1,6 @@
 // Orbit service worker — instant launches from disk, pushes, offline shell.
 const VERSION = 'orbit-__V__'
+const SHELL_MAX_BYTES = 2 * 1024 * 1024
 const SHARE_CACHE = 'orbit-share-v1'
 const SHARE_LIMIT = 4
 const SHARE_BYTES = 12 * 1024 * 1024
@@ -17,15 +18,23 @@ const SHELL = [
   '/mini.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
+  '/icon-maskable.png',
   '/apple-touch-icon.png',
+  '/favicon.png',
+  '/favicon.svg',
   '/widget-192.png',
   '/widget-512.png',
+  '/widget-maskable.png',
   '/widget-apple-touch-icon.png',
-  '/favicon.svg',
 ]
 
 // Versioned requests never change under the same URL, so they are safe to keep.
 const HASHED = /[?&]v=[0-9a-f]{6,}/
+// The two HTML documents pick the versioned assets a launch asks for, so a new
+// worker always fetches them fresh. Everything else is content-versioned or
+// revalidated by ETag (`max-age=0, must-revalidate`), so the HTTP cache can
+// answer it instead of downloading the whole shell a second time on install.
+const RELOAD = new Set(['/', '/mini'])
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -35,10 +44,21 @@ self.addEventListener('install', (event) => {
       // in parallel, and only take over when the whole shell landed. Sequential
       // cache.add() made a cold install wait for every round trip one by one.
       const results = await Promise.allSettled(
-        SHELL.map((url) => cache.add(new Request(url, { cache: 'reload' }))),
+        SHELL.map((url) => cache.add(RELOAD.has(url) ? new Request(url, { cache: 'reload' }) : url)),
       )
       const complete = results.every((result) => result.status === 'fulfilled')
-      if (complete) await self.skipWaiting()
+      let bytes = 0
+      if (complete && typeof cache.keys === 'function') {
+        for (const key of await cache.keys()) {
+          const res = typeof cache.match === 'function' ? await cache.match(key) : null
+          if (!res) continue
+          bytes += Number(res.headers.get('content-length')) || (await res.clone().blob()).size
+        }
+      }
+      // A sane ceiling for the offline shell; an oversized cache is cleared
+      // instead of kept, leaving any complete older shell in place.
+      if (complete && bytes <= SHELL_MAX_BYTES) await self.skipWaiting()
+      else if (complete) await caches.delete(VERSION)
     })(),
   )
 })
@@ -61,15 +81,16 @@ self.addEventListener('activate', (event) => {
       }
       await self.clients.claim()
       // A window still showing an older cached shell may already be sitting on
-      // the old gate for a rejoin link. Reload those URLs under this worker,
-      // whose fetch handler asks the network first for `?rejoin`.
+      // the old gate for a rejoin or invite link. Reload those URLs under this
+      // worker, whose fetch handler asks the network first for them.
       if (complete && oldShell) {
         const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
         for (const client of windows) {
           try {
             // Do not await the navigation: activation has to finish before
             // this worker can serve the new page.
-            if (new URL(client.url).searchParams.has('rejoin')) {
+            const params = new URL(client.url).searchParams
+            if (params.has('rejoin') || params.has('invite')) {
               void client.navigate(client.url).catch(() => undefined)
             }
           } catch {
@@ -206,16 +227,22 @@ self.addEventListener('fetch', (event) => {
     return
   }
   if (request.method !== 'GET') return
+  // API replies can carry device tokens and sessions: never store them.
   if (url.pathname.startsWith('/api/')) return
+  // The privacy note is a plain static page: let the network serve it, so a
+  // cached app shell never stands in for it (and old shells do not redirect
+  // /privacy back into the cache).
+  if (url.pathname === '/privacy' || url.pathname === '/privacy.html') return
 
   // A launch: answer from disk at once and refresh the shell in the
   // background, so the next open already carries any new deploy.
   if (request.mode === 'navigate') {
     // /mini.html redirects to /mini; cache the canonical URL.
     const key = url.pathname === '/mini' || url.pathname === '/mini.html' ? '/mini' : '/'
-    // A one-time rejoin link must work on the first open after a deploy. Try
-    // the network first for it, and fall back to the cached shell when offline.
-    if (url.searchParams.has('rejoin')) {
+    // A one-time rejoin or invite link must work on the first open after a
+    // deploy. Try the network first for it, and fall back to the cached shell
+    // when offline.
+    if (url.searchParams.has('rejoin') || url.searchParams.has('invite')) {
       const fresh = refresh(event, key, new Request(request, { cache: 'reload' }))
       event.respondWith(
         fresh.then((res) => res || caches.match(key).then((hit) => hit || offline(true))),
