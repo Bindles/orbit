@@ -73,46 +73,46 @@ const PULSES = [
 type Spark = { c: string; e: string; p: string }
 
 const SPARKS: Spark[] = [
-  { c: 'Check-in', e: '🌤', p: 'What is one small win from today?' },
-  { c: 'Check-in', e: '🫧', p: 'What is taking up the most room in your head right now?' },
-  { c: 'Check-in', e: '🕯', p: 'What would make tonight feel a little easier?' },
-  { c: 'Gratitude', e: '💛', p: 'Who made your week lighter, and how?' },
-  { c: 'Gratitude', e: '🌱', p: 'What is a tiny thing someone here does that you appreciate?' },
-  { c: 'Gratitude', e: '☕', p: 'What is something ordinary you are glad exists?' },
-  { c: 'Throwback', e: '📼', p: 'What is a tiny memory of us you still think about?' },
-  { c: 'Throwback', e: '🗺', p: 'Which trip or night out would you live again exactly as it was?' },
-  { c: 'Throwback', e: '📷', p: 'What is the oldest photo of us you can find?' },
+  { c: 'Check-in', e: '🌤', p: 'One small win from today?' },
+  { c: 'Check-in', e: '🫧', p: 'What fills your head right now?' },
+  { c: 'Check-in', e: '🕯', p: 'What would make tonight easier?' },
+  { c: 'Gratitude', e: '💛', p: 'Who made your week lighter?' },
+  { c: 'Gratitude', e: '🌱', p: 'What small thing here do you appreciate?' },
+  { c: 'Gratitude', e: '☕', p: 'What ordinary thing are you glad exists?' },
+  { c: 'Throwback', e: '📼', p: 'What tiny memory of us stays with you?' },
+  { c: 'Throwback', e: '🗺', p: 'Which night out would you live again?' },
+  { c: 'Throwback', e: '📷', p: 'What is our oldest photo you can find?' },
   { c: 'Silly', e: '🎬', p: 'Describe today’s mood as a movie title.' },
-  { c: 'Silly', e: '🧦', p: 'What is the most unnecessary thing you own?' },
-  { c: 'Silly', e: '🎵', p: 'If our circle had a theme song, what would it be?' },
-  { c: 'Silly', e: '🥪', p: 'What is the weirdest food combination you genuinely enjoy?' },
-  { c: 'Curious', e: '🌀', p: 'What is something you changed your mind about lately?' },
-  { c: 'Curious', e: '🔭', p: 'What is a small opinion you hold with unreasonable passion?' },
-  { c: 'Curious', e: '🧭', p: 'What would you do with a completely free Tuesday?' },
-  { c: 'Dream', e: '🌙', p: 'What is one thing you want us to do together before the year ends?' },
-  { c: 'Dream', e: '🏝', p: 'If we had a free weekend and no budget, where would we go?' },
-  { c: 'Dream', e: '🏡', p: 'What does your ideal Sunday look like, hour by hour?' },
-  { c: 'Dare', e: '📸', p: 'Send a photo of the nearest object that says “you”.' },
-  { c: 'Dare', e: '🎤', p: 'Voice-note the last song you played, even just one line.' },
-  { c: 'Dare', e: '😅', p: 'Tell us a joke that is so bad it is good.' },
-  { c: 'Dare', e: '🖼', p: 'Share the last photo in your camera roll that made you smile.' },
-  { c: 'Dare', e: '✍️', p: 'Write a two-line review of your day as if it were a restaurant.' },
-  { c: 'Dare', e: '🎨', p: 'Describe someone here using only a colour and a weather report.' },
-  { c: 'Icebreaker', e: '🚪', p: 'What is something small that instantly makes you feel at home?' },
+  { c: 'Silly', e: '🧦', p: 'What is your most useless possession?' },
+  { c: 'Silly', e: '🎵', p: 'What is our circle’s theme song?' },
+  { c: 'Silly', e: '🥪', p: 'What weird food combo do you love?' },
+  { c: 'Curious', e: '🌀', p: 'What did you change your mind about lately?' },
+  { c: 'Curious', e: '🔭', p: 'What small opinion do you hold with passion?' },
+  { c: 'Curious', e: '🧭', p: 'What would you do with a free Tuesday?' },
+  { c: 'Dream', e: '🌙', p: 'What should we do together before the year ends?' },
+  { c: 'Dream', e: '🏝', p: 'Where would we go with a free weekend?' },
+  { c: 'Dream', e: '🏡', p: 'What is your ideal Sunday, hour by hour?' },
+  { c: 'Dare', e: '📸', p: 'Photo the nearest object that says “you”.' },
+  { c: 'Dare', e: '🎤', p: 'Voice-note one line of the last song you played.' },
+  { c: 'Dare', e: '😅', p: 'Tell us a joke so bad it is good.' },
+  { c: 'Dare', e: '🖼', p: 'Share the last photo that made you smile.' },
+  { c: 'Dare', e: '✍️', p: 'Review your day as a restaurant, in two lines.' },
+  { c: 'Dare', e: '🎨', p: 'Describe someone here as a colour and weather report.' },
+  { c: 'Icebreaker', e: '🚪', p: 'What small thing makes you feel at home?' },
   { c: 'Icebreaker', e: '🍜', p: 'What is your comfort meal, and who makes it best?' },
-  { c: 'Icebreaker', e: '🎧', p: 'What song have you had on repeat lately?' },
+  { c: 'Icebreaker', e: '🎧', p: 'What song is on repeat lately?' },
 ]
 
 const DARES = [
-  'Send a voice note singing one line of the song stuck in your head.',
-  'Share the last photo you took that made you laugh.',
-  'Give the circle a two-word weather report for your mood.',
-  'Tell us the most useless fact you know with total confidence.',
+  'Sing one line of the song in your head in a voice note.',
+  'Share the last photo that made you laugh.',
+  'Give your mood as a two-word weather report.',
+  'Tell us a useless fact with total confidence.',
   'Describe your day as a sandwich. Be specific.',
-  'Send a photo of the closest thing on your left.',
-  'Give someone here a tiny, sincere compliment.',
-  'Voice-note your best impression of someone in this circle.',
-  'Share one song that belongs on the soundtrack of this week.',
+  'Photo the closest thing on your left.',
+  'Give someone here a small, true compliment.',
+  'Voice-note an impression of someone here.',
+  'Share a song for this week’s soundtrack.',
   'Write a text you would never send, then delete it and tell us why.',
 ]
 
@@ -196,11 +196,21 @@ const LS = {
   atmos: 'orbit.atmos',
   draft: 'orbit.draft.',
   sound: 'orbit.sound',
+  tone: 'orbit.tone',
+  preview: 'orbit.push.preview',
   installSeen: 'orbit.install.seen',
   desktopShell: 'orbit.desktop-shell',
   keyNudge: 'orbit.key.nudge',
 }
-const KEY_NEED = 'Make a sign-in key first. You need it to come back.'
+const KEY_NEED = 'Make a sign-in key first to come back.'
+const toneOn = () => localStorage.getItem(LS.tone) === 'on'
+const previewOn = () => localStorage.getItem(LS.preview) === 'on'
+const switchInput = (label: string) =>
+  el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
+const TONE_NOTICE =
+  'Selected text and tone go to Freebuff’s paid chat service (an outside provider). Nothing is sent until you tap; other messages and photos stay put.'
+const PREVIEW_NOTICE =
+  'Sender name and message text go to your phone’s push service (Apple, Google or Mozilla). Off: notifications say a message arrived, no message text.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -746,38 +756,38 @@ function toast(message: string, ms = 2400) {
 
 function errorText(code: string): string {
   const map: Record<string, string> = {
-    invalid_code: "That code doesn't match a circle.",
-    invalid_key: 'That sign-in key did not work.',
-    key_exists: 'A key is already saved. Open Settings again to replace it.',
-    circle_full: 'That circle is already full (6 people).',
-    name_taken: 'Someone there already uses that name.',
-    invalid_name: 'Pick a name between 1 and 24 characters.',
-    invalid_circle_name: 'Give your circle a name.',
-    rate_limited: 'Too many attempts — give it a minute.',
-    unauthorized: 'You were signed out. Sign in again to send.',
+    invalid_code: 'Code not found.',
+    invalid_key: 'That sign-in key is wrong.',
+    key_exists: 'A key is saved. Open Settings to replace it.',
+    circle_full: 'That circle is full (6 people).',
+    name_taken: 'That name is taken.',
+    invalid_name: 'Use 1–24 characters for the name.',
+    invalid_circle_name: 'Name your circle.',
+    rate_limited: 'Too many tries. Wait a minute.',
+    unauthorized: 'You were signed out. Sign in again.',
     network: "Can't reach the server.",
-    timeout: 'That took too long — check your signal and try again.',
+    timeout: 'That timed out. Check your signal.',
     media_required: 'That attachment did not upload.',
-    too_large: 'That file is too big (12 MB max).',
-    unsupported_media: "That file type isn't supported.",
-    ai_not_configured: 'Add an API key in Sites → Secrets to use tone assist.',
-    ai_unavailable: 'The tone assistant is busy. Try again.',
-    edit_window_closed: 'Messages can only be edited for 15 minutes.',
-    forbidden: 'You can only do that to your own message.',
-    push_not_configured: 'Push is not configured on this server.',
-    origin_denied: 'Request blocked for safety. Reload and retry.',
-    invalid_state: 'That state is not one of the four.',
-    invalid_place: 'That location looked wrong.',
-    invalid_phone: 'Use 3–15 digits; + for a country code is fine.',
-    invalid_note: 'Keep it under 80 plain characters — no angle brackets.',
+    too_large: 'That file is over 12 MB.',
+    unsupported_media: 'Unsupported file type.',
+    ai_not_configured: 'Tone assist is not set up on this server.',
+    ai_unavailable: 'Tone assist is busy. Try again.',
+    edit_window_closed: 'Edit window is 15 minutes.',
+    forbidden: 'That is not your message.',
+    push_not_configured: 'Push is not set up on this server.',
+    origin_denied: 'Blocked for safety. Reload and retry.',
+    invalid_state: 'Pick one of the four states.',
+    invalid_place: 'That location is invalid.',
+    invalid_phone: 'Use 3–15 digits; + for country code.',
+    invalid_note: 'Under 80 plain characters, no angle brackets.',
     invalid_label: 'Use 1–40 characters. No angle brackets.',
-    invalid_target: 'That person is no longer in your orbit.',
-    invalid_emoji: 'That reaction is not available.',
-    invalid_rejoin: 'That rejoin link is invalid or has already been used.',
-    invalid_invite: 'That invite link is invalid, used or more than 24 hours old.',
-    cannot_remove_self: 'Use Leave the circle to remove yourself.',
+    invalid_target: 'That person left your orbit.',
+    invalid_emoji: 'That reaction is unavailable.',
+    invalid_rejoin: 'That rejoin link is invalid or used.',
+    invalid_invite: 'That invite link is invalid or expired.',
+    cannot_remove_self: 'Use Leave the circle instead.',
     not_found: 'That is no longer available.',
-    not_last_member: 'Only the last member can delete the circle. Ask the others to leave first.',
+    not_last_member: 'Only the last member can delete the circle.',
   }
   return map[code] || 'Something went wrong. Try again.'
 }
@@ -1211,7 +1221,7 @@ function onFixError(err: GeolocationPositionError) {
       watchId = 0
     }
     paintWhere()
-    toast('Location is blocked — allow it in your browser settings.', 3600)
+    toast('Location blocked. Allow it in browser settings.', 3600)
   }
 }
 
@@ -1226,7 +1236,7 @@ async function setSharing(on: boolean) {
     paintWhere()
     if (watchId) navigator.geolocation.clearWatch(watchId)
     watchId = navigator.geolocation.watchPosition(onFix, onFixError, GEO_OPTS)
-    toast('Sharing your spot until you turn it off, and 30 minutes after Orbit closes.', 4200)
+    toast('Sharing until you turn it off, and 30 minutes after close.', 4200)
   } else {
     S.sharing = false
     S.myPlace = null
@@ -1782,7 +1792,7 @@ function renderRejoinGate(token: string) {
         }
       },
     },
-    el('p', { class: 'hint' }, 'This one-time link restores your seat in the circle. You will get a new sign-in key.'),
+    el('p', { class: 'hint' }, 'This one-time link restores your seat. You will get a new key.'),
     submit,
     err,
   )
@@ -1881,7 +1891,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     'div',
     { class: 'field' },
     el('label', {}, 'Invite link'),
-    el('p', { class: 'fine' }, 'Invite link: works once or expires in 24 hours.'),
+    el('p', { class: 'fine' }, 'Works once or expires in 24 hours.'),
     el('button', { class: 'gate-alt', type: 'button', onclick: () => useCode() }, 'Use the code instead'),
   )
   const keyField = el(
@@ -1892,7 +1902,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     el(
       'p',
       { class: 'fine', style: { marginTop: '6px' } },
-      'The 16-character key you saved. Joined before keys? Make one in Settings.',
+      'The 16-key you saved. Before keys? Make one in Settings.',
     ),
   )
 
@@ -2043,7 +2053,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'lede' },
-        'A private circle of up to six. Presence, one-tap signals, voice notes and plans — a tap from your home screen.',
+        'Up to six people. Presence, signals, voice notes and plans — one tap away.',
       ),
       seg,
       form,
@@ -2051,7 +2061,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'fine' },
-        'No passwords. One invite code or link to join. One key to come back.',
+        'No passwords. One invite. One key to come back.',
       ),
       el('a', { class: 'gate-alt', href: '/privacy' }, 'Privacy note'),
     ),
@@ -2063,15 +2073,15 @@ function openSignInKeySheet(key: string, mode: 'first' | 'created' | 'rotated') 
   const copy = {
     first: {
       title: 'Save your sign-in key',
-      hint: 'This key is the way back in on a new device. It is shown once; keep it safe.',
+      hint: 'Key for a new device. Shown once; keep it safe.',
     },
     created: {
       title: 'Your sign-in key',
-      hint: 'This is the way back in on a new device. It is shown once; keep it safe.',
+      hint: 'Key for a new device. Shown once; keep it safe.',
     },
     rotated: {
       title: 'Your new sign-in key',
-      hint: 'This key replaces the old one. The old key no longer works, and other devices are signed out.',
+      hint: 'New key replaces the old. Other devices sign out.',
     },
   }[mode]
   openSheet((panel) => {
@@ -2152,7 +2162,7 @@ async function makeSignInKey(replacing = false): Promise<'ok' | 'exists' | 'erro
   } catch (e) {
     if (e instanceof ApiError && e.code === 'key_exists') {
       if (S.me) S.me.hasKey = true
-      toast('A sign-in key is already saved. Use it on a new device.')
+      toast('A sign-in key is saved. Use it on a new device.')
       return 'exists'
     }
     toast(errorText(e instanceof ApiError ? e.code : 'network'))
@@ -2168,7 +2178,7 @@ function openSignInKeyNudge() {
       el(
         'p',
         { class: 'hint' },
-        'You joined before sign-in keys. Make one now to return on a new device without losing your seat.',
+        'You joined before sign-in keys. Make one to return on a new device.',
       ),
     )
     const make = el('button', { class: 'btn primary', type: 'button' }, 'Create a sign-in key')
@@ -2517,7 +2527,7 @@ function scheduleLaunch() {
   launchDone = true
   if (shareError) {
     setTimeout(() => {
-      toast('That share could not be read. Try sharing it again.', 3400)
+      toast('Could not read that share. Try again.', 3400)
       const url = new URL(location.href)
       url.searchParams.delete('share_error')
       history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
@@ -2766,7 +2776,7 @@ function refreshCards() {
       el(
         'div',
         { class: 'welcome-card' },
-        emptyState('Your orbit is open', 'Send a signal, a photo, or a few words to break the ice.'),
+        emptyState('Your orbit is open', 'Send a signal, photo or words to break the ice.'),
       ),
     )
   }
@@ -3544,7 +3554,7 @@ function rebuildStream() {
     resetStreamWindow()
     streamHost = streamEl
     streamEl.innerHTML = ''
-    streamEl.append(emptyState('Nothing here yet', 'Send a signal, a photo, or a few words to break the ice.'))
+    streamEl.append(emptyState('Nothing here yet', 'Send a signal, photo or words to break the ice.'))
     settleStream()
     return
   }
@@ -4155,7 +4165,7 @@ function autoGrow() {
   sendBtn.setAttribute('aria-label', label)
   micBtn.hidden = has
   micBtn.disabled = offlineNow
-  if (toneBtn) toneBtn.hidden = !(S.config.ai && !offlineNow && textareaEl.value.trim().length > 2 && !S.editing)
+  if (toneBtn) toneBtn.hidden = !(toneOn() && S.config.ai && !offlineNow && textareaEl.value.trim().length > 2 && !S.editing)
 }
 
 let lastTyping = 0
@@ -4566,7 +4576,7 @@ async function openShared(id: string) {
   const shared = await readShared(id)
   stripShareQuery()
   if (!shared) {
-    toast('That share has expired. Try sharing it again.', 3400)
+    toast('That share expired. Share again.', 3400)
     return
   }
   const { meta, files } = shared
@@ -4591,14 +4601,12 @@ async function openShared(id: string) {
     const skipped = meta.skipped
     const warnings: string[] = []
     if (skipped?.tooBig) {
-      warnings.push(`${skipped.tooBig} photo${skipped.tooBig === 1 ? ' was' : 's were'} over 12 MB and left out.`)
+              warnings.push(`${skipped.tooBig} photo${skipped.tooBig === 1 ? '' : 's'} over 12 MB left out.`)
     }
     if (skipped?.unsupported) {
-      warnings.push(
-        `${skipped.unsupported} file${skipped.unsupported === 1 ? ' was' : 's were'} not ${skipped.unsupported === 1 ? 'an image' : 'images'} and left out.`,
-      )
+              warnings.push(`${skipped.unsupported} non-image file${skipped.unsupported === 1 ? '' : 's'} left out.`)
     }
-    if (skipped?.extra) warnings.push(`${skipped.extra} more photo${skipped.extra === 1 ? '' : 's'} left out; 4 is the limit.`)
+          if (skipped?.extra) warnings.push(`${skipped.extra} more photo${skipped.extra === 1 ? '' : 's'} left out (limit 4).`)
     if (warnings.length) panel.append(el('p', { class: 'share-warning' }, warnings.join(' ')))
 
     if (body) {
@@ -4625,7 +4633,7 @@ async function openShared(id: string) {
     }
 
     if (!body && !urls.length) {
-      panel.append(el('p', { class: 'share-empty' }, 'The other app did not include anything Orbit can send.'))
+      panel.append(el('p', { class: 'share-empty' }, 'The other app shared nothing Orbit can send.'))
     }
 
     const initialLabel =
@@ -4674,8 +4682,8 @@ async function openShared(id: string) {
       sendLabel.textContent = left === 1 ? 'Retry 1 item' : `Retry ${left} items`
       status.className = 'share-status bad'
       status.textContent = result.sent
-        ?         'Some items made it. The rest did not — check your connection.'
-        : 'Nothing sent yet. Check your connection and try again.'
+        ?         'Some items failed. Check your connection.'
+        : 'Nothing sent. Check connection and try again.'
     }
     send.addEventListener('click', () => void attempt())
     panel.append(el('div', { class: 'share-footer' }, status, el('div', { class: 'share-actions' }, discard, send)))
@@ -5078,17 +5086,17 @@ function closePalette(restoreFocus = true, fromHistory = false, keepHistory = fa
 
 function paletteActions(): PaletteItem[] {
   return [
-    { label: 'Jump to latest', hint: 'Return to the newest message', icon: 'down', run: () => scrollToBottom(true) },
-    { label: 'Open your people', hint: 'Presence, notes and calls', icon: 'people', modal: true, run: () => openPeople() },
+    { label: 'Jump to latest', hint: 'Back to newest message', icon: 'down', run: () => scrollToBottom(true) },
+    { label: 'Open your people', hint: 'Presence, notes, calls', icon: 'people', modal: true, run: () => openPeople() },
     { label: 'Shared moments', hint: 'Plans and countdowns', icon: 'calendar', modal: true, run: () => openMoments() },
-    { label: 'Spark something', hint: 'A prompt, a dare, or a throwback', icon: 'spark', modal: true, run: () => openPlay() },
+    { label: 'Spark something', hint: 'Prompt, dare or throwback', icon: 'spark', modal: true, run: () => openPlay() },
     ...(S.circle && S.members.length + S.reserved.length >= S.config.capacity
       ? []
       : [
-          { label: 'Invite someone', hint: 'Share a link or the circle code', icon: 'share', modal: true, run: () => openPeople(true) },
+          { label: 'Invite someone', hint: 'Link or circle code', icon: 'share', modal: true, run: () => openPeople(true) },
           {
             label: 'Copy invite link',
-            hint: 'Copies a one-time link that expires in 24 hours',
+            hint: 'Copies a one-time 24-hour link',
             icon: 'copy',
             run: async () => {
               try {
@@ -5100,10 +5108,10 @@ function paletteActions(): PaletteItem[] {
           },
         ]),
     { label: S.sharing ? 'Stop sharing my spot' : 'Share my spot', hint: 'A neighbourhood, not a doorstep', icon: 'compass', run: () => void setSharing(!S.sharing) },
-    { label: 'Start a voice note', hint: 'Hold the thought for the circle', icon: 'mic', run: () => void toggleRecord() },
-    { label: 'Settings', hint: 'Name, notes, atmosphere and notifications', icon: 'settings', modal: true, run: () => openSettings() },
-    { label: localStorage.getItem(LS.sound) === 'off' ? 'Turn sounds on' : 'Turn sounds off', hint: 'Feedback for this device only', icon: localStorage.getItem(LS.sound) === 'off' ? 'volume' : 'mute', run: () => { const on = localStorage.getItem(LS.sound) === 'off'; localStorage.setItem(LS.sound, on ? 'on' : 'off'); if (on) Sound.play('pulse'); toast(on ? 'Sounds on' : 'Sounds off') } },
-    { label: isInstalledApp() ? 'Open Orbit Now' : 'Install Orbit', hint: isInstalledApp() ? 'The one-screen tile' : 'Keep the circle one tap away', icon: 'install', modal: !isInstalledApp(), run: () => (isInstalledApp() ? openWidget() : openInstall()) },
+    { label: 'Start a voice note', hint: 'Hold a thought for the circle', icon: 'mic', run: () => void toggleRecord() },
+    { label: 'Settings', hint: 'Name, notes, look and notifications', icon: 'settings', modal: true, run: () => openSettings() },
+    { label: localStorage.getItem(LS.sound) === 'off' ? 'Turn sounds on' : 'Turn sounds off', hint: 'This device only', icon: localStorage.getItem(LS.sound) === 'off' ? 'volume' : 'mute', run: () => { const on = localStorage.getItem(LS.sound) === 'off'; localStorage.setItem(LS.sound, on ? 'on' : 'off'); if (on) Sound.play('pulse'); toast(on ? 'Sounds on' : 'Sounds off') } },
+    { label: isInstalledApp() ? 'Open Orbit Now' : 'Install Orbit', hint: isInstalledApp() ? 'The one-screen tile' : 'One tap from home', icon: 'install', modal: !isInstalledApp(), run: () => (isInstalledApp() ? openWidget() : openInstall()) },
   ]
 }
 
@@ -5171,7 +5179,7 @@ function paintPalette(query: string) {
   if (!paletteItems.length) {
     paletteInputEl?.removeAttribute('aria-activedescendant')
     list.append(
-      el('div', { class: 'palette-empty' }, el('b', {}, q ? 'Nothing matches yet' : 'Start typing'), el('span', {}, q ? 'Try another word, or search a message that is loaded here.' : 'Search the conversation, or jump to a place in Orbit.')),
+      el('div', { class: 'palette-empty' }, el('b', {}, q ? 'Nothing matches yet' : 'Start typing'), el('span', {}, q ? 'Try another word or a loaded message.' : 'Search messages or jump to a place.')),
     )
   }
   paletteInputEl?.setAttribute('aria-expanded', paletteItems.length ? 'true' : 'false')
@@ -5207,7 +5215,7 @@ function runPaletteItem(item: PaletteItem) {
 
 async function jumpToPaletteMessage(m: Msg) {
   if (S.loadingOlder) {
-    toast('Older messages are still loading. Try again in a moment.')
+    toast('Older messages still loading. Try again.')
     return
   }
   const key = m.clientId || m.id
@@ -5313,10 +5321,21 @@ function openPalette(opener?: HTMLElement | null) {
 
 const TONES = ['sweeter', 'funnier', 'shorter', 'calmer', 'more excited']
 
+function askPrivacy(title: string, body: string, agree: () => void) {
+  openSheet((panel) => {
+    panel.append(
+      el('h2', {}, title),
+      el('p', { class: 'hint', style: { margin: '8px 0 14px' } }, body),
+      el('button', { class: 'btn', type: 'button', style: { width: '100%', marginBottom: '8px' }, onclick: () => { popSheet(); agree() } }, 'Agree and turn on'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => popSheet() }, 'Not now'),
+    )
+  })
+}
+
 function openTone() {
   closeMenu()
   const text = textareaEl.value.trim()
-  if (!text) return
+  if (!toneOn() || !text) return
   const menu = el('div', { class: 'menu', role: 'menu' })
   menu.append(el('div', { class: 'card-row', style: { pointerEvents: 'none', padding: '6px 10px' } }, el('span', { class: 'k' }, 'Say it differently')))
   for (const tone of TONES) {
@@ -5721,7 +5740,7 @@ function openPerson(m: Me, replace = false) {
         ),
       )
     } else {
-      panel.append(el('p', { class: 'hint' }, 'No number yet. Ask them to add it in Settings.'))
+      panel.append(el('p', { class: 'hint' }, 'No number yet. Ask them to add one.'))
     }
     if (place) {
       panel.append(
@@ -5796,7 +5815,7 @@ function openRemoveMember(m: Me) {
       el(
         'p',
         { class: 'hint' },
-        'They lose access at once. The seat stays reserved for 30 days; invite them back with a link.',
+        'They lose access at once. The seat stays open 30 days; invite them back.',
       ),
     )
     let busy = false
@@ -5830,7 +5849,7 @@ function openRemoveMember(m: Me) {
 }
 
 async function releaseReserved(r: Reserved) {
-  if (!confirm(`Release the seat held for ${r.name}? Any invite-back link stops working.`)) return
+  if (!confirm(`Release ${r.name}'s seat? Invite links stop working.`)) return
   try {
     await api(`/api/members/${r.id}/release`, { method: 'POST' })
     await reconcile()
@@ -5854,7 +5873,7 @@ async function openRejoinLink(r: Reserved) {
         el(
           'p',
           { class: 'hint' },
-          `A one-time link that restores ${r.name}'s seat until ${until}. Making a new link cancels this one.`,
+          `Restores ${r.name}'s seat until ${until}. New link cancels this one.`,
         ),
       )
       panel.append(
@@ -5879,7 +5898,7 @@ async function openRejoinLink(r: Reserved) {
                   navigator
                     .share({
                       title: `Come back to ${S.circle?.name || 'Orbit'}`,
-                      text: `Your seat in ${S.circle?.name || 'our orbit'} is still here. This link rejoins you once.`,
+                      text: `Your seat in ${S.circle?.name || 'our orbit'} is here. This link works once.`,
                       url,
                     })
                     .catch(() => {})
@@ -5928,7 +5947,7 @@ function openPeople(invite = false, replace = false) {
           'div',
           { class: 'txt' },
           el('div', { class: 'k' }, ownPhone ? 'Your number' : 'Call shortcuts'),
-          el('div', { class: 'v' }, ownPhone || 'Add your number so your circle can reach you'),
+          el('div', { class: 'v' }, ownPhone || 'Add a number so your circle can reach you'),
         ),
         el('span', { class: 'when' }, ownPhone ? 'Edit' : 'Add'),
       ),
@@ -6094,7 +6113,7 @@ function openPeople(invite = false, replace = false) {
     }
     if (seatsFull) {
       panel.append(
-        el('p', { class: 'hint' }, 'The circle is full. Remove a member or release a seat to invite someone.'),
+        el('p', { class: 'hint' }, 'Circle is full. Remove or release a seat to invite someone.'),
       )
     } else {
     const code = S.circle!.code
@@ -6113,7 +6132,7 @@ function openPeople(invite = false, replace = false) {
         'div',
         { class: 'codebox' },
         codeButton,
-        el('div', { class: 'cap' }, 'Readable code for in-person joins. Tap to copy.'),
+        el('div', { class: 'cap' }, 'Code for in-person joins. Tap to copy.'),
       ),
     )
 
@@ -6143,7 +6162,7 @@ function openPeople(invite = false, replace = false) {
       }
     }
     panel.append(
-      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links expire in 24 hours. A one-time link stops after one join.'),
+      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links last 24 hours. One-time links work once.'),
       el(
         'div',
         { class: 'row invite-more', style: { marginBottom: '8px' } },
@@ -6176,7 +6195,7 @@ function openPeople(invite = false, replace = false) {
           type: 'button',
           style: { width: '100%' },
           onclick: async () => {
-            if (!confirm('Create a new code? The old one stops working.')) return
+            if (!confirm('New code? The old one stops.')) return
             try {
               const res = await api<{ code: string }>('/api/invite', { method: 'POST' })
               S.circle!.code = res.code
@@ -6199,10 +6218,10 @@ function openPeople(invite = false, replace = false) {
 function openMoments() {
   openSheet((panel) => {
     activeView = 'moments'
-    panel.append(el('h2', {}, 'Shared moments'), el('p', { class: 'hint' }, 'Countdowns and plans everyone can see, at a glance.'))
+    panel.append(el('h2', {}, 'Shared moments'), el('p', { class: 'hint' }, 'Plans and countdowns at a glance.'))
 
     const list = el('div', {})
-    if (S.moments.length === 0) list.append(emptyState('Nothing planned yet', 'Add a moment so the orbit has something to look forward to.'))
+    if (S.moments.length === 0) list.append(emptyState('Nothing planned yet', 'Add a moment to look forward to.'))
     for (const m of S.moments) {
       list.append(
         el(
@@ -6294,7 +6313,7 @@ function openPlay() {
     activeView = 'play'
     panel.append(
       el('h2', {}, 'A little orbit'),
-      el('p', { class: 'hint' }, 'Tiny sparks, one dare, and a memory to bring back.'),
+      el('p', { class: 'hint' }, 'Sparks, a dare and a memory.'),
     )
 
     let cursor = sparkIndexForToday()
@@ -6362,7 +6381,7 @@ function openPlay() {
     const spinSection = el('div', { class: 'play-section' })
     spinSection.append(
       el('div', { class: 'play-kicker' }, 'Spin the orbit'),
-      el('p', { class: 'play-copy' }, 'Let chance pick who takes the next tiny dare.'),
+      el('p', { class: 'play-copy' }, 'Let chance pick the next dare.'),
     )
     const cast = el('div', { class: 'spin-cast', 'aria-hidden': 'true' })
     const faces = new Map<string, HTMLElement>()
@@ -6475,7 +6494,7 @@ function openPlay() {
     const paintMemory = () => {
       memoryBox.innerHTML = ''
       if (!old.length) {
-        memoryBox.append(el('p', { class: 'play-copy' }, 'Not enough history here yet — make a few more days first.'))
+        memoryBox.append(el('p', { class: 'play-copy' }, 'Not enough history yet.'))
         return
       }
       const choices = old.filter((m) => m.id !== memory?.id)
@@ -6513,7 +6532,7 @@ function openPlay() {
               void sendSpark({
                 c: 'Throwback',
                 e: '📼',
-                p: `Remember this? “${quote.slice(0, 180)}” — ${memberOf(target.memberId)?.name || 'us'}, ${whenLabel(target.createdAt)}`,
+                p: `“${quote.slice(0, 180)}” — ${memberOf(target.memberId)?.name || 'us'}, ${whenLabel(target.createdAt)}`,
               }, undefined, 'Memory sent back around')
             },
           },
@@ -6527,7 +6546,7 @@ function openPlay() {
       'div',
       { class: 'play-section' },
       el('div', { class: 'play-kicker' }, 'Throwback'),
-      el('p', { class: 'play-copy' }, 'Pick a line from an earlier orbit and bring it back.'),
+      el('p', { class: 'play-copy' }, 'Bring back a line from earlier.'),
       memoryBox,
       memoryBtn,
     )
@@ -6610,13 +6629,13 @@ function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
     subtitle = 'Safari adds it from the share sheet.'
     first = 'Tap Share'
     second = 'Add to Home Screen'
-    note = 'Open Orbit in Safari first; it lands with your other apps.'
+    note = 'Open Orbit in Safari first; it lands with your apps.'
   } else if (kind === 'android') {
     title = 'On Android'
     subtitle = 'Chrome installs it from the menu.'
     first = 'Open menu'
     second = 'Install app'
-    note = 'Older Chrome calls it “Add to Home screen”. Same result.'
+    note = 'Older Chrome says “Add to Home screen”. Same result.'
   }
   box.append(
     el(
@@ -6656,13 +6675,13 @@ function openInstall() {
           : 'Orbit, on your home screen'
   const subtitle = installed
     ? desktopShell
-      ? 'This window is the app — no browser bar, no tabs.'
-      : 'Installed and ready. No address bar, just your people.'
+      ? 'The app window: no browser bar or tabs.'
+      : 'Installed. No address bar, just your people.'
     : native
       ? 'Install Orbit: full screen, one tap away.'
       : kind === 'ios'
-        ? 'Add from Safari’s share sheet — no store, no password.'
-        : 'Nestle it beside your other apps — no store, no password.'
+        ? 'Safari share sheet — no store, no password.'
+        : 'Beside your other apps — no store, no password.'
   const heroTitle = el('h2', {}, title)
   const heroHint = el('p', { class: 'hint' }, subtitle)
   openSheet((panel) => {
@@ -6691,7 +6710,7 @@ function openInstall() {
             'div',
             {},
             el('b', {}, desktopShell ? 'Running as the desktop app' : 'Installed on this device'),
-            el('span', {}, desktopShell ? 'This window is Orbit. Nothing else to install.' : 'The icon is already on your home screen.'),
+            el('span', {}, desktopShell ? 'This window is Orbit. Nothing to install.' : 'The icon is already on your home screen.'),
           ),
         ),
       )
@@ -6702,7 +6721,7 @@ function openInstall() {
         el('span', { class: 'btn-ic', html: ICON.install }),
         'Install Orbit',
       )
-      const nativeNote = el('p', { class: 'hint install-note' }, 'One tap. The native install sheet does the rest.')
+      const nativeNote = el('p', { class: 'hint install-note' }, 'One tap. The install sheet does the rest.')
       const fallbackSlot = el('div', { class: 'install-fallback-slot' })
       install.addEventListener('click', async () => {
         const ev = S.canInstall
@@ -6714,7 +6733,7 @@ function openInstall() {
           if (choice && choice.outcome === 'accepted') {
             Sound.play('join')
             closeSheet()
-            toast('Installed — look for Orbit on your home screen.', 3200)
+            toast('Look for Orbit on your home screen.', 3200)
             return
           }
         } catch {
@@ -6724,8 +6743,8 @@ function openInstall() {
         nativeNote.remove()
         heroTitle.textContent = kind === 'ios' ? 'Orbit, in two taps' : kind === 'desktop' ? 'Orbit, on your desktop' : 'Orbit, on your home screen'
         heroHint.textContent = kind === 'ios'
-          ? 'Add it from Safari’s share sheet — no store, no password.'
-          : 'Install it from your browser menu — no store, no password.'
+          ? 'Safari share sheet — no store, no password.'
+          : 'Browser menu, Install — no store, no password.'
         fallbackSlot.append(installFallback(kind))
       })
       panel.append(install, nativeNote, fallbackSlot)
@@ -6747,7 +6766,7 @@ function openInstall() {
           {},
           widgetHere
             ? 'Your one-screen tile is ready.'
-            : 'A full-screen tile: last lines, six signals and a quick reply.',
+            : 'Full-screen tile: last lines, six signals and a quick reply.',
         ),
       ),
       el('span', { class: 'widget-card-go', 'aria-hidden': 'true' }, '→'),
@@ -6791,14 +6810,14 @@ function openInstall() {
       shareBar.append(share)
     }
     panel.append(shareBar)
-    panel.append(el('p', { class: 'fine' }, 'The circle code from People is what lets them in.'))
+    panel.append(el('p', { class: 'fine' }, 'The code from People lets them in.'))
   })
 }
 
 function openPrivacyNote() {
   openSheet((panel) => {
     panel.append(el('h2', {}, 'Privacy note'))
-    panel.append(el('p', { class: 'fine' }, 'Also at /privacy (no JavaScript) and docs/PRIVACY.md.'))
+    panel.append(el('p', { class: 'fine' }, 'Also at /privacy (no JavaScript).'))
     const body = el('div', {}, el('p', { class: 'fine' }, 'Loading note…'))
     panel.append(body)
     panel.append(
@@ -6837,7 +6856,7 @@ function openPrivacyNote() {
           el(
             'p',
             { class: 'fine' },
-            'Could not load the note. Read /privacy for the Lost key rule and an honest description for a small private circle.',
+            'Could not load. Read /privacy for the Lost key rule and an honest description for a small private circle.',
           ),
         )
       })
@@ -6857,7 +6876,7 @@ function openSelfCheck() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Self-check'),
-      el('p', { class: 'hint' }, 'Private checks on this device. No tokens or members’ data are shown.'),
+      el('p', { class: 'hint' }, 'Private checks. No tokens or member data shown.'),
     )
     const summary = el('p', { class: 'hint' }, 'Running checks…')
     const list = el('ul', { class: 'check-list' })
@@ -6917,7 +6936,7 @@ function openDevices() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Signed-in devices'),
-      el('p', { class: 'hint' }, 'Devices signed in to your seat. Signing one out keeps your key.'),
+      el('p', { class: 'hint' }, 'Devices signed in. Signing one out keeps your key.'),
     )
     const err = el('p', { class: 'err-line', role: 'alert' })
     const list = el('div', {})
@@ -6942,11 +6961,11 @@ function openDevices() {
           return
         }
         const n = others.length
-        if (!confirm(`Sign out all other devices (${n})? Only this device stays signed in. Your key still works.`)) return
+        if (!confirm(`Sign out other devices (${n})? Only this device stays in. Key still works.`)) return
         try {
           const res = await api<{ signedOut: number }>('/api/sessions/signout-others', { method: 'POST', body: {} })
           const count = res.signedOut || 0
-          toast(`Signed out ${count} ${count === 1 ? 'device' : 'devices'}. This device stays signed in.`, 3600)
+          toast(`Signed out ${count} ${count === 1 ? 'device' : 'devices'}. This device stays in.`, 3600)
           await load()
         } catch (e) {
           fail(e)
@@ -7019,7 +7038,7 @@ function openDevices() {
             toast(KEY_NEED, 4200)
             return
           }
-          if (!confirm(      `Sign out "${s.label}"? That device needs your key to come back.`)) return
+          if (!confirm(      `Sign out "${s.label}"? That device needs your key.`)) return
           try {
             await api(`/api/sessions/${s.id}`, { method: 'DELETE' })
             toast(`Signed out ${s.label}`)
@@ -7122,7 +7141,7 @@ function openSettings() {
         { class: 'field' },
         el('label', { for: 'your-note' }, 'Status note'),
         note,
-        el('div', { class: 'phone-row' }, saveNote, el('span', { class: 'phone-note' }, 'Up to 80 characters. Your circle sees it.')),
+        el('div', { class: 'phone-row' }, saveNote, el('span', { class: 'phone-note' }, 'Up to 80 characters; circle only.')),
       ),
     )
 
@@ -7140,7 +7159,7 @@ function openSettings() {
     const savePhone = async () => {
       const value = phone.value.replace(/\s+/g, ' ').trim()
       if (!phoneValid(value)) {
-        toast('Use 3–15 digits; + for a country code is fine.')
+        toast('Use 3–15 digits; + for country code.')
         phone.focus()
         return
       }
@@ -7176,7 +7195,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           saveNumber,
-          el('span', { class: 'phone-note' }, 'Only your circle sees it. Calls open your dialer.'),
+          el('span', { class: 'phone-note' }, 'Circle only. Calls open your dialer.'),
         ),
       ),
     )
@@ -7190,7 +7209,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           el('button', { class: 'btn small', type: 'button', onclick: () => openDevices() }, 'Manage devices'),
-          el('span', { class: 'phone-note' }, 'See where you are signed in and sign out a lost device.'),
+          el('span', { class: 'phone-note' }, 'Signed-in devices. Sign out a lost device.'),
         ),
       ),
     )
@@ -7235,8 +7254,8 @@ function openSettings() {
       if (
         !confirm(
           hasKey
-            ? 'Make a new sign-in key? The old key stops working, and other devices sign out.'
-            : 'Create a sign-in key? Use it to come back on a new device.',
+            ? 'New sign-in key? The old key stops and other devices sign out.'
+            : 'Create a sign-in key? It gets you back on a new device.',
         )
       )
         return
@@ -7363,7 +7382,7 @@ function openSettings() {
         'div',
         { class: 'field' },
         el('label', {}, 'Atmosphere'),
-        el('div', { class: 'accent-row' }, atmoRow, el('span', { class: 'accent-note' }, 'The light behind the circle. This device only.')),
+        el('div', { class: 'accent-row' }, atmoRow, el('span', { class: 'accent-note' }, 'Background light. This device only.')),
       ),
     )
 
@@ -7384,12 +7403,7 @@ function openSettings() {
     let pushOn = false
     let pushBusy = false
     let pushTouched = false
-    const pushInput = el('input', {
-      class: 'push-switch',
-      type: 'checkbox',
-      role: 'switch',
-      'aria-label': 'Notifications',
-    }) as HTMLInputElement
+    const pushInput = switchInput('Notifications')
     const pushNote = el('span', { class: 'phone-note' }, '')
     const testBtn = el(
       'button',
@@ -7415,10 +7429,10 @@ function openSettings() {
       pushNote.textContent = note
       testBtn.hidden = !pushOn || !S.config.pushKey
     }
-    const pushOffNote = 'Off. Tap for alerts when Orbit is closed.'
-    if (!S.config.pushKey) paintPush('Push is not set up on this server yet.', false)
-    else if (!pushSupported) paintPush('This browser does not support notifications.', false)
-    else if (Notification.permission === 'denied') paintPush('Notifications are blocked in your browser settings.', false)
+    const pushOffNote = 'Off. Tap for alerts when closed.'
+    if (!S.config.pushKey) paintPush('Push is not set up on this server.', false)
+    else if (!pushSupported) paintPush('This browser has no notifications.', false)
+    else if (Notification.permission === 'denied') paintPush('Notifications are blocked in your browser.', false)
     else {
       paintPush(pushOffNote)
       void navigator.serviceWorker.ready
@@ -7437,7 +7451,7 @@ function openSettings() {
       pushTouched = true
       if (offlineNow) {
         pushInput.checked = pushOn
-        toast('You are offline. Try again when you reconnect.')
+        toast('Offline. Try again when you reconnect.')
         return
       }
       pushBusy = true
@@ -7449,16 +7463,62 @@ function openSettings() {
       const blocked = pushSupported && Notification.permission === 'denied'
       paintPush(
         blocked
-          ? 'Notifications are blocked in your browser settings.'
+          ? 'Notifications are blocked in your browser.'
           : pushOn
             ? 'Notifications are on for this device.'
             : pushOffNote,
         !blocked,
       )
     })
+    const privacy = el('div', { class: 'field' }, el('label', {}, 'Privacy'))
+    const tonePref = switchInput('Tone assist')
+    const toneNote = el('span', { class: 'phone-note' }, '')
+    const paintTone = () => {
+      tonePref.checked = toneOn() && S.config.ai
+      tonePref.disabled = !S.config.ai
+      toneNote.textContent = !S.config.ai ? 'Not set up on this server.' : toneOn() ? 'On. Selected text goes to an outside service.' : 'Off. Button hidden.'
+    }
+    paintTone()
+    tonePref.addEventListener('change', () => {
+      if (!tonePref.checked) {
+        localStorage.setItem(LS.tone, 'off')
+        paintTone()
+        autoGrow()
+        return
+      }
+      tonePref.checked = false
+      askPrivacy('Use tone assist?', TONE_NOTICE, () => {
+        localStorage.setItem(LS.tone, 'on')
+        paintTone()
+        autoGrow()
+      })
+    })
+    privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Tone assist'), tonePref), toneNote)
+    const previewPref = switchInput('Push previews')
+    const previewNote = el('span', { class: 'phone-note' }, '')
+    const paintPreview = () => {
+      const on = previewOn()
+      previewPref.checked = on
+      previewNote.textContent = on ? 'On. Sender and text go to your push service.' : 'Off. Notifications show no message text.'
+    }
+    paintPreview()
+    previewPref.addEventListener('change', () => {
+      if (!previewPref.checked) {
+        void savePreview(false)
+        paintPreview()
+        return
+      }
+      previewPref.checked = false
+      askPrivacy('Show push previews?', PREVIEW_NOTICE, () => {
+        void savePreview(true)
+        paintPreview()
+      })
+    })
+    privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Push previews'), previewPref), previewNote)
     panel.append(
       el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote),
       testBtn,
+      privacy,
     )
 
     const installed = isInstalledApp()
@@ -7491,7 +7551,7 @@ function openSettings() {
             ? 'Safari: Share, then Add to Home Screen.'
             : kind === 'android'
               ? 'Chrome: menu, then Install app or Add to Home screen.'
-              :         'Use the install icon in the address bar or your browser menu.',
+              :         'Use the address bar install icon or browser menu.',
         ),
       )
     }
@@ -7514,7 +7574,7 @@ function openSettings() {
     clearLocalBtn.addEventListener('click', async () => {
       if (
         !confirm(
-          'Clear local data on this device? Removes the snapshot, drafts and app shell. You stay signed in.',
+          'Clear local data? Removes snapshot, drafts and shell. You stay signed in.',
         )
       )
         return
@@ -7532,7 +7592,7 @@ function openSettings() {
         { class: 'field' },
         el('label', {}, 'This device'),
         el('div', { class: 'phone-row' }, selfCheckBtn, clearLocalBtn),
-        el('span', { class: 'phone-note' }, 'Self-check runs private checks. Clear local data removes snapshot, drafts and shell cache.'),
+        el('span', { class: 'phone-note' }, 'Self-check is private. Clear data removes snapshot, drafts and cache.'),
       ),
     )
 
@@ -7593,7 +7653,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes messages, media, moments and reactions.'),
+        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes messages, media, moments, reactions.'),
       ),
     )
     panel.append(
@@ -7608,7 +7668,7 @@ function openSettings() {
               toast(KEY_NEED, 4200)
               return
             }
-            if (!confirm('Sign out on this device? Your seat stays. You need your key to come back.')) return
+            if (!confirm('Sign out this device? Your seat stays. Keep your key to return.')) return
             closeSheet()
             signOut()
           },
@@ -7625,7 +7685,7 @@ function openSettings() {
           type: 'button',
           style: { marginTop: '10px' },
           onclick: async () => {
-            if (!confirm('Leave this circle? Your messages, photos and moments are removed for good.')) return
+            if (!confirm('Leave this circle? Your messages, photos and moments go.')) return
             try {
               await api('/api/leave', { method: 'POST' })
             } catch (e) {
@@ -7658,7 +7718,7 @@ function openSettings() {
             onclick: async () => {
               if (
                 !confirm(
-                  `Delete "${S.circle?.name || 'this circle'}" for everyone? Every message, photo, moment and shared spot is erased for good.`,
+                  `Delete "${S.circle?.name || 'this circle'}" for everyone? All messages, photos, moments and spots are erased.`,
                 )
               )
                 return
@@ -7695,7 +7755,7 @@ function openWidgetHelp(url: string) {
       el(
         'p',
         { class: 'fine' },
-        'Open this link in Safari, Chrome or Edge, then use its install control.',
+        'Open in Safari, Chrome or Edge, then install.',
       ),
     )
     const link = el('div', { class: 'linkrow' }, el('code', {}, url))
@@ -8603,13 +8663,13 @@ function b64ToBytes(value: string): Uint8Array {
 
 async function enablePush(): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    toast('Open the installed app to enable notifications.', 3200)
+    toast('Open the installed app for notifications.', 3200)
     return false
   }
   try {
     const permission = await Notification.requestPermission()
     if (permission !== 'granted') {
-      toast('Notifications are blocked in your browser settings.', 3200)
+      toast('Notifications are blocked in your browser.', 3200)
       return false
     }
     const reg = await navigator.serviceWorker.ready
@@ -8620,12 +8680,24 @@ async function enablePush(): Promise<boolean> {
         userVisibleOnly: true,
         applicationServerKey: b64ToBytes(S.config.pushKey!) as BufferSource,
       }))
-    await api('/api/push/subscribe', { body: sub.toJSON() })
-    toast('Notifications on — even when Orbit is closed.')
+    await api('/api/push/subscribe', { body: { ...sub.toJSON(), preview: previewOn() } })
+    toast('Notifications on for closed-app alerts.')
     return true
   } catch (e) {
     toast(e instanceof ApiError ? errorText(e.code) : 'Could not enable notifications.')
     return false
+  }
+}
+
+async function savePreview(on: boolean): Promise<void> {
+  localStorage.setItem(LS.preview, on ? 'on' : 'off')
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+  try {
+    const reg = await navigator.serviceWorker.ready
+    const sub = await reg.pushManager.getSubscription()
+    if (sub) await api('/api/push/subscribe', { body: { ...sub.toJSON(), preview: on } })
+  } catch (e) {
+    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update previews.', 3200)
   }
 }
 
@@ -8683,7 +8755,7 @@ window.addEventListener('appinstalled', () => {
   if (sheetParts) closeSheet()
   refreshCards()
   Sound.play('join')
-  toast('Orbit is installed — it is waiting on your home screen.', 3600)
+  toast('Orbit is installed and waiting on your home screen.', 3600)
 })
 
 window.addEventListener('offline', () => setOffline(true))

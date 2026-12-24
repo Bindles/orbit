@@ -46,6 +46,7 @@ async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bits: n
 export type PushSub = {
   endpoint: string
   keys: { p256dh: string; auth: string }
+  preview?: boolean
 }
 
 /** The public half of the VAPID keypair, as the browser needs it. */

@@ -1003,14 +1003,22 @@ function stripReactionsFromRows(rows: Array<{ id: string; seq: number; meta: str
 /* push fan-out                                                       */
 /* ------------------------------------------------------------------ */
 
-function pushCopy(msg: { kind: string; body: string | null; meta: Record<string, unknown> }, author: string) {
+function pushCopy(
+  msg: { kind: string; body: string | null; meta: Record<string, unknown> },
+  author: string,
+  preview: boolean,
+) {
   if (msg.kind === 'ask') {
     return { title: `${author} is asking`, body: 'Where are you? Tap to share your spot.' }
   }
   if (msg.kind === 'spark') {
-    return { title: `${author} sparked something`, body: String(msg.body || 'A little prompt for the circle.').slice(0, 140) }
+    return {
+      title: `${author} sparked something`,
+      body: preview ? String(msg.body || 'A little prompt for the circle.').slice(0, 140) : 'Open Orbit to see the prompt.',
+    }
   }
-  const preview =
+  if (!preview) return { title: author, body: 'New message. Open Orbit to read it.' }
+  const text =
     msg.kind === 'pulse'
       ? String(msg.meta?.label || msg.body || 'sent a signal')
       : msg.kind === 'voice'
@@ -1018,7 +1026,7 @@ function pushCopy(msg: { kind: string; body: string | null; meta: Record<string,
         : msg.kind === 'photo'
           ? 'Photo'
           : String(msg.body || '').slice(0, 140)
-  return { title: author, body: preview }
+  return { title: author, body: text }
 }
 
 async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exceptMember: string, msg: any, author: string) {
@@ -1038,10 +1046,7 @@ async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exc
       : ''
   if (direct) subs = subs.filter((row) => row.member_id === direct)
   if (subs.length === 0) return
-  const { title, body } = pushCopy(msg, author)
-  const payload = {
-    title,
-    body,
+  const base = {
     tag: `orbit-${circleId}`,
     url: msg.kind === 'ask' ? '/?where=1' : '/',
     seq: msg.seq,
@@ -1057,7 +1062,7 @@ async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exc
         } catch {
           continue
         }
-        const result = await sendPush(env, parsed, payload)
+        const result = await sendPush(env, parsed, { ...base, ...pushCopy(msg, author, parsed.preview === true) })
         if (result === 'gone') {
           await env.DB.prepare('DELETE FROM subs WHERE endpoint = ?').bind(row.endpoint).run()
         }
@@ -3158,7 +3163,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const p256dh = String(body?.keys?.p256dh || '')
     const auth_key = String(body?.keys?.auth || '')
     if (!endpoint.startsWith('https://') || !p256dh || !auth_key) return fail('invalid_subscription')
-    const data = JSON.stringify({ endpoint, keys: { p256dh, auth: auth_key } })
+    const data = JSON.stringify({ endpoint, keys: { p256dh, auth: auth_key }, preview: body?.preview === true })
     await env.DB.prepare(
       'INSERT INTO subs (endpoint, member_id, circle_id, data, created_at, session_id) VALUES (?, ?, ?, ?, ?, ?) ' +
         'ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, circle_id = excluded.circle_id, data = excluded.data, session_id = excluded.session_id',

@@ -12,20 +12,20 @@ For each circle: circle name, invite code, invite links (stored only as hashes, 
 
 ## Who can read it
 
-- **The server can read your messages and media.** Orbit has no end-to-end encryption. The Worker needs plain text to make thumbnails, build push previews and run tone assist when that key is configured.
+- **The server can read your messages and media.** Orbit has no end-to-end encryption. The Worker needs plain text to make thumbnails, and for push previews or tone assist only when a member turns them on.
 - **Your circle can see what you share there.** Phone numbers, status notes and shared spots are visible only to the active members of your circle. Removed members lose access at once.
 - **Nobody else can use your seat** without your sign-in key or a device already signed in as you.
 
 ## Where it lives and who processes it
 
 - **Cloudflare** hosts the app, the D1 database (rows and history) and the R2 bucket (photo originals, thumbnails and voice notes).
-- **Your browser maker's push service** (Apple, Google or Mozilla) delivers push notifications and holds the push endpoint for this device.
-- **Optional tone assist** sends the short message text you ask it to rewrite to the model provider configured on the server (Freebuff's paid chat endpoint). Without `OPENAI_API_KEY`, the button is hidden and no text is sent.
+- **Your browser maker's push service** (Apple, Google or Mozilla) delivers push notifications and holds the push endpoint for this device. By default a notification carries the sender name and a generic line, not message text. Only if you turn **Push previews** on and agree are the sender name and message text sent to the push service for notifications.
+- **Optional tone assist** is off by default and the tone button is hidden. Without `OPENAI_API_KEY` it is not set up on the server. When you turn it on and agree in Settings, the selected text and your tone choice go to the model provider configured on the server (Freebuff's paid chat service) to rewrite it. Nothing is sent until you tap a tone; other messages and photos stay in Orbit.
 - **No analytics, ads, remote fonts or third-party trackers.** Media URLs are signed links to this same site; there are no outside image or script hosts.
 
 ## Push endpoints
 
-A push subscription is the endpoint URL and the two encryption keys the browser creates for this device. It is stored with your member and circle ids, and with the public id of the session that created it, until you leave the circle, another member removes you, you turn notifications off on that device, you sign that device out, or the push service reports the subscription is gone (HTTP 404 or 410). Removed members and leavers have their subscriptions deleted in the same request. Signing out a device deletes the subscriptions linked to that session, so it gets no new push. Push subscriptions created before device sessions existed have no session link and stay until leave, removal or a push gone result.
+A push subscription is the endpoint URL and the two encryption keys the browser creates for this device, plus your Push previews choice (off by default). It is stored with your member and circle ids, and with the public id of the session that created it, until you leave the circle, another member removes you, you turn notifications off on that device, you sign that device out, or the push service reports the subscription is gone (HTTP 404 or 410). Removed members and leavers have their subscriptions deleted in the same request. Signing out a device deletes the subscriptions linked to that session, so it gets no new push. Push subscriptions created before device sessions existed have no session link and stay until leave, removal or a push gone result.
 
 ## How long it stays
 

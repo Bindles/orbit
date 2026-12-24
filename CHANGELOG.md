@@ -3,6 +3,15 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.3.3] — 2026-12-24
+
+Privacy choices, local build `0898268d3a`; not deployed.
+
+- **Tone assist is a choice, off by default**: Settings → **Privacy** has a **Tone assist** switch. Turning it on opens a short sheet: selected text and the tone choice go to Freebuff's paid chat service (an outside provider), nothing is sent until a tone is tapped, and other messages and photos stay put. Only **Agree and turn on** saves it. While off, the tone button is hidden, not disabled, and the tone opener refuses to run. Turning it off hides the button at once.
+- **Push previews are a separate choice, off by default**: the **Push previews** switch has its own sheet: sender name and message text go to the phone's push service (Apple, Google or Mozilla); off means notifications say a message arrived and carry no message text. The server stores a `preview` flag per push subscription, defaults missing or non-`true` values to off, and sends `New message. Open Orbit to read it.` with generic spark/pulse lines when off. Turning the switch off updates the current subscription in one step.
+- **Settings and copy**: both switches sit together under **Privacy** beside Notifications, with short notes and an easy off path. Small wording trims across the app kept the budget.
+- **Tests**: `test/m6.mjs` has 15 checks now, adding the off defaults, the hidden tone button, the agree step and the warning copy. `test/features.mjs` checks that push subscriptions save `preview` false by default and follow the choice when on. Local browser check on the built app passed 12/12 (defaults, hidden button, both agree sheets, cancel, on/off and Settings state). `bun run check` passes 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5 and M6 15/15; proof 6/6. App gzip 49,645 B (1,555 B under the cap; 19 B above the 1.5 kB proof floor), client total 74.6 kB.
+
 ## [1.3.2] — 2026-12-24
 
 Keyboard message menu, local build `348a3ba866`; not deployed.

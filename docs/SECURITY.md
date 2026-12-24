@@ -1,14 +1,14 @@
 # Orbit security and privacy note
 
-This note is a short companion to `docs/PRIVACY.md`. It records what the 24 December 2026 security pass found, what it fixed and what stays open.
+This note is a short companion to `docs/PRIVACY.md`. It records what the 24 December 2026 security and privacy passes found, what they fixed and what stays open.
 
 ## What is stored, and where
 
 - **D1 database (Cloudflare):** circles, members (name, hue, optional phone/note/spot, hashed sign-in key), messages and their metadata, photos/voice metadata, moments, reactions, reserved seats, invite links (hashed), push subscriptions, sessions (public id, device label, client kind, timestamps, token hash) and short-lived rate-limit counters.
 - **R2 bucket (Cloudflare):** photo originals, thumbnails and voice notes under the circle's media prefix. Media links are signed and expire after seven days.
 - **Browser storage:** `localStorage` keeps the session token (`orbit.token`), UI settings, drafts and a six-day offline snapshot. The snapshot holds profile, circle, members, messages, moments and config. **It never holds the session token.** A per-device token is also sent as an HttpOnly `orbit_session` cookie on this same site.
-- **Push services (Apple, Google, Mozilla):** device push endpoints and encryption keys, plus notification title and preview text when a push is sent.
-- **Optional tone assist:** message text you explicitly submit is sent to the configured model provider. Without `OPENAI_API_KEY`, the button is hidden and nothing is sent.
+- **Push services (Apple, Google, Mozilla):** device push endpoints and encryption keys, plus the notification title and generic message line. Sender name and message text are included only when that member turns **Push previews** on.
+- **Optional tone assist:** off by default. Without `OPENAI_API_KEY` it is not set up; even with a key, selected text goes to the configured provider (Freebuff's paid chat service) only after the member turns it on and agrees. Text is sent only when they tap a tone.
 
 Orbit has no analytics, ads, remote fonts or third-party trackers. The server can read all circle content; there is no end-to-end encryption.
 
@@ -29,11 +29,12 @@ Orbit has no analytics, ads, remote fonts or third-party trackers. The server ca
 - **No directory listings:** static assets and the SPA fallback never list directories; unknown paths return the shell or a 404 with security headers.
 - **Escaping:** display names and circle names reject angle brackets and control characters on the server. All user text, including messages, room names, display names and shared titles, reaches the page through DOM text nodes (`append`/`textContent`) or text-node `linkify`; `html:` is used only with static SVG icon constants. Tests check the allowlist and the server rejection.
 - **Leaving and own-data deletion:** leave now rotates the realtime room, tells open devices over the live frame, revokes every session and push row, and the Settings button no longer signs out on a failed request. **Delete my data** adds a confirmed way to delete your own messages, media, moments and reactions while staying in the circle. Tests cover both paths.
+- **Privacy choices:** Settings has a **Privacy** section with two separate switches. **Tone assist** starts off; turning it on opens a short sheet that says selected text and the tone choice go to Freebuff's paid chat service (an outside provider), that nothing is sent until a tone is tapped, and that other messages and photos stay put. Only **Agree and turn on** saves the choice. While off, the tone button is hidden, not disabled, and a guard in the tone opener refuses to run. **Push previews** also starts off; its sheet says sender name and message text go to the phone's push service (Apple, Google or Mozilla), and that when off notifications say a message arrived with no message text. The server stores a `preview` flag on each push subscription; missing or non-`true` values stay off. Without previews, the push body is `New message. Open Orbit to read it.` (spark prompts and pulse labels are replaced by generic lines); sender name, circle tag, sequence, kind and URL still go to the push service. Both switches turn off in one tap and update the current subscription. Tests cover the off defaults, the agree step, the hidden tone button, the generic push body and the saved per-subscription flag.
 
 ## Still open (not fixed now)
 
 - **No end-to-end encryption.** The server and Cloudflare can read messages and media. This is a product design limit, not a bug fix.
-- **Tone assist and push previews** send message text to external providers when enabled. Users should know this before using those features.
+- **Tone assist and push previews send message text to external providers only after a member turns them on and agrees.** Defaults are off. With previews off, the push service still receives the sender name, circle tag, message kind and sequence, and a generic line; the server and Cloudflare can still read all content. There is no server-side per-member lock that stops an older client from calling `/api/tone` or subscribing with `preview: true`; the choices are honoured by the current app and the push fan-out.
 - **Token in `localStorage`.** The full app keeps the bearer token in `localStorage`, so a future XSS bug could read it. Tight CSP and text-node rendering reduce that risk, but an HttpOnly-only session design would be stronger and needs a wider auth change.
 - **Room-wide limits cover messages only.** Other write routes are limited per member/session, not per room. Anonymous entry routes are limited per IP (`cf-connecting-ip` / `x-forwarded-for`).
 - **Limits are keyed per signed-in member**, not per device session, so one member's devices share a quota. There is no separate cross-circle account limit beyond the per-IP entry rules.

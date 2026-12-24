@@ -885,6 +885,27 @@ check(
     pushPhoneId !== pushPadId,
   [pushSubPhone.status, pushSubPad.status, pushPhoneId, pushPadId, pushRows],
 )
+const pushPreviewDefaults = await localDb((db) => ({
+  phone: JSON.parse(db.query('SELECT data FROM subs WHERE endpoint = ?').get(pushPhoneEndpoint).data).preview,
+  pad: JSON.parse(db.query('SELECT data FROM subs WHERE endpoint = ?').get(pushPadEndpoint).data).preview,
+}))
+const pushPreviewOn = await post(
+  '/api/push/subscribe',
+  { endpoint: pushPadEndpoint, keys: { p256dh: 'pad-key', auth: 'pad-auth' }, preview: true },
+  pushPad.token,
+)
+const pushPreviewAfter = await localDb((db) => ({
+  pad: JSON.parse(db.query('SELECT data FROM subs WHERE endpoint = ?').get(pushPadEndpoint).data).preview,
+}))
+check(
+  'push previews default off and follow the subscription choice',
+  pushSubPhone.status === 200 &&
+    pushPreviewDefaults?.phone === false &&
+    pushPreviewDefaults?.pad === false &&
+    pushPreviewOn.status === 200 &&
+    pushPreviewAfter?.pad === true,
+  [pushPreviewDefaults, pushPreviewOn.status, pushPreviewAfter],
+)
 const pushBad = await post('/api/push/subscribe', { endpoint: 'http://not-secure', keys: {} }, pushPhone.token)
 check('push subscribe rejects an invalid subscription', pushBad.status === 400, pushBad.status)
 const pushUnsub = await post('/api/push/unsubscribe', { endpoint: pushPhoneEndpoint }, pushPhone.token)

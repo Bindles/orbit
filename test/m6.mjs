@@ -8,6 +8,7 @@ const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, det
 
 const appSource = readFileSync('src/client/app.ts', 'utf8')
 const squashedApp = appSource.replace(/[ \n\t]+/g, ' ')
+const workerSource = readFileSync('src/worker.ts', 'utf8')
 const css = readFileSync('src/client/styles.css', 'utf8').replace(/[ \n\t]+/g, ' ')
 const swSource = readFileSync('src/client/sw.js', 'utf8')
 const offlineHtml = readFileSync('src/client/offline.html', 'utf8')
@@ -330,6 +331,44 @@ check(
   'keyboard opens the message menu, cycles items and returns focus to the row',
   keyboardMenu,
   'tabindex on message rows; Enter/Space/Menu/Shift+F10; arrows/Tab wrap; focus return',
+)
+
+// Privacy choices: tone assist and push previews default off, push carries no
+// message text unless the member agrees, and the tone button is hidden when off.
+const privacyDefaults =
+  appSource.includes("tone: 'orbit.tone'") &&
+  appSource.includes("preview: 'orbit.push.preview'") &&
+  squashedApp.includes("const toneOn = () => localStorage.getItem(LS.tone) === 'on'") &&
+  squashedApp.includes("const previewOn = () => localStorage.getItem(LS.preview) === 'on'") &&
+  squashedApp.includes('tonePref.checked = toneOn() && S.config.ai') &&
+  squashedApp.includes('previewPref.checked = on') &&
+  squashedApp.includes('toneBtn.hidden = !(toneOn() && S.config.ai') &&
+  !appSource.includes('toneBtn.disabled') &&
+  squashedApp.includes('if (!toneOn() || !text) return') &&
+  workerSource.includes('preview: body?.preview === true') &&
+  workerSource.includes('parsed.preview === true') &&
+  workerSource.includes("if (!preview) return { title: author, body: 'New message. Open Orbit to read it.' }")
+check(
+  'tone assist and push previews default off and hide the tone button when off',
+  privacyDefaults,
+  'local prefs default off; saved push preview flag defaults false; generic push body; hidden tone button',
+)
+const privacyAgree =
+  squashedApp.includes("askPrivacy('Use tone assist?', TONE_NOTICE") &&
+  squashedApp.includes("askPrivacy('Show push previews?', PREVIEW_NOTICE") &&
+  squashedApp.includes("'Agree and turn on'") &&
+  squashedApp.includes("'Not now'") &&
+  squashedApp.includes("localStorage.setItem(LS.tone, 'on')") &&
+  squashedApp.includes("void savePreview(true)") &&
+  squashedApp.includes("localStorage.setItem(LS.preview, on ? 'on' : 'off')") &&
+  squashedApp.includes("preview: previewOn()") &&
+  appSource.includes('an outside provider') &&
+  appSource.includes('Apple, Google or Mozilla') &&
+  appSource.includes('no message text')
+check(
+  'turning a privacy choice on opens the agree sheet and the warning names who gets the text',
+  privacyAgree,
+  'tone and push preview switches ask first; copy names outside provider, push service and no text when off',
 )
 
 let failed = 0
