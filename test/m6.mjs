@@ -269,6 +269,51 @@ check(
   'count title, setAppBadge, clearAppBadge and read clears present',
 )
 
+// Accessibility contracts: labels for icon-only controls, 44 px tap targets,
+// readable dim text, focus return and focus trap for sheets.
+const miniSource = readFileSync('src/client/mini.ts', 'utf8')
+const miniCss = readFileSync('src/client/mini.css', 'utf8').replace(/[ \n\t]+/g, ' ')
+const hasMiniRule = (start, needle) =>
+  miniCss
+    .split(start)
+    .slice(1)
+    .some((part) => {
+      const end = part.indexOf('}')
+      return end >= 0 && part.slice(0, end).includes(needle)
+    })
+const a11yLabels =
+  squashedApp.includes("'aria-label': `Mark ${m.title} done`") &&
+  squashedApp.includes("'aria-label': 'What'") &&
+  squashedApp.includes("'aria-label': 'When (optional)'") &&
+  miniSource.includes("input.setAttribute('aria-label', 'Quick message')")
+const a11yTargets =
+  hasRule('.moment .x {', 'min-width: 44px') &&
+  hasRule('.moment .x {', 'min-height: 44px') &&
+  hasRule('.edit-strip .x {', 'min-width: 44px') &&
+  hasRule('.edit-strip .x {', 'min-height: 44px') &&
+  hasRule('.emoji-choice {', 'min-width: 44px') &&
+  hasRule('.share-copy a {', 'padding: 12px 4px') &&
+  hasMiniRule('.head a {', 'width: 44px') &&
+  hasMiniRule('.head a {', 'height: 44px') &&
+  hasMiniRule('form button {', 'width: 44px') &&
+  hasMiniRule('form button {', 'height: 44px') &&
+  hasMiniRule('form input {', 'min-height: 44px') &&
+  hasMiniRule('.widget-install-btn {', 'min-height: 44px') &&
+  hasMiniRule('.note a, .note-link {', 'min-height: 44px')
+const a11yContrast = css.includes('--dim: #8f87ad') && miniCss.includes('--dim: #8f87ad')
+const sheetStart = appSource.indexOf('function openSheet')
+const sheetEnd = appSource.indexOf('function openPerson', sheetStart)
+const sheetBody = sheetStart >= 0 && sheetEnd > sheetStart ? appSource.slice(sheetStart, sheetEnd) : ''
+const a11yFocus =
+  sheetBody.includes("if (ev.key !== 'Tab') return") &&
+  sheetBody.includes("panel.querySelector<HTMLElement>('.close')?.focus({ preventScroll: true })") &&
+  squashedApp.includes('if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true })')
+check(
+  'accessibility labels, 44 px targets, contrast and sheet focus hold',
+  a11yLabels && a11yTargets && a11yContrast && a11yFocus,
+  `labels ${a11yLabels}, targets ${a11yTargets}, contrast ${a11yContrast}, focus ${a11yFocus}`,
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++

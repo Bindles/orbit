@@ -289,6 +289,7 @@ function layout() {
   const input = document.createElement('input')
   input.type = 'text'
   input.placeholder = 'Quick message…'
+  input.setAttribute('aria-label', 'Quick message')
   input.autocomplete = 'off'
   const send = el('button') as HTMLButtonElement
   send.type = 'submit'

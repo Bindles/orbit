@@ -3,7 +3,7 @@
   --bg: #07060c;
   --ink: #f8f6ff;
   --muted: #a79ec2;
-  --dim: #7b7397;
+  --dim: #8f87ad;
   --line: rgba(255, 255, 255, 0.09);
   --glass: rgba(255, 255, 255, 0.05);
   --amber: #ffb86b;
@@ -114,8 +114,8 @@ body::before {
   }
 }
 .head a {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: 11px;
   display: grid;
   place-items: center;
@@ -291,7 +291,8 @@ body::before {
 }
 
 .widget-install-btn {
-  min-height: 34px;
+  min-width: 44px;
+  min-height: 44px;
   border: 1px solid var(--amber-45);
   border-radius: 9px;
   padding: 6px 12px;
@@ -332,6 +333,7 @@ form input {
   outline: none;
   color: var(--ink);
   padding: 9px 8px;
+  min-height: 44px;
   font-size: 16px;
   min-width: 0;
 }
@@ -339,8 +341,8 @@ form input::placeholder {
   color: var(--dim);
 }
 form button {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 0;
   display: grid;
@@ -361,15 +363,27 @@ form button svg {
 }
 .note a,
 .note-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+  vertical-align: middle;
   color: var(--gold);
 }
 .note-link {
   border: 0;
   background: none;
-  padding: 0;
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.mini form:focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px var(--gold);
 }
 /* Soft keyboards can leave ~320px of viewport on a small phone. Keep the six
    signals and the composer usable instead of clipping the form off-screen. */

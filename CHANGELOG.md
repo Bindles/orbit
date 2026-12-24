@@ -3,6 +3,17 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.3.1] — 2026-12-24
+
+Accessibility pass, local build `15d71a356c`; not deployed.
+
+- **Names and labels**: icon-only moment buttons now have names, the moment inputs are labelled, and the Orbit Now quick-message input has a screen-reader label. The Settings, People, Moments, Play, share preview and mini screens scans show no unnamed controls.
+- **44 px tap targets**: fixed the small moment done/edit buttons, emoji tray at narrow widths, custom accent input, share preview link, mini Open Orbit link, quick-message field, Send button, Add button and note links. A browser scan at 390×844 now finds no control under 44×44 on the Settings, Moments, share preview or mini screens.
+- **Contrast**: raised the dim text colour to `#8f87ad` in the main app and mini page. Browser checks measure 5.99:1 for timestamps/card labels, 5.68:1 for the share source, 5.99:1 for phone notes, 7.99:1 for sheet hints, 12.79:1 for share body text and 15.74:1 for the offline line.
+- **Focus**: sheets trap Tab inside the dialog. Escape, the close button and back return focus to the trigger. A keyboard-only run reached Settings and People with Tab/Enter, sent a pulse, sent a message, and restored focus to Settings and People after Escape. Tabs now show a clear focus ring in Orbit Now too.
+- **Left for M6**: the per-message action menu (long press or right click) still has no keyboard path; making message rows focusable and managing menu focus costs more than the 200 B fix limit.
+- **Check**: browser run on `15d71a356c` re-checked the Settings drawer wording and Orbit Now handoff. With the host token and cookies cleared, the popup loaded Browser Room from the handoff, had the same token in storage, URL `/mini?widget=1&install=1&from=orbit`, no hash, history length 1 and no token in the URL. A blocked popup showed the Install Orbit Now help sheet with the clean link and kept the host in the room. App gzip is 49,652 B, 1,548 B under the 50 KiB budget; `test/m6.mjs` now holds the label, target, contrast and sheet-focus contracts.
+
 ## [1.3] — 2026-12-24
 
 M6 Android polish and phone-run prep (T22–T26 prep), local build `f6c4ccda82`;

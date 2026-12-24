@@ -1373,7 +1373,7 @@ check(
   'Settings exposes confirmed Delete my data and safe Leave error handling',
   appSrc.includes("'Delete my data'") &&
     appSrc.includes('/api/me/delete-data') &&
-    appSrc.includes('Delete all your messages here? This cannot be undone.') &&
+    appSrc.includes('Delete all your messages? This cannot be undone.') &&
     appSrc.includes("toast('You left the circle.'") &&
     appSrc.includes("if (code === 'unauthorized')"),
 )

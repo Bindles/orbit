@@ -6213,6 +6213,7 @@ function openMoments() {
             {
               class: 'x',
               type: 'button',
+              'aria-label': `Mark ${m.title} done`,
               onclick: async () => {
                 try {
                   await api(`/api/moments/${m.id}/done`, { method: 'POST' })
@@ -6232,8 +6233,8 @@ function openMoments() {
     }
     panel.append(list)
 
-    const title = el('input', { type: 'text', placeholder: 'Dinner at ours', maxlength: 120 })
-    const at = el('input', { type: 'datetime-local' })
+    const title = el('input', { type: 'text', placeholder: 'Dinner at ours', maxlength: 120, 'aria-label': 'What' })
+    const at = el('input', { type: 'datetime-local', 'aria-label': 'When (optional)' })
     const add = el('button', { class: 'btn primary', type: 'button' }, 'Add to the circle')
     add.addEventListener('click', async () => {
       const t = title.value.trim()
@@ -7544,12 +7545,12 @@ function openSettings() {
     })
     const deleteDataBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Delete my data') as HTMLButtonElement
     deleteDataBtn.addEventListener('click', async () => {
-      if (!confirm('Delete all your messages here? This cannot be undone.')) return
+      if (!confirm('Delete all your messages? This cannot be undone.')) return
       deleteDataBtn.disabled = true
       try {
         await api('/api/me/delete-data', { method: 'POST' })
         await reconcile()
-        toast('Deleted your messages.', 3600)
+        toast('Messages deleted.', 3600)
       } catch (e) {
         toast(errorText(e instanceof ApiError ? e.code : 'network'))
       } finally {
@@ -7568,7 +7569,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Export downloads a zip. Delete my data marks your messages deleted and removes their media, moments and reactions.'),
+        el('span', { class: 'phone-note' }, 'Export downloads a zip. Delete my data marks messages deleted and removes media, moments and reactions.'),
       ),
     )
     panel.append(
