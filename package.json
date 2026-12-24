@@ -22,6 +22,7 @@
     "test:proof": "bun run test/proof.mjs",
     "test:e2e": "bun run scripts/e2e.mjs",
     "perf:audit": "bun run scripts/perf-audit.mjs",
+    "perf:launch": "bun run scripts/perf.mjs",
     "test:reset": "wrangler d1 execute orbit-local --local --config dev/app.wrangler.jsonc --command \"DELETE FROM attempts\""
   },
   "devDependencies": {

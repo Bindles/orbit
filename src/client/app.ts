@@ -609,13 +609,13 @@ function setOffline(on: boolean) {
   paintOffline()
 }
 
-function paintOffline() {
+function paintOffline(measure = true) {
   if (offlineEl) offlineEl.hidden = !offlineNow
   document.querySelectorAll<HTMLButtonElement>('.sig-tile, .cbtn[title="Photo"], .cbtn[title="Voice note"]').forEach((b) => {
     b.disabled = offlineNow
   })
-  if (textareaEl) autoGrow()
-  if (hydrated && orbitEl) refreshOrbit()
+  if (measure && textareaEl) autoGrow()
+  if (measure && hydrated && orbitEl) refreshOrbit()
 }
 
 async function api<T = any>(path: string, opts: { method?: string; body?: any; softAuth?: boolean } = {}): Promise<T> {
@@ -1593,8 +1593,8 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   // of its signed media links past what the server confirmed.
   if (fresh) writeSnapshot()
   if (!hydrated) {
-    hydrated = true
     renderHome()
+    hydrated = true
     if (fresh) scheduleLaunch()
     performance.mark?.('orbit:painted')
     startLive()
@@ -2220,6 +2220,9 @@ function openSignInKeyNudge() {
 
 function renderHome() {
   const app = $('#app')!
+  // Read the viewport before replacing the DOM; reading it after the new nodes
+  // exist forces a layout before the stream rows can join that same pass.
+  const firstStageHeight = Math.max(220, Math.min(520, Math.round(window.innerHeight * 0.36)))
   // Signing in again or switching circles rebuilds the shell; keep the old
   // resize/observer callbacks from holding on to a detached stage.
   disposeHomeObservers()
@@ -2456,8 +2459,13 @@ function renderHome() {
     )
   })
   app.append(top, updateEl, hero, stageEl, typingEl, el('div', { class: 'jump-wrap' }, jumpBtnEl), dockEl)
-  document.body.append(navEl)
-  paintNav()
+  nextFrame(() =>
+    window.setTimeout(() => {
+      if (!navEl || navEl.isConnected) return
+      document.body.append(navEl)
+      paintNav()
+    }, 0),
+  )
   scrollThumbEl = el('div', { class: 'scroll-rail-thumb' })
   scrollRailEl = el('div', { class: 'scroll-rail', 'aria-hidden': 'true' }, scrollThumbEl)
   railCache = { top: '', height: '', thumb: '', transform: '', on: false }
@@ -2505,11 +2513,10 @@ function renderHome() {
   railObserver.observe(cardsEl)
   railObserver.observe(streamEl)
 
+  rebuildStream(true, firstStageHeight)
   refreshOrbit()
-  rebuildStream()
-  refreshCards()
   paintWhere()
-  paintOffline()
+  paintOffline(false)
   const draft = readDraft()
   if (draft && !textareaEl.value) {
     textareaEl.value = draft
@@ -2520,12 +2527,32 @@ function renderHome() {
   // right after the stream measured itself; the 30 ms timer below does it
   // after paint instead.
 
-  setTimeout(() => {
-    // Fonts and the first layout can change the row heights measured at paint.
-    measureStreamNodes(true)
-    scrollToBottom(false)
-    updateScrollRail()
-  }, 30)
+  // Cards sit at the top of the scrolling list, not in the first usable
+  // screen. Paint them after the first frame and keep the newest row in place.
+  const paintCards = () => {
+    if (!cardsEl?.isConnected || !stageEl) return
+    const stick = nearBottom()
+    const before = stageEl.scrollHeight
+    refreshCards()
+    if (stick) stageEl.scrollTop += Math.max(0, stageEl.scrollHeight - before)
+  }
+  nextFrame(() => window.setTimeout(paintCards, 0))
+
+  // Wait for the first frame before running the follow-up measure, so this
+  // work cannot slip in front of paint when the main thread is busy.
+  nextFrame(() =>
+    window.setTimeout(() => {
+      // Fonts and the first layout can change the row heights measured at paint.
+      measureStreamNodes(true)
+      scrollToBottom(false)
+      updateScrollRail()
+      const fill = () => {
+        if (streamEl?.isConnected && streamItems.length && nearBottom()) paintStreamEnd(true, true)
+      }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(fill, { timeout: 400 })
+      else window.setTimeout(fill, 120)
+    }, 30),
+  )
 }
 
 // Home-screen shortcuts wait for a fresh server boot, so a stale snapshot can
@@ -3209,6 +3236,9 @@ type StreamAnchor = { key: string; offset: number }
 // conversation. Heights come from what has been measured, and the anchor is
 // restored after every repaint, so an estimate never moves the line being read.
 const STREAM_OVERSCAN = 620
+// First paint mounts only the rows near the screen; the rest of the overscan
+// fills after that frame so launch does not build off-screen rows.
+const STREAM_FIRST_OVERSCAN = 160
 const STREAM_MAX_ITEMS = 48
 const STREAM_DAY_HEIGHT = 34
 
@@ -3549,11 +3579,19 @@ function paintStreamWindow(
   }
 }
 
-function paintStreamEnd(stick: boolean, reuse = false) {
+function paintStreamEnd(
+  stick: boolean,
+  reuse = false,
+  overscan = STREAM_OVERSCAN,
+  knownStageHeight = 0,
+) {
   if (streamItems.length === 0) return
   let start = streamItems.length - 1
   let height = 0
-  const target = (stageEl?.clientHeight || 520) + STREAM_OVERSCAN
+  // On the first paint, avoid reading layout: use the estimate captured before
+  // the new DOM existed so the static shell and rows lay out in one pass.
+  const stageHeight = knownStageHeight || stageEl?.clientHeight || 520
+  const target = stageHeight + overscan
   while (start > 0 && height < target && streamItems.length - start < STREAM_MAX_ITEMS) {
     start--
     height = (streamPrefix[streamItems.length] || 0) - (streamPrefix[start] || 0)
@@ -3561,7 +3599,7 @@ function paintStreamEnd(stick: boolean, reuse = false) {
   paintStreamWindow(start, streamItems.length - 1, { stick, reuse })
 }
 
-function rebuildStream() {
+function rebuildStream(firstPaint = false, firstStageHeight = 0) {
   if (!streamEl) return
   updateOlderButton()
   // A full rebuild is not new conversation: keep the screen reader quiet until
@@ -3577,7 +3615,12 @@ function rebuildStream() {
     return
   }
   if (streamEnd < 0 || nearBottom()) {
-    paintStreamEnd(true)
+    paintStreamEnd(
+      true,
+      false,
+      firstPaint ? STREAM_FIRST_OVERSCAN : STREAM_OVERSCAN,
+      firstPaint ? firstStageHeight : 0,
+    )
   } else {
     const anchor = captureStreamAnchor()
     const idx = anchor ? streamItems.findIndex((item) => item.key === anchor.key) : -1
