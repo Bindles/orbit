@@ -4,6 +4,8 @@
 // Replaced at build time by scripts/build.mjs.
 declare const __APP_VERSION__: string
 declare const __BUILD_HASH__: string
+declare const __CSP_STYLE_HASH__: string
+declare const __PRIVACY_JSON__: string
 
 interface D1Result<T = unknown> {
   results: T[];
@@ -37,10 +39,23 @@ interface R2ObjectBody {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
+interface R2Object {
+  size: number;
+  httpMetadata?: { contentType?: string };
+}
+
+interface R2Objects {
+  objects: Array<{ key: string }>;
+  truncated: boolean;
+  cursor?: string;
+}
+
 interface R2Bucket {
+  head(key: string): Promise<R2Object | null>;
   get(key: string, options?: { range?: Headers | { offset: number; length?: number } }): Promise<R2ObjectBody | null>;
   put(key: string, value: ArrayBuffer | ReadableStream | string, options?: { httpMetadata?: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
+  list(options?: { prefix?: string; cursor?: string; limit?: number }): Promise<R2Objects>;
 }
 
 interface DurableObjectId {

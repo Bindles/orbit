@@ -1,0 +1,58 @@
+# Orbit privacy note
+
+Orbit is a private circle, not an encrypted vault. This plain-language note explains what Orbit stores, who can read it and how to get or delete it. It matches version 0.9.0 (24 December 2026). Update it together with the code; the `/privacy` page and the Settings sheet are built from this file.
+
+## What Orbit stores
+
+For each member: name, colour, phone number (optional), status note (optional), shared spot while it is fresh (optional), and the hashed sign-in key.
+
+For each signed-in device (session): a public session id (not a credential), a short device label (for example `Windows · Edge`), the client kind (`web`, `mini` or `desktop`), the sign-in time and the last-seen time. The raw session token is never stored, only its SHA-256 hash. The member's Settings → **Signed-in devices** sheet shows this list to them alone.
+
+For each circle: circle name, invite code, invite links (stored only as hashes, each with an expiry of at most 24 hours), member list, messages, photos, voice notes, moments, reactions, shared spots, push subscriptions and the reserved seats of removed members.
+
+## Who can read it
+
+- **The server can read your messages and media.** Orbit has no end-to-end encryption. The Worker needs plain text to make thumbnails, build push previews and run tone assist when that key is configured.
+- **Your circle can see what you share there.** Phone numbers, status notes and shared spots are visible only to the active members of your circle. Removed members lose access at once.
+- **Nobody else can use your seat** without your sign-in key or a device already signed in as you.
+
+## Where it lives and who processes it
+
+- **Cloudflare** hosts the app, the D1 database (rows and history) and the R2 bucket (photo originals, thumbnails and voice notes).
+- **Your browser maker's push service** (Apple, Google or Mozilla) delivers push notifications and holds the push endpoint for this device.
+- **Optional tone assist** sends the short message text you ask it to rewrite to the model provider configured on the server (Freebuff's paid chat endpoint). Without `OPENAI_API_KEY`, the button is hidden and no text is sent.
+- **No analytics, ads, remote fonts or third-party trackers.** Media URLs are signed links to this same site; there are no outside image or script hosts.
+
+## Push endpoints
+
+A push subscription is the endpoint URL and the two encryption keys the browser creates for this device. It is stored with your member and circle ids, and with the public id of the session that created it, until you leave the circle, another member removes you, you turn notifications off on that device, you sign that device out, or the push service reports the subscription is gone (HTTP 404 or 410). Removed members and leavers have their subscriptions deleted in the same request. Signing out a device deletes the subscriptions linked to that session, so it gets no new push. Push subscriptions created before device sessions existed have no session link and stay until leave, removal or a push gone result.
+
+## How long it stays
+
+- **Messages, photos, voice notes and moments** stay until you delete them, leave the circle, or another member removes you.
+- **Leaving** deletes your messages, media originals and thumbnails, moments, reactions, shared spot, push subscriptions and session at once. The last member leaving deletes the circle, its rows and every R2 object under its media and thumbnail prefixes.
+- **Removal** revokes your sessions, keys, subscriptions and spot at once. Past messages and moments stay unless the circle chooses removal with content delete.
+- **Reserved seats** last 30 days, count toward the six seats, and are purged after that. A member can release a reserved seat sooner.
+- **Invite links** stop working after 24 hours; a one-time link stops after its first join. Expired rows are removed the next time a member makes a link for that circle, and all invite links are deleted with the circle or when its last member leaves.
+- **Sign-in sessions** last one year, or end when you sign out a device, sign out other devices or rotate the sign-in key. A signed-out device's next request gets 401 and its client clears the local token and snapshot. The sign-in key still works to sign in again.
+- **Rate-limit counters** are short-lived rows in D1 (minutes to hours) keyed by a hash or member id. They expire on their own; leaving, seat release, expired-seat cleanup and circle delete also remove the member's counters.
+
+## Who sees phone numbers
+
+Only the active members of your circle. A phone number is never shown on the join gate, in a removal or leave broadcast, or outside the circle. Tapping a number opens your own phone or message app.
+
+## Your choices and rights
+
+- **See and change:** Settings lets you view, change or clear your name, phone number, status note and shared spot. You can create or rotate your sign-in key, rename this device in Settings → **Signed-in devices**, sign out another signed-in device, or sign out all other devices. The current device signs out through **Sign out of this device**. None of these actions changes your sign-in key.
+- **Access and export:** Settings → **Export my data** downloads a zip with `export.json` (your profile, circle, members, your signed-in session list with label, client kind, timestamps and a current marker, moments and the messages you can see) and `media/` with the original photos and voice notes attached to those messages. The export does not include other members' phone numbers or any token, token hash or sign-in secret.
+- **Deletion:** you can delete your own messages, leave the circle, or (as the last active member) delete the circle with all its data. Another member can remove you with or without your content.
+- **Complaint or question:** contact the person who runs this Orbit site (the owner listed in `docs/OPERATIONS.md`) or open an issue in the project repository. If no owner is named yet, ask the person who invited you.
+
+## Lost key rule
+
+Your sign-in key is the account. Orbit stores only its SHA-256 hash, so it cannot show the key again. If you lose both the key and every signed-in device, another member must remove you and send a one-time rejoin link while the seat is reserved (30 days).
+
+## What is not true
+
+- Orbit is not end-to-end encrypted, anonymous, or a vault against the server operator or Cloudflare.
+- Orbit has no legal compliance programme (GDPR/UK GDPR advice, DPA, data protection officer). Treat this note as an honest description for a small private circle, not legal advice.

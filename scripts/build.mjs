@@ -5,23 +5,219 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import path from 'node:path'
+import { appCsp } from '../src/security.ts'
 
 const root = path.resolve(import.meta.dirname, '..')
 const out = path.join(root, 'dist')
 const pub = path.join(out, 'public')
 const watch = process.argv.includes('--watch')
 
+// The icon set lives once in app.ts as full SVGs for local reading. Release
+// builds lift it into a shared inline sprite and leave only a tiny <use> map
+// in app.js, removing the repeated SVG attributes from the gzip budget.
+const sprite = { html: '', names: 0 }
+function buildSprite(source) {
+  const block = source.match(/const ICON = \{([\s\S]*?)\n\}/)
+  if (!block) return null
+  const entries = [...block[1].matchAll(/^\s{2}([a-zA-Z0-9_]+):\s*\n?\s*'([^']+)',?/gm)]
+  if (!entries.length) throw new Error('icon block has no entries')
+  const symbols = entries
+    .map(([, name, svg]) => {
+      const open = svg.match(/^<svg ([^>]*)>/)
+      if (!open) throw new Error(`icon ${name} has no svg root`)
+      const attrs = open[1].replace(/viewBox="[^"]*"/, '').trim()
+      const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
+      return `<symbol id="i-${name}" viewBox="0 0 24 24"><g ${attrs}>${inner}</g></symbol>`
+    })
+    .join('')
+  const iconSprite = `<svg class="icons" aria-hidden="true">${symbols}</svg>`
+  sprite.names = entries.length
+  const compact = `const ICON: Record<string, string> = {}\nfor (const n of '${entries.map((e) => e[1]).join(' ')}'.split(' ')) ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>'`
+  let next = source.replace(block[0], compact)
+
+  // Static prompt decks ride in the cached HTML shell instead of app.js.
+  const deckBlock = next.match(/const SPARKS: Spark\[\] = \[[\s\S]*?\n\]\n\nconst DARES = \[[\s\S]*?\n\]/)
+  let deckTemplate = ''
+  if (deckBlock) {
+    const sparks = [...deckBlock[0].matchAll(/\{ c: '([^']*)', e: '([^']*)', p: '([^']*)' \}/g)].map(([, c, e, p]) => ({ c, e, p }))
+    const dares = [...deckBlock[0].matchAll(/^\s{2}'([^']*)',?$/gm)].map((m) => m[1])
+    if (!sparks.length || !dares.length) throw new Error('prompt decks could not be lifted')
+    deckTemplate = `<template id="decks">${JSON.stringify({ sparks, dares }).replace(/</g, '\\u003c')}</template>`
+    next = next.replace(
+      deckBlock[0],
+      `const DECKS: { sparks: Spark[]; dares: string[] } = JSON.parse(\n  document.getElementById('decks')?.content?.textContent || '{"sparks":[],"dares":[]}',\n)\nconst SPARKS: Spark[] = DECKS.sparks\nconst DARES: string[] = DECKS.dares`,
+    )
+  }
+  sprite.html = iconSprite + deckTemplate
+  return next
+}
+
+const spritePlugin = {
+  name: 'icon-sprite',
+  setup(b) {
+    b.onLoad({ filter: /src[\\/]client[\\/]app\.ts$/ }, async (args) => {
+      const source = await readFile(args.path, 'utf8')
+      return { contents: buildSprite(source) ?? source, loader: 'ts' }
+    })
+  },
+}
+
+// The privacy note is written once in docs/PRIVACY.md. The build turns it into
+// the static /privacy page and hands the same sections to the Settings sheet,
+// so the page, the sheet and the docs cannot drift apart.
+function parseBlocks(lines) {
+  const blocks = []
+  let para = []
+  const flush = () => {
+    if (para.length) {
+      blocks.push({ type: 'p', text: para.join(' ') })
+      para = []
+    }
+  }
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) {
+      flush()
+      continue
+    }
+    if (line.startsWith('- ')) {
+      flush()
+      blocks.push({ type: 'li', text: line.slice(2).trim() })
+      continue
+    }
+    para.push(line)
+  }
+  flush()
+  return blocks
+}
+
+async function readPrivacy() {
+  const md = await readFile(path.join(root, 'docs/PRIVACY.md'), 'utf8')
+  let title = 'Orbit privacy note'
+  let current = null
+  const intro = []
+  const sections = []
+  for (const raw of md.split(/\r?\n/)) {
+    const line = raw.trimEnd()
+    if (line.startsWith('# ')) {
+      title = line.slice(2).trim()
+      continue
+    }
+    if (line.startsWith('## ')) {
+      current = { title: line.slice(3).trim(), lines: [] }
+      sections.push(current)
+      continue
+    }
+    if (current) current.lines.push(line)
+    else intro.push(line)
+  }
+  return {
+    title,
+    intro: parseBlocks(intro),
+    sections: sections.map((s) => ({ title: s.title, blocks: parseBlocks(s.lines) })),
+  }
+}
+
+const escapeHtml = (s) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const inlineMd = (s) =>
+  escapeHtml(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+
+function renderBlocks(blocks) {
+  const out = []
+  let items = []
+  const flush = () => {
+    if (items.length) {
+      out.push(`<ul>${items.map((item) => `<li>${item}</li>`).join('')}</ul>`)
+      items = []
+    }
+  }
+  for (const block of blocks) {
+    if (block.type === 'li') {
+      items.push(inlineMd(block.text))
+    } else {
+      flush()
+      out.push(`<p>${inlineMd(block.text)}</p>`)
+    }
+  }
+  flush()
+  return out.join('\n')
+}
+
+function privacyPage(privacy) {
+  const heading = escapeHtml(privacy.title.replace(/^Orbit\s+/i, '').replace(/^./, (c) => c.toUpperCase()))
+  const sections = privacy.sections
+    .map((s) => `<section>\n<h2>${escapeHtml(s.title)}</h2>\n${renderBlocks(s.blocks)}\n</section>`)
+    .join('\n')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<title>${heading} — Orbit</title>
+<link rel="stylesheet" href="/privacy.css" />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+<main class="privacy-page">
+<h1>${heading}</h1>
+${privacy.intro.map((b) => `<p class="lede">${inlineMd(b.text)}</p>`).join('\n')}
+${sections}
+<p class="fine">Generated from docs/PRIVACY.md. This page needs no JavaScript.</p>
+<a class="btn" href="/">Back to Orbit</a>
+</main>
+</body>
+</html>
+`
+}
+
+const PRIVACY = await readPrivacy()
+
 const CLIENT = {
-  // Deliberately old: the point is a phone that never got a browser update.
-  // es2018 = Chrome 63+, Safari 11.1+, Firefox 58+.
-  target: 'es2018',
+  // D5 browser baseline: current and previous major Chrome, Edge and Safari,
+  // iOS 16.4+ for push. es2020 keeps optional chaining and nullish coalescing
+  // native, which fits the baseline and keeps app.js inside its 50 kB budget.
+  target: 'es2020',
   format: 'esm',
   bundle: true,
   minify: !watch,
   sourcemap: false,
   legalComments: 'none',
   logLevel: 'warning',
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: {
+    'process.env.NODE_ENV': '"production"',
+    __PRIVACY_JSON__: JSON.stringify(JSON.stringify(PRIVACY.sections)),
+  },
+}
+
+// The HTML shell has one inline boot style. Its hash lets the strict CSP
+// allow that block without unsafe-inline.
+async function indexCspHash() {
+  const html = await readFile(path.join(root, 'src/client/index.html'), 'utf8')
+  const style = html.match(/<style>([\s\S]*?)<\/style>/)
+  if (!style) throw new Error('index.html has no inline boot style block for the CSP hash')
+  return createHash('sha256').update(style[1]).digest('base64')
+}
+
+// Existing files are served by the asset layer before the Worker runs, so
+// their headers come from a generated _headers file. The Worker applies the
+// same headers (from src/security.ts) to static files on hosts that route
+// them through the Worker, and to API and client-route responses.
+async function headersFile() {
+  const csp = appCsp(await indexCspHash())
+  return [
+    '/*',
+    '  X-Content-Type-Options: nosniff',
+    '  Referrer-Policy: same-origin',
+    '  X-Frame-Options: SAMEORIGIN',
+    '  Permissions-Policy: microphone=(self), camera=(self), geolocation=()',
+    '  Strict-Transport-Security: max-age=31536000; includeSubDomains',
+    `  Content-Security-Policy: ${csp}`,
+    '',
+  ].join('\n')
 }
 
 // Every JS/CSS byte gets a content hash in its URL. That lets the service
@@ -29,15 +225,18 @@ const CLIENT = {
 // instantly, instead of re-downloading the bundle on every open.
 async function stampVersion() {
   const hash = createHash('sha256')
-  for (const f of ['app.js', 'styles.css', 'mini.js', 'mini.css']) {
+  for (const f of ['app.js', 'styles.css', 'mini.js', 'mini.css', 'privacy.css']) {
     hash.update(await readFile(path.join(pub, f)))
   }
+  // The generated privacy page and the Settings sheet both come from this file.
+  hash.update(await readFile(path.join(root, 'docs/PRIVACY.md')))
   // The markup and manifests are part of the shell too: a change to index.html
   // alone has to produce a new worker, or installed users never see it.
   for (const f of ['index.html', 'mini.html', 'manifest.webmanifest', 'mini.webmanifest', 'sw.js']) {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
   hash.update(await readFile(path.join(root, 'public/favicon.svg')))
+  if (sprite.html) hash.update(sprite.html)
   // Worker code and the version are part of the build identity too: a
   // worker-only or version-only change must produce a new build hash.
   hash.update(await readFile(path.join(root, 'package.json')))
@@ -48,7 +247,7 @@ async function stampVersion() {
 
 async function copyStatic() {
   if (watch) {
-    for (const f of ['styles.css', 'mini.css']) {
+    for (const f of ['styles.css', 'mini.css', 'privacy.css']) {
       await cp(path.join(root, 'src/client', f), path.join(pub, f))
     }
   }
@@ -57,9 +256,12 @@ async function copyStatic() {
   }
   const version = await stampVersion()
   for (const f of ['index.html', 'mini.html', 'sw.js']) {
-    const text = await readFile(path.join(root, 'src/client', f), 'utf8')
+    let text = await readFile(path.join(root, 'src/client', f), 'utf8')
+    if (f === 'index.html') text = text.replace('<!--ICONS-->', sprite.html)
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
+  // A static page, readable without JavaScript; the Worker serves it at /privacy.
+  await writeFile(path.join(pub, 'privacy.html'), privacyPage(PRIVACY), 'utf8')
   const icons = [
     'icon-192.png',
     'icon-512.png',
@@ -84,6 +286,7 @@ async function copyStatic() {
   }
   // iOS standalone splash background: a plain dark page avoids a white flash.
   await writeFile(path.join(pub, '_redirects'), '', { flag: 'wx' }).catch(() => {})
+  await writeFile(path.join(pub, '_headers'), await headersFile(), 'utf8')
   return version
 }
 
@@ -92,7 +295,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'mini.css'].map((f) =>
+    ['styles.css', 'mini.css', 'privacy.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -110,6 +313,7 @@ async function buildStyles() {
 // it to the fixed name in deploy.json and point the worker's import there.
 async function workerBuild(version) {
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+  const cspStyleHash = await indexCspHash()
   const bin = path.join(
     root,
     'node_modules',
@@ -128,6 +332,8 @@ async function workerBuild(version) {
     `__APP_VERSION__:${JSON.stringify(pkg.version)}`,
     '--define',
     `__BUILD_HASH__:${JSON.stringify(version)}`,
+    '--define',
+    `__CSP_STYLE_HASH__:${JSON.stringify(cspStyleHash)}`,
   ]
   try {
     execFileSync(bin, args, { cwd: root, stdio: 'pipe', encoding: 'utf8' })
@@ -158,6 +364,7 @@ async function appBuild() {
       ...CLIENT,
       entryPoints: [path.join(root, 'src/client/app.ts')],
       outfile: path.join(pub, 'app.js'),
+      plugins: [spritePlugin],
     }),
     esbuild.build({
       ...CLIENT,
@@ -190,6 +397,20 @@ async function appBuild() {
     console.log(`  ${f.padEnd(22)} ${(raw / 1024).toFixed(1).padStart(7)} kB  →  ${(gz / 1024).toFixed(1).padStart(5)} kB gzip`)
   }
   console.log(`  ${'client total'.padEnd(22)} ${''.padStart(7)}     →  ${(total / 1024).toFixed(1).padStart(5)} kB gzip\n`)
+  // Release budget: the build fails when the shell or Worker outgrows it.
+  const gz = Object.fromEntries(sizes.map(([f, , g]) => [f, g]))
+  const budgets = [
+    ['app.js', gz['app.js'], 50 * 1024],
+    ['client total', total, 75 * 1024],
+    ['worker.js', gz['worker.js'], 30 * 1024],
+  ]
+  const over = budgets.filter(([, size, max]) => size > max)
+  if (over.length) {
+    throw new Error(
+      'Gzip budget exceeded: ' +
+        over.map(([name, size, max]) => `${name} ${(size / 1024).toFixed(1)} kB > ${max / 1024} kB`).join(', '),
+    )
+  }
   return results
 }
 

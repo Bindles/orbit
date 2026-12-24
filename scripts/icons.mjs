@@ -77,9 +77,128 @@ function filterRGBA(rgba, width, height, bpp = 4) {
   return out
 }
 
+// Icons have smooth dark gradients that make truecolor PNGs large. A 256-entry
+// RGBA palette keeps the same drawing in a fraction of the bytes.
+function encodeIndexedPNG(width, height, rgba) {
+  const cnt = new Uint32Array(65536)
+  const sums = [new Float64Array(65536), new Float64Array(65536), new Float64Array(65536), new Float64Array(65536)]
+  const keyOf = (r, g, b, a) => ((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)
+  for (let i = 0; i < rgba.length; i += 4) {
+    const key = keyOf(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])
+    cnt[key]++
+    sums[0][key] += rgba[i]
+    sums[1][key] += rgba[i + 1]
+    sums[2][key] += rgba[i + 2]
+    sums[3][key] += rgba[i + 3]
+  }
+  const entries = []
+  for (let k = 0; k < 65536; k++) {
+    if (!cnt[k]) continue
+    entries.push({ k, w: cnt[k], r: sums[0][k] / cnt[k], g: sums[1][k] / cnt[k], b: sums[2][k] / cnt[k], a: sums[3][k] / cnt[k] })
+  }
+  const boxes = [entries]
+  const channels = ['r', 'g', 'b', 'a']
+  while (boxes.length < 256) {
+    let pick = -1
+    let pickCh = 'r'
+    let best = 0
+    for (let i = 0; i < boxes.length; i++) {
+      const box = boxes[i]
+      if (box.length < 2) continue
+      let weight = 0
+      for (const e of box) weight += e.w
+      for (const ch of channels) {
+        let lo = 255
+        let hi = 0
+        for (const e of box) {
+          if (e[ch] < lo) lo = e[ch]
+          if (e[ch] > hi) hi = e[ch]
+        }
+        const score = (hi - lo) * weight
+        if (score > best) {
+          best = score
+          pick = i
+          pickCh = ch
+        }
+      }
+    }
+    if (pick < 0) break
+    const box = boxes[pick].slice().sort((x, y) => x[pickCh] - y[pickCh])
+    let total = 0
+    for (const e of box) total += e.w
+    let acc = 0
+    let cut = 1
+    for (let i = 0; i < box.length - 1; i++) {
+      acc += box[i].w
+      if (acc >= total / 2) {
+        cut = i + 1
+        break
+      }
+    }
+    boxes.splice(pick, 1, box.slice(0, cut), box.slice(cut))
+  }
+  const palette = boxes.map((box) => {
+    let w = 0, r = 0, g = 0, b = 0, a = 0
+    for (const e of box) {
+      w += e.w
+      r += e.r * e.w
+      g += e.g * e.w
+      b += e.b * e.w
+      a += e.a * e.w
+    }
+    return { r: Math.round(r / w), g: Math.round(g / w), b: Math.round(b / w), a: Math.round(a / w) }
+  })
+  const lut = new Uint8Array(65536)
+  for (const e of entries) {
+    let best = 0
+    let bestDist = Infinity
+    for (let i = 0; i < palette.length; i++) {
+      const p = palette[i]
+      const dr = e.r - p.r
+      const dg = e.g - p.g
+      const db = e.b - p.b
+      const da = (e.a - p.a) * 2
+      const dist = dr * dr + dg * dg + db * db + da * da
+      if (dist < bestDist) {
+        bestDist = dist
+        best = i
+      }
+    }
+    lut[e.k] = best
+  }
+  const pixels = Buffer.alloc(width * height)
+  for (let i = 0, o = 0; i < rgba.length; i += 4, o++) {
+    pixels[o] = lut[keyOf(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])]
+  }
+  const raw = filterRGBA(pixels, width, height, 1)
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 3 // indexed colour
+  const plte = Buffer.alloc(palette.length * 3)
+  for (let i = 0; i < palette.length; i++) {
+    plte[i * 3] = palette[i].r
+    plte[i * 3 + 1] = palette[i].g
+    plte[i * 3 + 2] = palette[i].b
+  }
+  let lastAlpha = -1
+  for (let i = 0; i < palette.length; i++) if (palette[i].a < 255) lastAlpha = i
+  const trns = lastAlpha >= 0 ? Buffer.from(palette.slice(0, lastAlpha + 1).map((p) => p.a)) : null
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('PLTE', plte),
+    ...(trns ? [chunk('tRNS', trns)] : []),
+    chunk('IDAT', deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
 // Launch images are fully opaque, so they are written as truecolor (type 2)
 // rather than RGBA: a quarter less raw data and a smaller PNG for every device.
-function encodePNG(width, height, rgba, { opaque = false } = {}) {
+function encodePNG(width, height, rgba, { opaque = false, indexed = false } = {}) {
+  if (indexed) return encodeIndexedPNG(width, height, rgba)
   const bpp = opaque ? 3 : 4
   let data = rgba
   if (opaque) {
@@ -509,7 +628,7 @@ const jobs = [
 ]
 
 for (const [name, size, opts] of jobs) {
-  const png = encodePNG(size, size, draw(size, opts))
+  const png = encodePNG(size, size, draw(size, opts), { indexed: true })
   await writeFile(path.join(outDir, name), png)
   console.log(`  ${name.padEnd(24)} ${size}×${size}  ${(png.length / 1024).toFixed(1)} kB`)
 }
@@ -555,7 +674,7 @@ console.log(`  splash total              ${(splashBytes / 1024).toFixed(1)} kB`)
 
 // Windows .ico (PNG-in-ICO, supported since Vista) for the desktop shell.
 const icoSizes = [16, 24, 32, 48, 64, 128, 256]
-const images = icoSizes.map((s) => [s, encodePNG(s, s, draw(s, { rounded: true, padding: 0.1 }))])
+const images = icoSizes.map((s) => [s, encodePNG(s, s, draw(s, { rounded: true, padding: 0.1 }), { indexed: true })])
 const header = Buffer.alloc(6)
 header.writeUInt16LE(0, 0)
 header.writeUInt16LE(1, 2)
