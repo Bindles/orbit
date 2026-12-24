@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) planned 24 December 2026; T15 done 24 December 2026 in local build `08e9daa660`; T16 done 24 December 2026 in local build `8a73549331`; T17 done 24 December 2026 in local build `526668c682`; T18 done 24 December 2026 in local build `86d8a3e682`; T19 done 24 December 2026 in local build `f7a60f52c9` (M5 done; phone acceptance and preview deploy pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef`; M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; not committed or deployed; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; not committed or deployed); next milestone M6 — Native fallback decision.
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); next milestone M6 — Native fallback decision.
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -74,8 +74,8 @@ covered pending sends, retries, a 2,100-message scroll pass (max 22 rows, DOM
 274, 0 active blob URLs), 10 sheet and 10 lightbox cycles, and a simulated
 60-second hide/wake (one socket, one message copy, draft and scroll kept).
 Typecheck, build, 19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2,
-proof 6/6 and board 39 cards pass. Not committed or deployed; preview deploy
-and Nick's phone acceptance remain pending.
+proof 6/6 and board 39 cards pass. Committed locally in `72cbef9`; not deployed.
+Preview deploy and Nick's phone acceptance remain pending.
 
 M5.3 reliability and room to grow (local build `1444ffb66c`, 24 December 2026)
 trims the app to 49,263 B gzip (1,937 B under the 50 kB budget; client total
@@ -88,8 +88,10 @@ snapshot cap, a 2 MB shell-cache cap, and a confirmed **Clear local data**
 button. `test/m5-3.mjs` adds 5 unit checks; browser checks covered the error
 boundary, self-check output with no token or partner data, and clear-data
 cancel/confirm. Typecheck, build, 19 migration, 179 feature, 148 smoke, M5.1
-8/8, M5.2 2/2, M5.3 5/5, proof 6/6 and board 39 cards pass. Not committed or
-deployed; preview deploy and Nick's phone acceptance remain pending.
+8/8, M5.2 2/2, M5.3 5/5, proof 6/6 and board 39 cards pass. Committed locally
+in `5109036`; not deployed. Preview deploy and Nick's phone acceptance remain
+pending. Screenshots are in `docs/screens/m5/` and the five-minute phone sheet
+is `docs/PHONE_TEST.md`.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
