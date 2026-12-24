@@ -4,7 +4,7 @@ import { THUMB_WIDTHS, thumbUrl } from '../thumb-sizes'
 import { TOKEN_KEY, isWidgetInstalled, platformKind, widgetUrl } from './widget'
 import { keyNudgeDue } from './key-nudge'
 import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
-import { clearPlan, faultView, overlayBack, selfCheckLines, snapshotFits } from './reliability'
+import { clearPlan, faultView, overlayBack, selfCheckLines, shareFields, snapshotFits } from './reliability'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -4379,15 +4379,6 @@ async function flushUpload(m: Msg, quiet = false, cleanup?: () => void): Promise
 /* shares from the operating system                                   */
 /* ------------------------------------------------------------------ */
 
-function sharedBody(meta: SharedMeta): string {
-  const text = (meta.text || '').trim()
-  const url = (meta.url || '').trim()
-  // Some apps share only a page title. It is better than an empty sheet.
-  if (!text) return url || (meta.title || '').trim()
-  if (!url || text.includes(url)) return text
-  return `${text}\n${url}`.slice(0, 4000)
-}
-
 async function readShared(id: string): Promise<{ meta: SharedMeta; files: SharedLoadedFile[] } | null> {
   if (!('caches' in window) || !/^[a-z0-9-]{6,80}$/i.test(id)) return null
   try {
@@ -4543,7 +4534,7 @@ async function openShared(id: string) {
     return
   }
   const { meta, files } = shared
-  const body = sharedBody(meta)
+  const { body, source } = shareFields(meta)
   const urls = files.map((file) => URL.createObjectURL(file.blob))
   let pendingBody = body
   let pendingFiles = files.map((file) => file.blob)
@@ -4576,7 +4567,7 @@ async function openShared(id: string) {
 
     if (body) {
       const preview = el('div', { class: 'share-preview' })
-      if (meta.title && meta.title !== body) preview.append(el('div', { class: 'share-source' }, meta.title))
+      if (source) preview.append(el('div', { class: 'share-source' }, source))
       const copy = el('div', { class: 'share-copy' })
       copy.append(linkify(body))
       preview.append(copy)

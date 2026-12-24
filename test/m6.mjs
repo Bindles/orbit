@@ -1,7 +1,7 @@
-// M6 unit checks: back sheet order, top-of-list overscroll containment and the
-// cached branded offline page.
+// M6 unit checks: back sheet order, top-of-list overscroll containment, the
+// cached offline page, share target fields and edge cases, shortcuts and badge.
 import { readFileSync } from 'node:fs'
-import { overlayBack } from '../src/client/reliability.ts'
+import { overlayBack, shareFields } from '../src/client/reliability.ts'
 
 const checks = []
 const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, detail })
@@ -12,6 +12,7 @@ const css = readFileSync('src/client/styles.css', 'utf8').replace(/[ \n\t]+/g, '
 const swSource = readFileSync('src/client/sw.js', 'utf8')
 const offlineHtml = readFileSync('src/client/offline.html', 'utf8')
 const offlineCss = readFileSync('src/client/offline.css', 'utf8')
+const manifest = JSON.parse(readFileSync('src/client/manifest.webmanifest', 'utf8'))
 
 // Back order for a parent sheet with one child: parent -> close -> room.
 const backSteps = [overlayBack(true, 1), overlayBack(true, 0), overlayBack(false, 0)]
@@ -118,6 +119,113 @@ check(
   'offline navigation with no shell returns the cached offline page',
   served?.status === 200 && servedText.includes('You are offline') && servedText.includes('Try again'),
   served ? `status ${served.status}, cached page with Try again` : 'no response',
+)
+
+// Share target runtime: run the SW share handler with an in-memory cache and
+// read back the stored fields the app will load.
+const sharePuts = new Map()
+fakeCaches.open = async () => ({
+  add: async () => undefined,
+  keys: async () => [],
+  match: async () => undefined,
+  put: async (key, res) => {
+    sharePuts.set(String(key), res.clone())
+  },
+  delete: async (key) => {
+    sharePuts.delete(String(key))
+    return true
+  },
+})
+async function submitShare(fields, files = []) {
+  const form = {
+    get: (name) => (name in fields ? fields[name] : null),
+    getAll: (name) => (name === 'media' ? files : []),
+  }
+  let responsePromise = null
+  listeners.fetch({
+    request: { url: 'https://orbit.test/share', method: 'POST', formData: async () => form },
+    respondWith: (promise) => {
+      responsePromise = promise
+    },
+    waitUntil: () => undefined,
+  })
+  const res = await responsePromise
+  const location = res.headers.get('location') || ''
+  const id = new URL(location, 'https://orbit.test').searchParams.get('share')
+  const metaRes = id ? sharePuts.get(`/__share/${id}/meta`) : null
+  return { status: res.status, location, id, meta: metaRes ? await metaRes.json() : null }
+}
+const image = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
+
+const fullShare = await submitShare(
+  { title: 'Trip plan', text: 'Look at this', url: 'https://example.com/trip' },
+  [image],
+)
+const fullFields = shareFields(fullShare.meta || {})
+check(
+  'share keeps title, text, link and image in the right fields',
+  fullShare.status === 303 &&
+    !!fullShare.id &&
+    fullShare.meta?.title === 'Trip plan' &&
+    fullShare.meta?.text === 'Look at this' &&
+    fullShare.meta?.url === 'https://example.com/trip' &&
+    fullShare.meta?.files?.length === 1 &&
+    fullFields.body === 'Look at this\nhttps://example.com/trip' &&
+    fullFields.source === 'Trip plan' &&
+    appSource.includes('const { body, source } = shareFields(meta)') &&
+    appSource.includes("if (source) preview.append(el('div', { class: 'share-source' }, source))"),
+  fullFields.body ? 'title, text, link and one image reached the draft fields' : 'fields missing',
+)
+
+const emptyTitle = await submitShare({ title: '', text: 'A note', url: 'https://example.com/note' })
+const emptyTitleFields = shareFields(emptyTitle.meta || {})
+check(
+  'empty title leaves the source blank and keeps text and link',
+  emptyTitle.status === 303 &&
+    emptyTitle.meta?.title === '' &&
+    emptyTitleFields.source === '' &&
+    emptyTitleFields.body === 'A note\nhttps://example.com/note',
+  `source "${emptyTitleFields.source}"`,
+)
+
+const longUrl = `https://example.com/${'a'.repeat(3000)}`
+const longShare = await submitShare({ url: longUrl })
+const longFields = shareFields(longShare.meta || {})
+check(
+  'very long link is capped safely and kept as the body',
+  longShare.status === 303 &&
+    longShare.meta?.url?.length === 2000 &&
+    longFields.body === longShare.meta?.url &&
+    longFields.body.length <= 4000,
+  `${longShare.meta?.url?.length || 0} chars kept`,
+)
+
+const onlyImage = await submitShare({}, [image])
+const onlyImageFields = shareFields(onlyImage.meta || {})
+check(
+  'share with only an image has no body and keeps the image',
+  onlyImage.status === 303 &&
+    onlyImage.meta?.title === '' &&
+    onlyImage.meta?.text === '' &&
+    onlyImage.meta?.url === '' &&
+    onlyImage.meta?.files?.length === 1 &&
+    onlyImageFields.body === '' &&
+    onlyImageFields.source === '',
+  onlyImage.meta?.files?.length === 1 ? 'one image, empty body' : 'image missing',
+)
+
+const noText = await submitShare({ title: 'A page', url: 'https://example.com/page' })
+const noTextFields = shareFields(noText.meta || {})
+const titleOnlyFields = shareFields({ title: 'Only a title' })
+check(
+  'share with no text falls back to the link, then the title',
+  noText.status === 303 &&
+    noText.meta?.text === '' &&
+    noTextFields.body === 'https://example.com/page' &&
+    noTextFields.source === 'A page' &&
+    titleOnlyFields.body === 'Only a title' &&
+    titleOnlyFields.source === '',
+  `body "${noTextFields.body}"`,
 )
 
 let failed = 0

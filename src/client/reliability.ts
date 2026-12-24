@@ -83,3 +83,13 @@ export function clearPlan(keys: string[], cacheNames: string[]): ClearPlan {
     caches: cacheNames.filter((k) => k.startsWith('orbit-')),
   }
 }
+
+// Share target fields stay in their own field; title is the source label.
+export function shareFields(meta: { title?: string; text?: string; url?: string }): { body: string; source: string } {
+  const title = (meta.title || '').trim()
+  const text = (meta.text || '').trim()
+  const url = (meta.url || '').trim()
+  const body = (!text ? url || title : !url || text.includes(url) ? text : `${text}\n${url}`).slice(0, 4000)
+  return { body, source: title && title !== body ? title : '' }
+}
+
