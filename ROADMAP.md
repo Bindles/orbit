@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); next milestone M6 — Native fallback decision.
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll and T25 cached offline page/cold start done 24 December 2026 in local build `f44306a53f` (app gzip 49,296 B / 51,200 B, 1,904 B under; cold start median 58.6 ms; code local and uncommitted; T21/T22/T23/T26 wait on phone); next milestone M6 — Native fallback decision.
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -92,6 +92,17 @@ cancel/confirm. Typecheck, build, 19 migration, 179 feature, 148 smoke, M5.1
 in `5109036`; not deployed. Preview deploy and Nick's phone acceptance remain
 pending. Screenshots are in `docs/screens/m5/` and the five-minute phone sheet
 is `docs/PHONE_TEST.md`.
+
+M6 T24 and T25 (local build `f44306a53f`, 24 December 2026) add the sheet back
+order fix and overscroll containment that blocks the browser refresh trap,
+plus the branded cached offline page with one **Try again** action. Cold start
+from the cached shell to a painted cached chat at 390×844 offline measured
+57.7, 58.6 and 64.2 ms (median 58.6 ms; `orbit:boot` 34.7–42.2 ms), with 11
+cached rows and the offline line. `test/m6.mjs` adds 4 checks; app gzip is
+49,296 B / 51,200 B (1,904 B under, 33 B growth), client total 74.2 kB, Worker
+29.2 kB. Typecheck, build, all tests and proof pass. The M6 spec is committed
+in `9f3f9b6`; T24/T25 code is local and uncommitted; no push or deploy. T21,
+T22, T23 and T26 wait on Nick's phone.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The

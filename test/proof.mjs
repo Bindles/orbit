@@ -23,6 +23,8 @@ const swSource = await text(path.join(root, 'src', 'client', 'sw.js'))
 const appSource = await text(path.join(root, 'src', 'client', 'app.ts'))
 const manifestText = await text(path.join(pub, 'manifest.webmanifest'))
 const sw = swBuilt ?? swSource ?? ''
+const offlineHtml = await text(path.join(root, 'src', 'client', 'offline.html'))
+const offlineCss = await text(path.join(root, 'src', 'client', 'offline.css'))
 
 // 1. App bundle gzip at least 1.5 kB under the 50 kB budget.
 const LIMIT = 50 * 1024
@@ -115,9 +117,16 @@ check(
   !swBuilt ? 'dist/public/sw.js missing' : register ? 'register(/sw.js) in app; fetch handler in worker' : 'register call missing',
 )
 
-// 6. Offline fallback present (worker offline page and in-app offline line).
-const offlinePage = /const OFFLINE_PAGE[\s\S]*?You are offline/.test(swSource ?? '')
-const offlineFallback = /offline\(true\)/.test(sw) && /status:\s*200/.test(sw)
+// 6. Offline fallback present (cached branded page, navigation fallback and in-app offline line).
+const offlinePage =
+  /You are offline/.test(offlineHtml ?? '') &&
+  /Try again/.test(offlineHtml ?? '') &&
+  !/<script/i.test(offlineHtml ?? '') &&
+  !!offlineCss &&
+  shell.includes('/offline.html') &&
+  shell.includes('/offline.css')
+const offlineFallback =
+  /caches\.match\(['"]\/offline\.html['"]\)/.test(sw) && /offline\(true\)/.test(sw) && /status:\s*200/.test(sw)
 const offlineLine =
   /You are offline\. Messages send when you are back online\./.test(appSource ?? '') &&
   /You are offline\. Messages send when you are back online\./.test(app ?? '')
@@ -125,7 +134,7 @@ check(
   'offline fallback present',
   offlinePage && offlineFallback && offlineLine,
   offlinePage && offlineFallback && offlineLine
-    ? 'worker offline page + cached navigation fallback; app offline line'
+    ? 'cached offline page with Try again + navigation fallback; app offline line'
     : 'offline page, navigation fallback or app offline line missing',
 )
 

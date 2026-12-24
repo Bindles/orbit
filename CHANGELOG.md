@@ -3,6 +3,39 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.3] — 2026-12-24
+
+M6 Android polish (T24–T25), local build `f44306a53f`; not committed or
+deployed. T21, T22, T23 and T26 wait on Nick's phone; T20 is the native
+fallback decision.
+
+- **Back, overscroll and refresh trap (T24)**: a back gesture now closes the
+  top sheet, restores the parent sheet with a fresh history sentinel, then
+  closes that parent to the room. The browser back check went from child
+  (`2` sheets) to parent (`1`) to Chat (`0`). `html, body` block overscroll,
+  and the room list, sheets, palette and share preview contain it, so a
+  downward drag at the top cannot trigger a Chrome page reload and the draft
+  stays. The explicit **Refresh room** button stays; there is no custom pull
+  gesture.
+- **Offline page and cold start (T25)**: a small branded `/offline.html` with
+  `/offline.css` shows the Orbit icon, **You are offline** and one **Try
+  again** action. Both files are in the versioned shell cache (20 URLs). When
+  the shell cache misses and the network is gone, the worker returns the
+  cached offline page; the inline fallback stays for a cache miss. Cached
+  shell and snapshot still paint first. Cold start at 390×844 in a local
+  headless Chromium with the network offline and the shell cached measured
+  `orbit:painted` at 57.7, 58.6 and 64.2 ms from navigation start (median
+  58.6 ms; `orbit:boot` 34.7–42.2 ms), with 11 cached rows and the offline
+  line shown.
+- **Tests and checks**: new `test/m6.mjs` (`bun run test:m6`, also part of
+  `bun run test`) has 4 checks for sheet back order, top-drag containment and
+  no reload handler, the branded cached offline page with one **Try again**,
+  and a worker fetch simulation that returns the cached offline page when the
+  shell misses. App gzip is 49,296 B / 51,200 B (1,904 B under; 33 B growth),
+  client total 74.2 kB, Worker 29.2 kB. Typecheck, build, all tests and proof
+  pass. T24/T25 code is local and uncommitted; only the M6 spec is committed
+  locally (`9f3f9b6`). No push or deploy.
+
 ## [1.2] — 2026-12-24
 
 M5 Android feel (T15–T19), local build `f7a60f52c9`; not committed or

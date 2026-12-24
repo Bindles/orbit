@@ -11,6 +11,8 @@ const SHELL = [
   '/',
   '/app.js?v=__V__',
   '/styles.css?v=__V__',
+  '/offline.html',
+  '/offline.css',
   '/mini',
   '/mini.js?v=__V__',
   '/mini.css?v=__V__',
@@ -109,17 +111,21 @@ function keep(key, res) {
   return res
 }
 
-// A first launch with no cache and no network should still say something true.
-const OFFLINE_PAGE =
+// A first launch with no shell and no network serves the cached branded page.
+const OFFLINE_FALLBACK =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<title>Offline</title><body style="margin:0;min-height:100vh;display:grid;place-content:center;gap:10px;' +
   'padding:28px;background:#07060c;color:#d6d0e8;font:16px/1.5 system-ui,-apple-system,sans-serif;text-align:center">' +
   '<strong style="color:#ffb86b;font-size:18px">You are offline</strong>' +
-  '<span style="color:#a79ec2">Reconnect and Orbit opens right where you left it.</span></body>'
+  '<span style="color:#a79ec2">Reconnect and Orbit opens right where you left it.</span>' +
+  '<a href="/" style="color:#ffb86b">Try again</a></body>'
 
 function offline(page) {
-  if (page) return new Response(OFFLINE_PAGE, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
-  return new Response('', { status: 503, statusText: 'offline' })
+  if (!page) return Promise.resolve(new Response('', { status: 503, statusText: 'offline' }))
+  return caches.match('/offline.html').then((hit) => {
+    if (hit) return hit
+    return new Response(OFFLINE_FALLBACK, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } })
+  })
 }
 
 // Start a network copy and keep the worker alive until it lands: without

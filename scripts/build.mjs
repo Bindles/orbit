@@ -236,6 +236,9 @@ async function stampVersion() {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
   hash.update(await readFile(path.join(root, 'public/favicon.svg')))
+  for (const f of ['offline.html', 'offline.css']) {
+    hash.update(await readFile(path.join(root, 'src/client', f)))
+  }
   if (sprite.html) hash.update(sprite.html)
   // Worker code and the version are part of the build identity too: a
   // worker-only or version-only change must produce a new build hash.
@@ -247,7 +250,7 @@ async function stampVersion() {
 
 async function copyStatic() {
   if (watch) {
-    for (const f of ['styles.css', 'mini.css', 'privacy.css']) {
+    for (const f of ['styles.css', 'mini.css', 'privacy.css', 'offline.css']) {
       await cp(path.join(root, 'src/client', f), path.join(pub, f))
     }
   }
@@ -255,7 +258,7 @@ async function copyStatic() {
     await cp(path.join(root, 'src/client', f), path.join(pub, f))
   }
   const version = await stampVersion()
-  for (const f of ['index.html', 'mini.html', 'sw.js']) {
+  for (const f of ['index.html', 'mini.html', 'offline.html', 'sw.js']) {
     let text = await readFile(path.join(root, 'src/client', f), 'utf8')
     if (f === 'index.html') text = text.replace('<!--ICONS-->', sprite.html)
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
@@ -295,7 +298,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'mini.css', 'privacy.css'].map((f) =>
+    ['styles.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -378,7 +381,7 @@ async function appBuild() {
   await workerBuild(version)
 
   const sizes = []
-  for (const f of ['app.js', 'mini.js', 'styles.css', 'mini.css', 'index.html']) {
+  for (const f of ['app.js', 'mini.js', 'styles.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
     const buf = await readFile(path.join(pub, f))
     sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
   }
