@@ -1,5 +1,7 @@
 # Orbit privacy note
 
+Orbit is a private device manager for family and friends. The scope and rules live in `docs/SPEC.md`.
+
 Orbit is a private circle, not an encrypted vault. This plain-language note explains what Orbit stores, who can read it and how to get or delete it. It matches version 0.9.0 (24 December 2026). Update it together with the code; the `/privacy` page and the Settings sheet are built from this file.
 
 ## What Orbit stores

@@ -1,6 +1,6 @@
 # Orbit security and privacy note
 
-This note is a short companion to `docs/PRIVACY.md`. It records what the 24 December 2026 security and privacy passes found, what they fixed and what stays open.
+The living spec is [docs/SPEC.md](SPEC.md). This note is a short companion to `docs/PRIVACY.md` and records the 24 December 2026 security and privacy passes. It records what the 24 December 2026 security and privacy passes found, what they fixed and what stays open.
 
 ## What is stored, and where
 

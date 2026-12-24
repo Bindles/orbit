@@ -1,90 +1,61 @@
 # Orbit status for Nick — 24 December 2026
 
-Local build `d7f0538a65` (version `0.9.0`) on branch `main`. Nothing was
-pushed or deployed. Preview stays on `8b55878a5b`; production on `b636be1c3a`.
+The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
+Orbit is and where it goes. This file only says where the work stands right now.
 
-## Done on M5
+Current build `32a06ac0f2` (version `0.9.0`), branch `main`, committed and pushed
+to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
-- Android feel (T15–T19) is done locally: home screen icon and splash, bottom
-  bar, safe areas, back and refresh buttons, 44 px targets, no grey tap flash,
-  offline shell, notification switch, share target and update line.
-- M5.1–M5.3 are done locally: capped transcript and jump-to-latest pill; slow
-  links keep drafts and retry safely; reconnect, read receipt and upload
-  failures behave.
-- Phone acceptance is not done. It waits on the preview deploy.
+- Production (live): https://orbit-1e0esj.freebuff.site/
+- Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-## Done on M6
+Both environments are published and run build `32a06ac0f2`.
 
-- Spec in `docs/M6_SPEC.md`. T22 share target fields and edge cases; T23
-  **New message** and **Moments** shortcuts plus unread badge; T24 back
-  button and overscroll; T25 cached offline page and cold start; T26 rewritten
-  `docs/PHONE_TEST.md` and `docs/DEPLOY.md`; T20 decision paper (keep the web
-  app if the phone run passes; fallback triggers named).
-- Extra local passes: security and privacy limits; real leave and Delete my
-  data; accessibility labels, targets, contrast and focus; keyboard path to
-  the message action menu with focus back on the message row; privacy choices
-  for tone assist and push previews (both off by default, each asks before
-  turning on; push previews carry no message text unless agreed); trim pass
-  with no new features (shared error-toast helper, shorter UI copy, unused
-  CSS variables removed; worker/client boundary and debug scan clean).
+## Done
+
+- Milestones M1 to M6 are built, tested and in the repo.
+- M6: browser end-to-end tests (11 flows green in Chromium, Firefox and WebKit),
+  cold launch speed work, and a trim pass.
+- Live site copy updated to the new spec wording (private device manager for
+  family and friends: chat, locate, initiate, checkup).
+- Docs sync: `docs/SPEC.md`, README, STATUS, PERF, DEPLOY, PHONE_TEST, SECURITY,
+  PRIVACY and the older milestone papers now point at `docs/SPEC.md`.
 
 ## Numbers on this build
 
-- App gzip: **48,970 B** / 51,200 B (2,230 B under the 50 KiB cap). Proof
-  needs a 1,536 B margin, so 694 B spare (up 675 B from 19 B). Client total
-  73.9 kB; Worker 29.8 kB.
-- Cold start: **127 ms** in the 50-room audit (fresh open, shell cached, no
-  snapshot). Earlier normal-room cold start: 58.6 ms median.
-- Cached open: **32 ms** in the 50-room audit. Earlier normal-room cached
-  open: 26–28 ms.
-- Perf at 50 rooms (one room with 500 messages): 12 older pages in 278 ms;
-  180 scroll frames, 0 slow, worst 16.8 ms; at most 11 rows mounted; JS heap
-  2.1 MB; snapshot 12.3 kB (40 messages).
-- Checks pass: 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2,
-  M5.3 5/5, M6 15/15; proof 6/6; trim browser check 8/8; earlier keyboard
-  menu browser check 7/7; privacy choice browser check 12/12.
-
-## Committed locally
-
-- Trim pass for build `d7f0538a65`: shared error-toast helper, shorter UI copy,
-  unused CSS variables removed; docs updated.
-- `157cb20` privacy choices for tone assist and push previews; docs.
-- `2db6dbf` keyboard message menu and focus return; copy trims; docs.
-- `b944747` accessibility pass. `4f19aaa` real leave and Delete my data.
-- `cda1d0b` security and privacy limits. `e5e455b` T20 paper and perf audit.
-
-Earlier M5/M6 commits are in `git log`. This status file is the next commit.
+- App gzip: **49,237 B / 51,200 B** (1,963 B under the cap). Proof needs a
+  1,536 B margin, so 427 B spare.
+- Client total **74.2 kB gzip**; Worker **29.8 kB gzip**.
+- Cold launch on the phone profile (`docs/PERF.md`): first paint 132 ms; first
+  room open 357.2 ms; usable room 357.5 ms; send and see 62.8 ms; back to the
+  list 23.6 ms.
+- Checks: typecheck and build pass; 19 migration, 209 feature, 153 smoke, M5.1
+  8/8, M5.2 2/2, M5.3 5/5, M6 15/15; proof 6/6; e2e 11/11 flows in Chromium,
+  Firefox and WebKit.
 
 ## Waits on you
 
-1. **Preview deploy** (preview only; never production). Approve this single
-   Freebuff Sites action:
-
-   `sites deploy — siteId 5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62, environment preview, manifestPath deploy.json, new requestId`
-
-   First check preview secrets `VAPID_JWK` and `APP_SECRET` are set. Then run
-   the three checks in `docs/DEPLOY.md` and confirm build `d7f0538a65`.
-2. **Phone run**: follow `docs/PHONE_TEST.md` on your Android phone in Chrome.
-   Send back the results and build hash. Then decide T20: keep the web app or
-   start the native fallback with the failed trigger named.
+1. **"Initiate" scope still needs your word.** Candidate meanings are in
+   `docs/SPEC.md` section 8. Default until you decide: ring my own device plus
+   send a ping to a member.
+2. **Phone test**: follow `docs/PHONE_TEST.md` on your phone (Android or iPhone)
+   and send back the results and the build hash (`32a06ac0f2`).
+3. The other open questions in `docs/SPEC.md` section 13 (admin, location
+   visibility, color schemes, M6 done gate, quiet hours) each have a default,
+   so work can start without them.
 
 ## Open and known limits
 
-- Preview has not got this build yet; nothing is checked on your phone.
-- Phone checks for share target, launcher shortcuts and badge are pending.
 - The server can read messages and media; there is no end-to-end encryption.
-- Offline is read-only in M5/M6: Send is off and no queued send exists yet.
+- Offline is read-only: Send is off and no queued send exists yet.
 - No native Android app or Play Store app; Windows shell is preview only.
-- No remote or CI yet. Open release-gate cards include R1 tag tidy-up, R4
-  operations note, R5 backup and restore drill, V4 security review, V5
-  release candidate. Backup and restore are not drilled yet.
-- Proof margin has 694 B spare: the next app change needs matching trims or a
+- Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
+- Proof margin has 427 B spare: the next app change needs matching trims or a
   budget decision.
 
-## Next three cards, in order
+## Next
 
-1. **T20 — Native fallback decision**: record the phone result and choose keep
-   web app or start the native fallback.
-2. **R4 — Operations note**: fill owner names and secret rotation steps.
-3. **R5 — Backup and restore drill**: export D1, restore on preview, decide
-   where media copies live, and write the data-loss and restore targets.
+- M7 (native feel and administration) is not started. Gates are in
+  `docs/SPEC.md` section 7.
+- Next cards: finish the phone test, get Nick's "initiate" answer, then start
+  M7 in small cards.

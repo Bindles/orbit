@@ -1,6 +1,8 @@
 # Orbit phone run sheet — under 5 minutes
 
-Use the Orbit preview link in Chrome on one Android phone. Do each step once.
+The living spec is [docs/SPEC.md](SPEC.md). This run sheet is current.
+
+Use the Orbit link in Chrome on one phone (Android in Chrome, or iPhone in Safari). Do each step once.
 Tick **Pass** or **Fail** for every step. If a step fails, add one short note.
 
 ## Results

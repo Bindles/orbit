@@ -1,5 +1,7 @@
 # Orbit release checklist
 
+> History. This checklist records earlier release passes and is kept for record. The living spec is [docs/SPEC.md](SPEC.md), and the current deploy runbook is [docs/DEPLOY.md](DEPLOY.md).
+
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 

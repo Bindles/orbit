@@ -1,27 +1,39 @@
 # Orbit
 
-A private circle for up to six people. Presence, messages, voice notes, photos,
-one-tap signals, a shared calendar, sparks and little games, phone numbers with
-one-tap calling, one personal sign-in key, a toggleable "where are you",
-push notifications, member removal with reserved seats and one-time invite-back
-links — installable on iPhone, Android, Windows and the browser.
+Orbit is a private device manager for family and friends: chat, locate, initiate and checkup.
 
-See [ROADMAP.md](ROADMAP.md) for the path to 1.0, [BOARD.md](BOARD.md) for the
-kanban view of roadmap cards (`bun run board`), and [CHANGELOG.md](CHANGELOG.md)
-for what changed in each version. The current version is 0.9.0. The privacy note
-is in [docs/PRIVACY.md](docs/PRIVACY.md) and at `/privacy`.
+- **Live:** https://orbit-1e0esj.freebuff.site/ (preview: https://orbit-1e0esj-preview.freebuff.site/)
+- **Living spec (single source of truth):** [docs/SPEC.md](docs/SPEC.md)
+- **Current state:** [docs/STATUS.md](docs/STATUS.md)
+- **Speed and memory numbers:** [docs/PERF.md](docs/PERF.md)
+- **Privacy note:** [docs/PRIVACY.md](docs/PRIVACY.md) and `/privacy`
+
+Run it: `bun install && bun run local` (then open http://127.0.0.1:8787).
+Test it: `bun run check`, `bun run test:proof`, `bun run test:e2e`. Details are
+in [Run it locally](#run-it-locally) and [Checks](#checks) below.
+
+Orbit is a private circle for up to six people: presence, messages, voice notes,
+photos, one-tap signals, a shared calendar, sparks and little games, phone
+numbers with one-tap calling, one personal sign-in key, a toggleable "where are
+you", push notifications, member removal with reserved seats and one-time
+invite-back links — installable on iPhone, Android, Windows and the browser.
+
+Roadmap history is in [ROADMAP.md](ROADMAP.md) and the kanban view in
+[BOARD.md](BOARD.md) (`bun run board`); [CHANGELOG.md](CHANGELOG.md) is the
+history of user-visible changes. The current version is 0.9.0. The target
+version and milestones come from [docs/SPEC.md](docs/SPEC.md).
 
 There are two home-screen surfaces: **Orbit**, the full room, and **Orbit Now**,
 a one-screen widget with the last lines, presence, six signals and a quick
 reply. Orbit Now installs as its own icon from the full app's install sheet and
 uses the same circle. Opening it from the installed full app hands its session
-across in the URL fragment, and the mini stores an HttpOnly companion cookie;
+across with a same-origin postMessage handshake, and the mini stores an HttpOnly companion cookie;
 iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client (~49.2 kB gzip
-app bundle, ~70.4 kB for the whole shell), one Cloudflare Worker (26.6 kB gzip,
+app bundle, ~74.2 kB for the whole shell), one Cloudflare Worker (29.8 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows. The build fails if the app
 passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
@@ -78,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 320 checks
+bun run check              # typecheck, build, server, reset, 411 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -91,7 +103,7 @@ with `bun run local`:
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 12 schema-migration checks (no server needed)
-bun run test               # migrations + 308 checks against the local server
+bun run test               # migrations + 392 checks against the local server
 bun run test:e2e           # build, server, reset, 11 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
@@ -102,21 +114,21 @@ bun run board check        # cards match ROADMAP.md (id, priority, size, done-wh
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
-to `main` and on pull requests. It has not run there yet: this repository has
-no remote.
+to `main` and on pull requests. The repository is at
+https://github.com/Bindles/orbit (branch `main`).
 
 The migration suite uses in-memory SQLite copies; the other suites create real
 circles over HTTP and assert on the responses, then leave them in the local
 database.
 
-- `test/migrations.mjs` — 12 checks on in-memory SQLite copies: an old schema
+- `test/migrations.mjs` — 19 checks on in-memory SQLite copies: an old schema
   upgrades to version 1, the fixed v0.9.0 schema without a version table is
   adopted once, `schema_migrations` records version, name and applied time, an
   active legacy token gets a session row while a signed-out legacy token stays
   invalid, a rerun is a no-op, a lost version record is re-adopted safely, a
   recorded newer version stops older code, concurrent first boots record one
   row, and a fresh database has every table, column and index.
-- `test/features.mjs` — 160 checks: states, places and TTL,
+- `test/features.mjs` — 209 checks: states, places and TTL,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
@@ -130,7 +142,7 @@ database.
   in the local D1 file by a test helper), react meta normalization, react
   rate-limit atomicity and ordering, last-leave cleanup of reserved seats and
   links, and a `429` check for every mutating route.
-- `test/smoke.mjs` — 148 checks: strict CSP and baseline security headers on
+- `test/smoke.mjs` — 153 checks: strict CSP and baseline security headers on
   the shell, mini, bundles, manifest, static privacy page and its CSS, signed
   media and API; HSTS on HTTPS; a `/privacy` page with no scripts that shares
   its text with the app bundle; the privacy helper follows the preview host's
@@ -150,6 +162,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
+The M5.1, M5.2, M5.3 and M6 unit suites add 8, 2, 5 and 15 checks (30 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 

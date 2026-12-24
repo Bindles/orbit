@@ -1,0 +1,147 @@
+# Orbit spec
+
+Living document. This is the single source of truth for what Orbit is and where it is going.
+Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
+
+Last updated: 2026-12-24 by buffy-legion (Stephen) from Nick's answers; numbers filled from this build.
+
+## 1. What Orbit is
+
+Orbit is a private device manager for family and friends. It helps a small trusted group chat, see where each other is, start things on each other's devices, and check that everyone's device is ok.
+
+Core jobs, plain words:
+- Chat: private group and direct messages between members.
+- Locate: see where a family member's device is, with consent.
+- Initiate: start something on or with a device. Scope needs Nick's word (see open questions).
+- Checkup: see device health at a glance, for example battery, storage, connection, app version, last seen.
+- And more: small tools that fit the same family/friends device manager idea.
+
+## 2. Who it is for
+
+Nick, his girlfriend, and her family. A small closed circle of real people who trust each other. Invite only. No public sign up, no ads, no third party tracking.
+
+## 3. Product shape
+
+- An installed web app (PWA). No APK, no app store, no signing fees.
+- It must feel native on a phone: fast, smooth, no browser chrome, works offline where it can.
+- Platform target: Android first, and now iPhone as well (Nick can run the iPhone test).
+
+## 4. Goals
+
+1. Speed and memory: launch fast, navigate fast, stay small in memory. This is always on.
+2. Native feel: gestures, transitions, toasts, sheets and feedback that feel like a real Android app.
+3. Better toasts: clear, short, never blocking, always visible above the keyboard.
+4. Great notification system: reliable push, clear grouping, per room controls, quiet hours, and a good reason for every notification.
+5. Admin dashboard: Nick as admin can change things for the circle from the app, starting with color schemes.
+6. Trust and privacy: location and device data only for members who agreed, easy to see and easy to stop.
+
+## 5. Non goals
+
+- No APK and no app store release.
+- No public social network. No follower counts, no discovery feed.
+- No ads and no selling data.
+- No background tracking without clear consent.
+
+## 6. Current state (2026-12-24)
+
+- Milestones M1 to M6 are built, committed and pushed to GitHub `Bindles/orbit` (branch `main`).
+- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit), cold launch performance work, and a trim pass.
+- Preview and production both run build `32a06ac0f2` (version `0.9.0`).
+  Live: https://orbit-1e0esj.freebuff.site/ . Preview: https://orbit-1e0esj-preview.freebuff.site/ .
+- The phone test on iPhone is ready for Nick to run now (see `docs/PHONE_TEST.md`).
+- The one open scope question is the meaning of "initiate": it still needs Nick's word (see sections 8 and 13).
+
+Measured on build `32a06ac0f2`:
+- App bundle: **49,237 B gzip / 51,200 B cap** (1,963 B under; proof floor is 1,536 B under, so 427 B spare). Client total **74.2 kB gzip**; Worker **29.8 kB gzip**.
+- Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`): first paint **132 ms**; first room open **357.2 ms**; usable room **357.5 ms**; send and see the message **62.8 ms**; back to the list **23.6 ms**.
+- Checks: typecheck and build pass; **19** migration, **209** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5** and M6 **15/15** unit checks; proof **6/6**; e2e **11/11** flows in Chromium, Firefox and WebKit.
+
+## 7. Next milestone (M7): native feel and administration
+
+Goal: make Orbit feel like a native app for the family circle, and give Nick an admin dashboard.
+
+Acceptance gates:
+- Native feel bar: no layout jumps on launch, smooth scrolling in rooms with long history, working back gesture through sheets, and a pass by Nick on a real phone (Android or iPhone).
+- Toasts: one style for all toasts, short text, never covering the composer, never stacked more than two.
+- Notifications: push arrive on a locked phone, tapping one opens the right room, per room mute and quiet hours work.
+- Admin dashboard: Nick can open it, change the color scheme for the circle, and see each member's device checkup card. Changes apply without reinstalling.
+- Speed and memory: measured before and after with the same command, with numbers in docs/PERF.md. App gzip stays under the budget (currently 51,200 B cap). Memory measured on a phone profile and reported.
+- Privacy: location and device checkup data needs member consent, and a member can turn each off.
+- All existing tests and the three browser e2e runs stay green.
+
+## 8. Feature scope
+
+### Chat
+Already built. Keep fast and reliable. Rooms, direct messages, edit, react, moments, links.
+
+### Locate
+- A member turns location sharing on for the circle, or for chosen people.
+- The circle can see the last known location on a map or list with the time it was last updated.
+- Location sharing can be turned off at any time, and the app shows clearly when it is on.
+- No historical location trails unless Nick later asks for them.
+
+### Initiate
+Needs Nick's word. Candidate meanings to decide between:
+- Ring my device (it makes a loud sound, even if muted).
+- Start a call or voice message to a member.
+- Send a ping or quick alert to a member's phone.
+- Open something on another device (for example a link or a reminder).
+
+Default until Nick decides: ring my own device plus send a ping to a member. Nothing runs on someone else's device without them accepting.
+
+### Checkup
+- Each member has a device card: battery level, charging, storage free, connection type, app version, last seen time, notification permission.
+- The card reflects what the web app can read. Anything a PWA cannot read on Android or iOS stays out of scope, and the spec says so instead of guessing.
+- Admin sees all cards. Each member sees their own.
+
+### Admin dashboard
+- One screen for Nick (the admin) inside the app, behind a clear admin role.
+- First setting: color scheme for the circle, with a few presets and maybe custom colors.
+- Later settings, only when Nick asks: member list with remove and invite, notification defaults, quiet hours, app name or icon variant, feature switches.
+- Every change is logged in a short decisions log in this spec.
+
+## 9. Speed and memory
+
+- Speed is the top goal for every milestone.
+- Measure before and after on a phone profile with the same command. Record the numbers in docs/PERF.md.
+- Memory is tracked the same way once a measure exists, and every milestone reports it.
+- Bundle budget: gzip cap 51,200 B. Do not raise it without Nick's yes.
+
+## 10. Privacy and data rules
+
+- Invite only. The circle is Nick, his girlfriend, and her family.
+- Location and device data belong to the member. They decide who sees it and can stop it at any time.
+- Data lives in the Orbit backend (Cloudflare Worker and D1) as already built. No third party analytics or ad SDKs.
+- Smallest data that does the job. Say plainly in the app what is collected and why.
+- Security and privacy docs stay as linked detail: SECURITY.md and PRIVACY.md.
+
+## 11. Doc map
+
+- docs/SPEC.md: this file. Single source of truth.
+- docs/STATUS.md: where the work stands right now, pointing here.
+- docs/PERF.md: speed and memory numbers, method and history.
+- docs/DEPLOY.md: preview and production deploy steps.
+- docs/PHONE_TEST.md: the phone test script.
+- docs/SECURITY.md, docs/PRIVACY.md: security and privacy detail.
+- Older milestone specs (for example M6_SPEC.md) are history and link to this file.
+- README.md: one-line summary, how to run, how to test, live URL.
+
+## 12. Decisions log
+
+- 2026-12-24: Orbit is a device manager for family and friends (Nick, his girlfriend, her family). Not a general group chat app. (Nick)
+- 2026-12-24: No APK. Installed web app that must feel native. (Nick)
+- 2026-12-24: Next milestone goal: native feel, better toasts, great notifications, admin dashboard, speed and memory. (Nick)
+- 2026-12-24: Speed is the top goal. (Nick)
+- 2026-12-24: Full sync: this spec becomes the living source of truth in docs/SPEC.md, the repo is pushed to GitHub, and the site is published to preview and production. (Nick)
+- Pending: scope of "initiate". (Nick to decide)
+
+## 13. Open questions for Nick
+
+Each has a default, so work can start once the spec is in the repo.
+
+1. What does "initiate" mean in scope? Default: ring my own device plus send a ping to a member.
+2. Who is the admin? Default: Nick. Can another member be admin too? Default: no, admin can grant later.
+3. Can members see each other's location always, or only when both agree? Default: each member chooses who can see them.
+4. Color schemes: presets only for the whole circle, or can each member pick their own? Default: circle setting with presets, each member can override on their own phone.
+5. Should M6 count as done only after the preview deploy and the iPhone test pass? Default: yes, phone test now, deploy when Nick says yes.
+6. Quiet hours default: always notify, or quiet 10pm to 7am? Default: quiet hours off until a member turns them on.

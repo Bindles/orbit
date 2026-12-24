@@ -1,9 +1,9 @@
 # Orbit operations note
 
-Status: 24 December 2026, version 0.9.0, local build `e6e247a0b7` (not
-deployed; preview runs `8b55878a5b`; not committed; production runs
-`b636be1c3a`). M4 device sessions are in the local build. Private. This file
-holds names and locations, never secret values.
+The living spec is [docs/SPEC.md](SPEC.md). Build records below are history
+unless dated 24 December 2026. Current live state: preview and production both
+run build `32a06ac0f2` (version `0.9.0`); repository is `Bindles/orbit` on
+GitHub. Private. This file holds names and locations, never secret values.
 
 ## Site
 
@@ -169,8 +169,7 @@ remaining clients reconnect to the new room.
   every ROADMAP item has one card in `BOARD.md` and that each card matches
   ROADMAP.md on priority, size and done-when.
 - `.github/workflows/check.yml` runs `bun run check` on pushes to `main` and on
-  pull requests. It has not run on GitHub yet because this repository has no
-  remote.
+  pull requests in `Bindles/orbit` on GitHub.
 
 ## Security headers, privacy and data requests
 

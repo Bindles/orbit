@@ -1,5 +1,7 @@
 # Orbit M6 spec — Native feel after M5
 
+> History. This was the M6 planning spec and is kept for record. The living spec is [docs/SPEC.md](SPEC.md).
+
 Status: 24 December 2026. Paper only. This file changes no app code and adds no
 route, table or permission. It follows M5 on local build `1444ffb66c`.
 

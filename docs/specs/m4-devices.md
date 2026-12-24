@@ -1,5 +1,7 @@
 # M4 device control spec (Orbit 1.1)
 
+> History. The living spec is [docs/SPEC.md](../SPEC.md).
+
 Status: 24 December 2026. Planned after 1.0. Cards T11–T14 in
 [ROADMAP.md](../../ROADMAP.md), tracked in [BOARD.md](../../BOARD.md).
 

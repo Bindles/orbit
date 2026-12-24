@@ -1,5 +1,7 @@
 # T20 decision — stay with the installed web app or add a native wrapper?
 
+> History. This decision paper is kept for record. The living spec is [docs/SPEC.md](SPEC.md).
+
 **Question:** Should Orbit stay as the installed web app (PWA/WebAPK), or add a thin Android wrapper around the same web app?
 
 Status: 24 December 2026. Decision paper for Nick after the phone run in `docs/PHONE_TEST.md`. This is the build the phone run records; the build hash is the one written at the top of the run sheet. Recommendation only until Nick records the phone result.

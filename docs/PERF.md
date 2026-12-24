@@ -1,5 +1,6 @@
 # Orbit launch and navigation speed
 
+Speed and memory numbers and method. Scope and rules live in [docs/SPEC.md](SPEC.md).
 Measured locally on the production build on 2026-12-24.
 
 ## Command

@@ -1,7 +1,7 @@
 # Changelog
 
-User-visible changes to Orbit. Version 1.0.0 is the release target and is not
-shipped yet.
+History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
+current version is 0.9.0.
 
 ## [1.3.4] — 2026-12-24
 

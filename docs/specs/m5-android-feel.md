@@ -1,5 +1,7 @@
 # M5 Android feel spec (Orbit 1.2)
 
+> History. The living spec is [docs/SPEC.md](../SPEC.md).
+
 Status: 24 December 2026. Planned after 1.0. Cards T15–T19 in
 [ROADMAP.md](../../ROADMAP.md), tracked in [BOARD.md](../../BOARD.md). T15–T19
 done in local build `f7a60f52c9` (T15 `08e9daa660`, T16 `8a73549331`, T17
