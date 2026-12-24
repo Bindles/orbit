@@ -3,7 +3,7 @@
   "version": "0.9.0",
   "private": true,
   "type": "module",
-  "description": "Orbit — a private circle for up to six people, always one tap away.",
+  "description": "Orbit — a private device manager for family and friends: chat, locate, initiate and checkup.",
   "scripts": {
     "build": "bun run scripts/build.mjs",
     "watch": "bun run scripts/build.mjs --watch",

@@ -2071,7 +2071,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'lede' },
-        'Six people. Signals, notes, plans.',
+        'Chat, locate, initiate and checkup. Private.',
       ),
       seg,
       form,
