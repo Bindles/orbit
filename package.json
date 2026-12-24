@@ -20,6 +20,7 @@
     "test:m6": "bun run test/m6.mjs",
     "test:migrations": "bun run test/migrations.mjs",
     "test:proof": "bun run test/proof.mjs",
+    "perf:audit": "bun run scripts/perf-audit.mjs",
     "test:reset": "wrangler d1 execute orbit-local --local --config dev/app.wrangler.jsonc --command \"DELETE FROM attempts\""
   },
   "devDependencies": {
