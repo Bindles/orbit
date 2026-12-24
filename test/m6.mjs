@@ -1,7 +1,7 @@
 // M6 unit checks: back sheet order, top-of-list overscroll containment, the
 // cached offline page, share target fields and edge cases, shortcuts and badge.
 import { readFileSync } from 'node:fs'
-import { overlayBack, shareFields } from '../src/client/reliability.ts'
+import { badgePlan, overlayBack, shareFields } from '../src/client/reliability.ts'
 
 const checks = []
 const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, detail })
@@ -226,6 +226,47 @@ check(
     titleOnlyFields.body === 'Only a title' &&
     titleOnlyFields.source === '',
   `body "${noTextFields.body}"`,
+)
+
+// T23: shortcuts open the right screen only after a fresh session boot.
+const newMessageShortcut = (manifest.shortcuts || []).find((s) => s.name === 'New message')
+const momentsShortcut = (manifest.shortcuts || []).find((s) => s.name === 'Moments')
+const freshLaunchCalls = (squashedApp.match(/if \(fresh\) scheduleLaunch\(\)/g) || []).length
+const homeStart = appSource.indexOf('function renderHome()')
+const launchStart = appSource.indexOf('function scheduleLaunch()')
+const homeBody = appSource.slice(homeStart, launchStart)
+const launchBody = appSource.slice(launchStart, launchStart + 2800)
+check(
+  'New message and Moments shortcuts open after the session is ready',
+  newMessageShortcut?.url === '/?reply=1' &&
+    momentsShortcut?.url === '/?view=moments' &&
+    freshLaunchCalls >= 2 &&
+    !homeBody.includes('scheduleLaunch()') &&
+    !homeBody.includes('openMoments()') &&
+    launchBody.includes("else if (launchView === 'moments') setTimeout(() => { if (!sheetParts) openMoments() }, 320)") &&
+    launchBody.includes('else if (reply)') &&
+    launchBody.includes('textareaEl.focus({ preventScroll: true })') &&
+    launchBody.includes("consumeLaunchParams(['view', 'invite', 'reply', 'where', 'a'])"),
+  `${newMessageShortcut?.url || 'missing'}, ${momentsShortcut?.url || 'missing'}, ${freshLaunchCalls} fresh-boot launches`,
+)
+
+// T23: badge shows the unread count and clears when the room is read.
+const badgeUi =
+  squashedApp.includes('badgePlan(S.unread)') &&
+  squashedApp.includes('nav.setAppBadge?.(n)') &&
+  squashedApp.includes('nav.clearAppBadge?.()') &&
+  squashedApp.includes('if (away) { S.unread++ updateBadge() }') &&
+  squashedApp.includes('if (S.unread) { S.unread = 0 updateBadge() }') &&
+  squashedApp.includes('S.unread = 0 S.awayNew = 0 updateBadge()')
+check(
+  'badge shows the unread count and clears when the room is read',
+  badgePlan(3).count === 3 &&
+    badgePlan(3).title === '(3) Orbit' &&
+    badgePlan(0).count === 0 &&
+    badgePlan(0).title === 'Orbit' &&
+    badgePlan(-2).title === 'Orbit' &&
+    badgeUi,
+  'count title, setAppBadge, clearAppBadge and read clears present',
 )
 
 let failed = 0

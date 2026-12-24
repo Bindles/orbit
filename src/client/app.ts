@@ -4,7 +4,7 @@ import { THUMB_WIDTHS, thumbUrl } from '../thumb-sizes'
 import { TOKEN_KEY, isWidgetInstalled, platformKind, widgetUrl } from './widget'
 import { keyNudgeDue } from './key-nudge'
 import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
-import { clearPlan, faultView, overlayBack, selfCheckLines, shareFields, snapshotFits } from './reliability'
+import { badgePlan, clearPlan, faultView, overlayBack, selfCheckLines, shareFields, snapshotFits } from './reliability'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -1567,9 +1567,11 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   if (!hydrated) {
     hydrated = true
     renderHome()
+    if (fresh) scheduleLaunch()
     performance.mark?.('orbit:painted')
     startLive()
   } else {
+    if (fresh) scheduleLaunch()
     if (changed) rebuildStream()
     refreshOrbit()
     refreshCards()
@@ -2490,12 +2492,30 @@ function renderHome() {
   // right after the stream measured itself; the 30 ms timer below does it
   // after paint instead.
 
-  // Home-screen shortcuts launch straight into a sheet. Wait for the first
-  // layout so the sheet is not fighting the boot transition for focus.
+  setTimeout(() => {
+    // Fonts and the first layout can change the row heights measured at paint.
+    measureStreamNodes(true)
+    scrollToBottom(false)
+    updateScrollRail()
+  }, 30)
+}
+
+// Home-screen shortcuts wait for a fresh server boot, so a stale snapshot can
+// never open a screen before the session is ready. One-shot; URL is cleaned.
+let launchDone = false
+function scheduleLaunch() {
+  if (launchDone) return
   const launch = new URLSearchParams(location.search)
   const launchView = launch.get('view')
   const launchShare = launch.get('share')
-  if (launch.get('share_error') === '1') {
+  const shareError = launch.get('share_error') === '1'
+  const reply = launch.get('reply') === '1'
+  const where = launch.get('where') === '1'
+  const signal = launch.get('a') === 'signal'
+  const view = launchView === 'people' || launchView === 'moments' || launchView === 'play'
+  if (!launchShare && !view && !reply && !where && !signal && !shareError) return
+  launchDone = true
+  if (shareError) {
     setTimeout(() => {
       toast('That share could not be read. Try sharing it again.', 3400)
       const url = new URL(location.href)
@@ -2503,37 +2523,29 @@ function renderHome() {
       history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
     }, 500)
   }
+  // Wait for the first layout so a sheet does not fight the boot transition.
   if (launchShare) setTimeout(() => { if (!sheetParts) void openShared(launchShare) }, 320)
   else if (launchView === 'people') setTimeout(() => { if (!sheetParts) openPeople(launch.get('invite') === '1') }, 320)
   else if (launchView === 'moments') setTimeout(() => { if (!sheetParts) openMoments() }, 320)
   else if (launchView === 'play') setTimeout(() => { if (!sheetParts) openPlay() }, 320)
-  else if (launch.get('reply') === '1') {
+  else if (reply) {
     setTimeout(() => {
       if (sheetParts) return
       scrollToBottom(false)
       textareaEl.focus({ preventScroll: true })
     }, 380)
   }
-
-  if (launch.get('where') === '1') {
+  if (where && whereEl) {
     whereEl.classList.add('glow')
     setTimeout(() => {
       if (whereEl) whereEl.classList.remove('glow')
     }, 2600)
   }
-
-  setTimeout(() => {
-    // Fonts and the first layout can change the row heights measured at paint.
-    measureStreamNodes(true)
-    scrollToBottom(false)
-    updateScrollRail()
-  }, 30)
-
-  if (launch.get('a') === 'signal') {
-    tileRow.classList.add('flash')
-    setTimeout(() => tileRow.classList.remove('flash'), 1600)
+  if (signal) {
+    const tileRow = document.querySelector('.counter-row')
+    tileRow?.classList.add('flash')
+    setTimeout(() => tileRow?.classList.remove('flash'), 1600)
   }
-
   // Don't leave a shortcut command in the address bar: a reload after closing
   // the sheet should open the ordinary room, not replay the launch.
   consumeLaunchParams(['view', 'invite', 'reply', 'where', 'a'])
@@ -8380,22 +8392,13 @@ function updateJumpLatest() {
 }
 
 function updateBadge() {
-  const n = S.unread
+  const { count: n, title } = badgePlan(S.unread)
+  document.title = title
   const nav = navigator as any
-  if (n > 0) {
-    document.title = `(${n}) Orbit`
-    try {
-      Promise.resolve(nav.setAppBadge?.(n)).catch(() => undefined)
-    } catch {
-      /* the Badging API is optional */
-    }
-  } else {
-    document.title = 'Orbit'
-    try {
-      Promise.resolve(nav.clearAppBadge?.()).catch(() => undefined)
-    } catch {
-      /* the Badging API is optional */
-    }
+  try {
+    Promise.resolve(n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.()).catch(() => undefined)
+  } catch {
+    /* the Badging API is optional */
   }
 }
 

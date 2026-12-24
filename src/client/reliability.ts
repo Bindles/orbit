@@ -93,3 +93,8 @@ export function shareFields(meta: { title?: string; text?: string; url?: string 
   return { body, source: title && title !== body ? title : '' }
 }
 
+// One place for the title and app badge rule; the app does the DOM call.
+export function badgePlan(unread: number): { count: number; title: string } {
+  const count = Number.isFinite(unread) && unread > 0 ? Math.floor(unread) : 0
+  return { count, title: count ? `(${count}) Orbit` : 'Orbit' }
+}

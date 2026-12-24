@@ -33,9 +33,10 @@
   ],
   "shortcuts": [
     {
-      "name": "Send a signal",
-      "short_name": "Signal",
-      "url": "/?a=signal",
+      "name": "New message",
+      "short_name": "Message",
+      "description": "Open the room and write",
+      "url": "/?reply=1",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     },
     {
