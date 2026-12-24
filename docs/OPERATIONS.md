@@ -1,7 +1,9 @@
 # Orbit operations note
 
-Status: 18 December 2026, version 0.9.0. Private. This file holds names and
-locations, never secret values.
+Status: 24 December 2026, version 0.9.0, local build `e6e247a0b7` (not
+deployed; preview runs `8b55878a5b`; not committed; production runs
+`b636be1c3a`). M4 device sessions are in the local build. Private. This file
+holds names and locations, never secret values.
 
 ## Site
 
@@ -18,8 +20,8 @@ locations, never secret values.
 
 | Binding | Kind | Holds |
 | --- | --- | --- |
-| `DB` | D1 database | Circles, members, sessions, messages, moments, push subscriptions, rate-limit counters |
-| `FILES` | R2 bucket | Media originals `m/<circleId>/…` and thumbnails `t/v1/…` |
+| `DB` | D1 database | Circles, members, sessions (public id, device label, client kind, last seen), messages, moments, push subscriptions (linked to their session), rate-limit counters |
+| `FILES` | R2 bucket | Media originals `m/<circleId>/…` and thumbnails `t/v2/…` |
 | `REALTIME` | Durable Object namespace | Live socket hub (managed realtime) |
 | `ASSETS` | Static assets | App shell, Orbit Now mini, icons and iOS launch images |
 
@@ -76,12 +78,79 @@ After 30 days the member row is purged on the next boot, join or expired link
 use. Expired links return 404. Rate limits: remove 10/hour, invite-back link
 20/hour and release 20/hour per member; rejoin 20 per 10 minutes per IP.
 
+### Invite links
+
+In People, any member of a circle with a free seat (reserved seats count) can
+make a one-time link or a 24-hour link. Both use a random token stored only as
+a SHA-256 hash and expire after 24 hours. The claim, seat and name checks,
+member row, session and system line commit in one guarded D1 batch, so a
+one-time link stops after its first join and racing joins cannot pass six
+seats. A refused join (full circle or taken name) does not spend a one-time
+link. A link opened as `/?invite=...` joins through `POST /api/join` with
+`{ name, invite }`; if the link is dead, the gate switches to code entry and
+offers **Use the code instead**. A full circle returns `circle_full`. The
+7-character readable code is separate and can still be rotated for in-person
+joins. Invite rows are deleted with the circle, on last-member leave (including
+a raced last-two leave), and (when expired) on the next link creation for that
+circle. Rate limits: invite link creation 12/hour per
+member, readable code rotation 6/hour per member, join 12 per 10 minutes per
+IP. If the platform serves old cached shells, the service worker treats
+`?invite=` like `?rejoin=`: network first, and an upgrade reloads open invite
+windows.
+
 Removal rotates the circle's realtime room to a fresh random name. The removed
 member's open WebSocket and any unused ticket remain in the old room and get no
 new broadcasts; stale tickets cannot reach the new room. Other events look up
-the circle's current room at publish time. The app signs out on the remove
-frame, Orbit Now clears its token/snapshot and stops reconnecting, and
+the circle's current room at publish time. Two removals on the same circle at
+the same time share one removal wave and one room rotation: their frames publish
+to the room clients occupied before the wave, ticket requests wait only while a
+removal is in flight, and a ticket minted while a wave starts is discarded and
+retried, so remaining clients reconnect only to the final room. A removal that
+lands within 50 ms after the wave released joins the same wave without another
+rotation and publishes to both the old and final rooms. A wave older than one
+minute is treated as stalled and expires, so tickets recover. The app signs out
+on the remove frame, Orbit Now clears its token/snapshot and stops reconnecting, and
 remaining clients reconnect to the new room.
+
+## Device sessions (M4)
+
+- Migration step 3, `device sessions`, adds `sessions.id`, `label`, `client`
+  and `last_seen_at`, plus `subs.session_id`, the unique `sessions_id` index
+  and the `subs_session` index. Old rows are backfilled: id
+  `lower(hex(randomblob(11)))` (22 lowercase hex characters), `client` `web`,
+  `last_seen_at` = `created_at`. New ids are 22 base64url characters. Old push
+  subscriptions keep `session_id = NULL`.
+- Auth records `last_seen_at` at most once per hour per session: in the
+  request batch via `waitUntil` where auth is batched, awaited only when stale
+  in `auth()`. No token or token hash is returned by any route or by export.
+- Routes under the session gate: `GET /api/sessions` (own sessions only,
+  current first then newest `lastSeenAt`); `PATCH /api/sessions/:id` (rename,
+  `session-rename:<memberId>`, 30/hour); `DELETE /api/sessions/:id` (sign out
+  one device, `session-end:<memberId>`, 30/hour; deletes that session's
+  `subs` rows, rotates the legacy `members.token_hash` anchor if it matches
+  that session, clears the cookie when the id is the current session);
+  `POST /api/sessions/signout-others` (`session-end-others:<memberId>`,
+  10/hour; keeps the current session, its push rows and the sign-in key hash;
+  returns `{ ok: true, signedOut: n }`). Unknown or other-member ids return
+  404. `PATCH` rejects a label that is empty, over 40 characters or holds
+  control characters or `<>`; session ids must be 22 base64url characters.
+  Export adds `sessions` to `export.json` with the same fields as
+  `GET /api/sessions` and no hashes.
+- The client sends a short fixed-word device label (`iPhone · Safari`,
+  `Android · Chrome`, `Windows · Edge`, `Mac · Safari`, `Orbit Now`, else
+  `This device`) in the body of `/api/circle`, `/api/join`, `/api/signin` and
+  `/api/rejoin`. Settings → **Signed-in devices** lists sessions, renames this
+  device inline, signs out one other device and signs out all other devices,
+  with the no-key guard and a plain error line.
+- Rate-limited calls return before any write. Feature checks cover list shape,
+  no hashes, foreign/unknown 404, rename validation, push-row removal, self
+  delete cookie, export sessions, signout-others and the three `429` checks.
+- Local build `e6e247a0b7` (not committed or deployed): `bun run typecheck`,
+  `bun run build`, 19 migration checks, 174 feature checks and
+  `bun run board check` passed; `test/smoke.mjs` was not touched. Build sizes:
+  app 49.6 kB gzip (es2020 target; 49.8 kB on the earlier es2018 build),
+  client total 70.8 kB and Worker 29.0 kB. The devices sheet was not checked in
+  a browser. Preview stays `8b55878a5b`; production stays `b636be1c3a`.
 
 ## Health and checks
 
@@ -89,12 +158,181 @@ remaining clients reconnect to the new room.
   auth. Use `build` to confirm which build is live.
 - `GET /api/config` and `/api/boot` return the same `version` and `build`.
 - Settings shows version and build in the footer.
-- `bun run check` runs typecheck, build, reset, 110 feature checks and 111 smoke
-  checks. It uses a server already on `127.0.0.1:8787`, or starts one and stops
-  it at the end.
+- `bun run check` runs typecheck, build, reset, then `bun run test`: 12
+  schema-migration checks (no server needed), 160 feature checks and 148 smoke
+  checks (320 total). It uses a server already on `127.0.0.1:8787`, or starts
+  one and stops it at the end. The build also fails if gzip budgets pass (app
+  50 kB, client total 75 kB, Worker 30 kB). Local sizes on `f8cbf423df`: app
+  49.8 kB, client total 71.1 kB, Worker 27.6 kB gzip. Preview `/api/health`
+  reports version `0.9.0` and build `8b55878a5b`.
+- `bun run board` lists roadmap cards by column; `bun run board check` proves
+  every ROADMAP item has one card in `BOARD.md` and that each card matches
+  ROADMAP.md on priority, size and done-when.
 - `.github/workflows/check.yml` runs `bun run check` on pushes to `main` and on
   pull requests. It has not run on GitHub yet because this repository has no
   remote.
+
+## Security headers, privacy and data requests
+
+- Every response carries a content security policy, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: same-origin`, `X-Frame-Options: SAMEORIGIN` and a
+permissions policy. HTTPS responses and static files also send HSTS
+(`max-age=31536000; includeSubDomains`).
+- Locally, existing static files are served by the asset layer before the
+Worker runs. Their headers come from `dist/public/_headers`, generated by
+`bun run build` with the CSP hash of the inline boot style in
+`src/client/index.html`. The Worker sets the same headers from
+`src/security.ts` on `/api/*`, on client-route fallbacks and on static files
+that reach it (the preview host runs the Worker for static files), and serves
+the static privacy page at `/privacy`. `scripts/build.mjs` imports `appCsp()`
+from the same file for `_headers`, so both stay equal. Non-HTML responses get
+`default-src 'none'; frame-ancestors 'self'`, except `/sw.js`, which gets the
+app CSP: a service worker is bound by the CSP of its script response, so
+`default-src 'none'` blocks its own `fetch()` calls and `connect-src 'self'` is
+needed for cache fills. Smoke checks call `secure()` with `/sw.js` directly, as
+the preview host does, and fail if `/sw.js` gets `default-src 'none'`. Do not
+edit `dist/public/_headers` by hand; edit `src/security.ts` and
+`scripts/build.mjs`.
+- The privacy note is written once in `docs/PRIVACY.md`. `bun run build` turns
+it into `dist/public/privacy.html` and `dist/public/privacy.css` (static, no
+script, served at `/privacy`) and injects the same sections into the Settings
+sheet. The service worker bypasses `/privacy` and `/privacy.html`, so a cached
+app shell never stands in for the static note. Change `docs/PRIVACY.md` when
+storage, processors or retention change; do not hand-edit the generated page.
+README holds a shorter summary.
+- A signed-in member can download their data in Settings → **Export my data**
+(`GET /api/export`, 6 per hour). The zip (`src/zip.ts`) holds `export.json`, a
+readme and the original media files under `media/`, each read once from R2 as
+a stream. A member can delete the circle in Settings → **Delete the circle**
+only while they are the last active member (`DELETE /api/circle`, 3 per hour);
+this deletes every R2 object under the circle's media and thumbnail prefixes
+(including uploads never attached to a message), member-seat rate-limit
+counters and all circle and member rows. Last-member leave and expired-seat
+cleanup do the same cleanup.
+- Local build `512046680d` verified the headers, the static privacy page with
+  the service worker active, export and delete circle locally (HTTP checks and a
+  local browser run). A direct check against the local R2 store also confirmed a
+  never-attached upload was gone after circle delete. Preview check (21
+  December 2026, build `60e9cb70c7`): 49 live HTTP checks passed. The preview
+  platform serves `_headers` on static files: CSP, HSTS, nosniff, frame,
+  referrer and permissions headers were present on `/`, `/mini`, `/app.js`,
+  `/mini.js`, `/styles.css`, `/mini.css`, `/manifest.webmanifest`, `/sw.js`,
+  `/privacy`, `/privacy.css` and `/api/health` (API CSP `default-src 'none'`).
+  `/privacy` and `/privacy.html` returned the static page (200, HTML, no
+  script). Export downloaded a zip with `README.txt`, `export.json` and the
+  original photo bytes for two members; a deleted message was left out. Delete
+  circle from a foreign origin returned 403, was refused (409) while a second
+  member was active, then succeeded for the last member; both sessions returned
+  401, media 404, and the join code and invite link 404. The test circle was
+  deleted. The earlier preview deploy `cefc403f58` showed that the preview
+  asset layer redirects `/privacy.html` to `/privacy` and the Worker looped;
+  `60e9cb70c7` follows that same-origin redirect once (`src/privacy.ts`, with a
+  smoke check). Browser pass (22 December 2026, build `fa17b3076c`): the first
+  browser pass on `60e9cb70c7` found that preview static `/sw.js` carried the
+  plain CSP `default-src 'none'`, which blocked every service-worker fetch
+  (empty shell cache; an invite link showed the offline page). `fa17b3076c`
+  gives `/sw.js` the app CSP (smoke check added). On `fa17b3076c` the service
+  worker cached all 15 shell URLs; the invite gate, dead-link fallback to code
+  entry, **Use the code instead**, the `/privacy` page and Settings Privacy
+  note, Settings footer (`Orbit 0.9.0 · build fa17b3076c`), **Export my data**
+  (1,429-byte zip download and "Export ready") and the **Delete the circle**
+  confirm (cancel and confirm; old token 401) all passed in Chromium. The
+  preview host injects a Cloudflare analytics beacon into HTML document
+  responses; the strict CSP blocks it (one console error, no analytics loaded
+  by the app). Not verified on preview: a real device, a pre-deploy session,
+  hidden invite actions on a full circle in a browser, or the preview D1
+  `schema_migrations` rows directly. Polish and speed pass (22 December 2026,
+  build `dc8a877741`): the service worker install reloads only `/` and `/mini`
+  and uses the default cache mode for the other 13 shell URLs (local
+  fresh-profile server log: `app.js`, `styles.css` and `icon-192.png` returned
+  `304 Not Modified`, about 245 kB less downloaded, and all 15 URLs were
+  cached); `migrate()` reads the schema version in one D1 query on a normal
+  cold start; `secure()` reuses the parsed request URL. On preview
+  `dc8a877741`, `/api/health` reports `dc8a877741`, `/sw.js` carries the app
+  CSP with `VERSION = 'orbit-dc8a877741'`, and a fresh incognito tab loaded the
+  gate with the worker active and 15 cached shell URLs. Preview static
+  `/app.js?v=dc8a877741` returns `ETag` and `Cache-Control: public, max-age=0,
+  must-revalidate`. T10 no-key state (22 December 2026, build `8b55878a5b`):
+  Settings shows a **No sign-in key** badge until a key exists, the one-time
+  offer returns after 7 days (`src/client/key-nudge.ts`), and sign-out stays
+  blocked without a key. Local browser check with the key cleared in local
+  D1: the offer showed, **Not now** closed it, a reload within 7 days showed
+  none, an 8-day-old stored time showed it again; the badge showed in
+  Settings; sign-out showed the guard toast and kept the session; creating a
+  key showed the confirm and the key sheet, and the badge was hidden
+  afterwards (`/api/me` `hasKey: true`). The real browser clicks from the tool
+  did not reach the page this session, so those steps used DOM `.click()` in
+  the page; the Settings sheet was viewed in a screenshot. Preview
+  `8b55878a5b`: `/api/health` reports `8b55878a5b`; `/sw.js` is
+  `orbit-8b55878a5b` with the app CSP; a fresh incognito tab on a key-holding
+  member loaded the gate, the service worker cached all 15 shell URLs, no
+  offer showed, and Settings showed the badge hidden with **Create a new
+  key**; the test circle was deleted (old token 401). The keyless state was
+  not tested on preview (no preview D1 access). Worker-path `/sw.js` CSP check
+  (local build `f8cbf423df`, not deployed): the CSP strings and response
+  headers moved to `src/security.ts`, shared with the generated `_headers`;
+  smoke checks call the Worker's `secure()` with `/sw.js` directly and assert
+  it never gets `default-src 'none'`, while other static files keep the plain
+  CSP. `bun run check` passes 320 checks (12 migration, 160 feature, 148 smoke);
+  with `/sw.js` temporarily changed to get `default-src 'none'` the focused
+  check returned false. Preview remains on `8b55878a5b`. Production still runs
+  `b636be1c3a`.
+
+## Schema migrations
+
+- `src/migrations.ts` holds an ordered `MIGRATIONS` list. Each step has a
+version, a name and an `up` function. The D1 table `schema_migrations(version,
+name, applied_at)` records every applied step.
+- On boot the Worker calls `migrate()`: on a normal cold start it reads the
+highest recorded version from `schema_migrations` in one D1 query and runs
+only newer steps (no DDL when the table is already there). If that read fails
+with `no such table` (a fresh or pre-migration database), it creates the table
+and runs step 1. Only step 1 inspects `members`/`circles` columns, once, to
+add missing ones. Expired sessions and reserved seats are still swept on
+boot, separately from migrations.
+- Version 1 is the v0.9.0 baseline. It is safe on a fresh database, on a very
+old one missing later columns, and on the current production shape: it adds
+only missing columns, creates missing indexes and backfills a session for
+legacy members without one. A signed-out legacy token was already moved off
+`members.token_hash`, so the backfill cannot revive it.
+- Version 2 (`safer invite links`) adds the `invites` table and `invites_circle`
+index for hashed invite links (token hash, circle, creator, expiry, one-time
+flag, used time and member). Both statements use `IF NOT EXISTS` and the step is safe to
+run twice.
+- Version 3 (`device sessions`) adds the five session columns (`id`, `label`,
+`client`, `last_seen_at`, `subs.session_id`) using the same `pragma_table_info`
+check, creates the unique `sessions_id` index and the `subs_session` index, and
+backfills old rows: id `lower(hex(randomblob(11)))` (22 hex characters),
+`client = 'web'` and `last_seen_at = created_at`. A rerun is a no-op and keeps
+existing ids. Old push subscriptions keep `session_id = NULL`.
+- To change the schema: add a new entry at the end of `MIGRATIONS` with the next
+version and a descriptive name. Never edit a step that has already shipped.
+Use `CREATE TABLE IF NOT EXISTS` or `CREATE INDEX IF NOT EXISTS` and make the
+step safe if it runs twice. Take a D1 backup before a destructive or
+rewriting step.
+- `bun run test:migrations` (part of `bun run test` and `bun run check`) runs
+the 19 migration checks in `test/migrations.mjs` on in-memory SQLite copies
+with fixed DDL: old-schema upgrade, v0.9.0 adoption, the version record, legacy
+session backfill, signed-out legacy token stays invalid, no-op rerun, lost
+version record recovery, a recorded newer version stopping older code,
+concurrent first boots, a fresh database and seven step-2-to-step-3 checks
+(backfill, null subscription links, unique index, no-op rerun and version
+record). These checks do not replace a trial on a preview database copy.
+- Local build `512046680d`: the local D1 recorded version 1 (`baseline schema
+and legacy sessions`) on first boot. A legacy-shaped temporary local D1,
+seeded with base tables only (no sessions, base columns), was migrated by the
+real local Worker: `/api/me` returned 200 for an active legacy token and 401
+for a signed-out legacy token; the database then held step 1, 20 members
+columns, 8 circles columns and the late indexes. Local build `cefc403f58` adds
+step 2 (`safer invite links`, the `invites` table and its circle index); the
+local D1 runs that step once on boot. Preview builds `60e9cb70c7` and
+`fa17b3076c` booted the migration path without error; `POST /api/invites`
+works (21 Dec live check), so step 2's `invites` table exists and `migrate()`
+recorded step 1 and step 2. The preview D1 `schema_migrations` rows (expected version 1 and version
+2 with `applied_at` set) were not read directly: this local session has no
+preview D1 query access. Read them in the Sites D1 console or with an
+authenticated `wrangler d1 execute` before production. Production still runs
+`b636be1c3a` without `schema_migrations`.
 
 ## Backups (open item R5)
 

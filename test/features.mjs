@@ -37,61 +37,72 @@ function sqliteFiles(dir) {
   return out
 }
 
-/** Local-only test helper: age a reserved seat in the local D1 file. */
-async function backdateReservation(memberId, removedAt) {
+/**
+ * Run fn against the local D1 files until it returns a truthy value. Short
+ * locks and the wrong database file are retried.
+ */
+async function localDb(fn) {
   for (let attempt = 0; attempt < 8; attempt++) {
     for (const file of sqliteFiles('dev/.wrangler')) {
       try {
         const db = new Database(file)
         db.exec('PRAGMA busy_timeout = 1000')
-        const result = db.query('UPDATE members SET removed_at = ? WHERE id = ?').run(removedAt, memberId)
-        db.close()
-        if (result.changes > 0) return true
+        let result
+        try {
+          result = fn(db)
+        } finally {
+          db.close()
+        }
+        if (result) return result
       } catch {
         /* another database file or a short lock: try again */
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 150))
   }
-  return false
+  return null
 }
+
+/** Local-only test helper: age a reserved seat in the local D1 file. */
+const backdateReservation = (memberId, removedAt) =>
+  localDb((db) => db.query('UPDATE members SET removed_at = ? WHERE id = ?').run(removedAt, memberId).changes > 0)
 
 /** Local-only test helper: set a message's raw meta JSON in the local D1 file. */
-async function setMessageMeta(messageId, meta) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    for (const file of sqliteFiles('dev/.wrangler')) {
-      try {
-        const db = new Database(file)
-        db.exec('PRAGMA busy_timeout = 1000')
-        const result = db.query('UPDATE messages SET meta = ? WHERE id = ?').run(meta, messageId)
-        db.close()
-        if (result.changes > 0) return true
-      } catch {
-        /* another database file or a short lock: try again */
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-  return false
-}
+const setMessageMeta = (messageId, meta) =>
+  localDb((db) => db.query('UPDATE messages SET meta = ? WHERE id = ?').run(meta, messageId).changes > 0)
+
+/** Local-only test helper: age every invite link for one circle in the local D1 file. */
+const expireInvites = (circleId) =>
+  localDb((db) => db.query('UPDATE invites SET expires_at = ? WHERE circle_id = ?').run(Date.now() - 1000, circleId).changes > 0)
+
+/** Local-only test helper: count invite rows for one circle in the local D1 file. */
+const countInvites = async (circleId) =>
+  (await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM invites WHERE circle_id = ?').get(circleId).n })))?.n ?? -1
+
+/** Local-only test helper: pre-fill one rate-limit counter in the local D1 file. */
+const seedAttempts = (key, n, windowMs = 3600_000) =>
+  localDb(
+    (db) =>
+      db
+        .query(
+          'INSERT INTO attempts (k, n, reset_at) VALUES (?, ?, ?) ON CONFLICT(k) DO UPDATE SET n = excluded.n, reset_at = excluded.reset_at',
+        )
+        .run(key, n, Date.now() + windowMs).changes > 0,
+  )
+
+/** Local-only test helper: clear local rate-limit rows with a key prefix. */
+const clearAttempts = (prefix) =>
+  localDb((db) => {
+    db.query('DELETE FROM attempts WHERE k LIKE ?').run(prefix + '%')
+    return true
+  })
 
 /** Local-only test helper: clear local rate limits before the smoke suite runs next. */
-async function resetLocalAttempts() {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    for (const file of sqliteFiles('dev/.wrangler')) {
-      try {
-        const db = new Database(file)
-        db.exec('PRAGMA busy_timeout = 1000')
-        db.exec('DELETE FROM attempts')
-        db.close()
-        return
-      } catch {
-        /* another database file or a short lock: try again */
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-}
+const resetLocalAttempts = () =>
+  localDb((db) => {
+    db.exec('DELETE FROM attempts')
+    return true
+  })
 
 const owner = await post('/api/circle', { name: 'Owner', circleName: 'Feature Lab' }).then((r) => r.json())
 const code = owner.circle.code
@@ -343,6 +354,7 @@ check(
 const last = await post('/api/circle', { name: 'Last', circleName: 'Last Seat Lab' }).then((r) => r.json())
 const lastTemp = await post('/api/join', { code: last.circle.code, name: 'Temp' }).then((r) => r.json())
 const lastLink = await post(`/api/members/${lastTemp.me.id}/rejoin-link`, {}, last.token).then((r) => r.json())
+const lastInvite = await post('/api/invites', { mode: 'day' }, last.token).then((r) => r.json())
 await post(`/api/members/${lastTemp.me.id}/remove`, { deleteContent: false }, last.token)
 const lastLeave = await post('/api/leave', {}, last.token)
 check('last member leaves cleanly', lastLeave.status === 200, lastLeave.status)
@@ -352,6 +364,13 @@ check(
   'last leave removes reserved seats and rejoin links',
   rejoinAfterLast.status === 404 && lateJoin.status === 404,
   [rejoinAfterLast.status, lateJoin.status],
+)
+const lateLinkJoin = await post('/api/join', { name: 'Late Link', invite: lastInvite.token })
+const lastInviteRows = await countInvites(last.circle.id)
+check(
+  'last leave deletes invite links',
+  lateLinkJoin.status === 404 && lastInviteRows === 0,
+  [lateLinkJoin.status, lastInviteRows],
 )
 
 // member removal, reserved seats and one-time re-admit links
@@ -460,6 +479,635 @@ const staleLink = await post(`/api/members/${reusedId}/rejoin-link`, {}, rc.toke
 check('released seat has no rejoin link', staleLink.status === 404, staleLink.status)
 const releaseAgain = await post(`/api/members/${reusedId}/release`, {}, rc.token)
 check('releasing a seat twice returns 404', releaseAgain.status === 404, releaseAgain.status)
+
+// message writes are rate limited: 120 per minute per member
+const burst = await post('/api/circle', { name: 'Burst', circleName: 'Rate Lab' }).then((r) => r.json())
+let burstOk = 0
+let burstLimited = 0
+for (let i = 0; i < 121; i++) {
+  const r = await post('/api/messages', { kind: 'text', body: 'burst ' + i, clientId: 'burst-' + i }, burst.token)
+  if (r.status === 200) burstOk++
+  else if (r.status === 429) burstLimited++
+}
+check('message writes are rate limited', burstOk === 120 && burstLimited === 1, { burstOk, burstLimited })
+const burstFeed = await get('/api/messages?limit=200', burst.token).then((r) => r.json())
+const burstSent = burstFeed.messages.filter((m) => m.kind === 'text').length
+check('rate-limited message is not stored', burstSent === 120, burstSent)
+
+// T9: safer invite links — one-time or 24 hours, full circle refuses new links,
+// and the readable code still rotates for in-person joins.
+await resetLocalAttempts()
+const t9Host = await post('/api/circle', { name: 'Host', circleName: 'Invite Lab' }).then((r) => r.json())
+const t9OnceRes = await post('/api/invites', { mode: 'once' }, t9Host.token)
+const t9Once = await t9OnceRes.json()
+check(
+  'one-time invite link is created with a 24-hour expiry',
+  t9OnceRes.status === 200 &&
+    typeof t9Once.token === 'string' &&
+    t9Once.path?.includes('invite=') &&
+    t9Once.expiresAt > Date.now() + 23 * 3600000 &&
+    t9Once.expiresAt <= Date.now() + 24 * 3600000 + 5000,
+  t9Once,
+)
+const t9OnceJoin = await post('/api/join', { name: 'Guest One', invite: t9Once.token }).then((r) => r.json())
+check(
+  'one-time invite link joins the circle',
+  !!t9OnceJoin.token && t9OnceJoin.circle?.id === t9Host.circle.id && t9OnceJoin.me?.name === 'Guest One',
+  t9OnceJoin.circle,
+)
+const t9OnceAgain = await post('/api/join', { name: 'Guest Two', invite: t9Once.token })
+const t9OnceAgainBody = await t9OnceAgain.json()
+check(
+  'one-time invite link stops after one use',
+  t9OnceAgain.status === 404 && t9OnceAgainBody.error === 'invalid_invite',
+  [t9OnceAgain.status, t9OnceAgainBody.error],
+)
+const t9Day = await post('/api/invites', { mode: 'day' }, t9Host.token).then((r) => r.json())
+const t9DayA = await post('/api/join', { name: 'Guest Two', invite: t9Day.token })
+const t9DayB = await post('/api/join', { name: 'Guest Three', invite: t9Day.token })
+check(
+  '24-hour invite link works more than once',
+  t9DayA.status === 200 && t9DayB.status === 200,
+  [t9DayA.status, t9DayB.status],
+)
+const t9Unknown = await post('/api/join', { name: 'Guest Four', invite: 'not-a-real-invite-token-000000' })
+const t9UnknownBody = await t9Unknown.json()
+check(
+  'unknown invite link is rejected',
+  t9Unknown.status === 404 && t9UnknownBody.error === 'invalid_invite',
+  [t9Unknown.status, t9UnknownBody.error],
+)
+const t9Old = await post('/api/invites', { mode: 'day' }, t9Host.token).then((r) => r.json())
+const t9Aged = await expireInvites(t9Host.circle.id)
+const t9AgedJoin = await post('/api/join', { name: 'Too Late', invite: t9Old.token })
+const t9AgedBody = await t9AgedJoin.json()
+check(
+  'invite link expires after 24 hours',
+  t9Aged && t9AgedJoin.status === 404 && t9AgedBody.error === 'invalid_invite',
+  [t9Aged, t9AgedJoin.status, t9AgedBody.error],
+)
+const t9Rotate = await post('/api/invite', {}, t9Host.token).then((r) => r.json())
+const t9OldCodeJoin = await post('/api/join', { code: t9Host.circle.code, name: 'Old Code' })
+check(
+  'readable code can still be rotated for in-person joins',
+  /^[A-Z0-9]{7}$/.test(t9Rotate.code || '') && t9Rotate.code !== t9Host.circle.code && t9OldCodeJoin.status === 404,
+  [t9Rotate.code, t9OldCodeJoin.status],
+)
+const t9JoinA = await post('/api/join', { code: t9Rotate.code, name: 'Guest Four' })
+const t9JoinB = await post('/api/join', { code: t9Rotate.code, name: 'Guest Five' })
+check(
+  'rotated readable code lets two more members join in person',
+  t9JoinA.status === 200 && t9JoinB.status === 200,
+  [t9JoinA.status, t9JoinB.status],
+)
+const t9Full = await post('/api/invites', { mode: 'once' }, t9Host.token)
+const t9FullBody = await t9Full.json()
+check(
+  'full circle refuses new invite links',
+  t9Full.status === 409 && t9FullBody.error === 'circle_full',
+  [t9Full.status, t9FullBody.error],
+)
+
+// Invite rows leave with their circle, whether the last member leaves or the
+// owner deletes the circle.
+const t9Clean = await post('/api/circle', { name: 'Clean', circleName: 'Clean Lab' }).then((r) => r.json())
+const t9CleanLink = await post('/api/invites', { mode: 'once' }, t9Clean.token).then((r) => r.json())
+const t9CleanDelete = await fetch(BASE + '/api/circle', { method: 'DELETE', headers: H(t9Clean.token) })
+const t9CleanRows = await countInvites(t9Clean.circle.id)
+const t9CleanJoin = await post('/api/join', { name: 'Gone', invite: t9CleanLink.token })
+check(
+  'deleting a circle removes its invite links',
+  t9CleanDelete.status === 200 && t9CleanRows === 0 && t9CleanJoin.status === 404,
+  [t9CleanDelete.status, t9CleanRows, t9CleanJoin.status],
+)
+const t9RaceBase = await post('/api/circle', { name: 'Race Host', circleName: 'Race Leave Lab' }).then((r) => r.json())
+const t9RaceMate = await post('/api/join', { code: t9RaceBase.circle.code, name: 'Race Mate' }).then((r) => r.json())
+const t9RaceInvite = await post('/api/invites', { mode: 'day' }, t9RaceBase.token).then((r) => r.json())
+const t9RaceLeaves = await Promise.all([post('/api/leave', {}, t9RaceBase.token), post('/api/leave', {}, t9RaceMate.token)])
+const t9RaceRows = await countInvites(t9RaceBase.circle.id)
+const t9RaceJoin = await post('/api/join', { name: 'After Race', invite: t9RaceInvite.token })
+check(
+  'two members leaving at once delete invite links with the circle',
+  t9RaceLeaves.every((r) => r.status === 200) && t9RaceRows === 0 && t9RaceJoin.status === 404,
+  [t9RaceLeaves.map((r) => r.status), t9RaceRows, t9RaceJoin.status],
+)
+
+// Racing joins: one guarded D1 batch gives one winner for a one-time link and
+// never lets two joins take the last seat.
+await resetLocalAttempts()
+const t9Solo = await post('/api/circle', { name: 'Solo Host', circleName: 'One Link Lab' }).then((r) => r.json())
+const t9SoloLink = await post('/api/invites', { mode: 'once' }, t9Solo.token).then((r) => r.json())
+const t9TwinJoins = await Promise.all([
+  post('/api/join', { name: 'Twin A', invite: t9SoloLink.token }),
+  post('/api/join', { name: 'Twin B', invite: t9SoloLink.token }),
+])
+const t9TwinBodies = await Promise.all(t9TwinJoins.map((r) => r.json().catch(() => ({}))))
+const t9SoloMe = await get('/api/me', t9Solo.token).then((r) => r.json())
+check(
+  'racing one-time link joins have exactly one winner',
+  t9TwinJoins.filter((r) => r.status === 200).length === 1 &&
+    t9TwinJoins.filter((r) => r.status === 404).length === 1 &&
+    t9SoloMe.members?.length === 2 &&
+    t9TwinBodies.some((b) => b.error === 'invalid_invite'),
+  [t9TwinJoins.map((r) => r.status), t9SoloMe.members?.length, t9TwinBodies],
+)
+const t9Crowd = await post('/api/circle', { name: 'Crowd Host', circleName: 'Six Seat Lab' }).then((r) => r.json())
+for (const n of ['Crowd 1', 'Crowd 2', 'Crowd 3', 'Crowd 4']) {
+  await post('/api/join', { code: t9Crowd.circle.code, name: n })
+}
+const t9CrowdLink = await post('/api/invites', { mode: 'day' }, t9Crowd.token).then((r) => r.json())
+const t9CrowdJoins = await Promise.all([
+  post('/api/join', { name: 'Crowd 5', invite: t9CrowdLink.token }),
+  post('/api/join', { name: 'Crowd 6', invite: t9CrowdLink.token }),
+])
+const t9CrowdBodies = await Promise.all(t9CrowdJoins.map((r) => r.json().catch(() => ({}))))
+const t9CrowdMe = await get('/api/me', t9Crowd.token).then((r) => r.json())
+check(
+  'racing joins with a 24-hour link never exceed six seats',
+  t9CrowdJoins.filter((r) => r.status === 200).length === 1 &&
+    t9CrowdJoins.filter((r) => r.status === 409).length === 1 &&
+    t9CrowdBodies.some((b) => b.error === 'circle_full') &&
+    t9CrowdMe.members?.length === 6,
+  [t9CrowdJoins.map((r) => r.status), t9CrowdMe.members?.length, t9CrowdBodies],
+)
+
+// M4: device sessions - list, rename, sign out one, sign out others, export.
+const exportJson = async (token) => {
+  const res = await get('/api/export', token)
+  if (res.status !== 200) return { status: res.status, json: null }
+  // The zip is stored, not deflated: find the export.json local header
+  // (30 bytes before its name, name length at offset 26) and slice the bytes
+  // up to the central directory. Latin-1 keeps a 1:1 byte offset map.
+  const buf = new Uint8Array(await res.arrayBuffer())
+  const text = new TextDecoder('latin1').decode(buf)
+  let start = -1
+  for (let from = 0; ; ) {
+    const hit = text.indexOf('export.json', from)
+    if (hit < 0) break
+    if (hit >= 30 && new DataView(buf.buffer, buf.byteOffset + hit - 4, 2).getUint16(0, true) === 11) {
+      start = hit + 11
+      break
+    }
+    from = hit + 1
+  }
+  if (start < 0) return { status: res.status, json: null }
+  // Data descriptor (PK\x07\x08) follows the JSON bytes: sizes are there, not
+  // in the local header.
+  const end = text.indexOf('PK\x07\x08', start)
+  try {
+    return { status: res.status, json: JSON.parse(new TextDecoder().decode(buf.slice(start, end))) }
+  } catch {
+    return { status: res.status, json: null }
+  }
+}
+const m4 = await post('/api/circle', {
+  name: 'Dev',
+  circleName: 'Device Lab',
+  device: 'iPhone · Safari',
+  client: 'mini',
+}).then((r) => r.json())
+const m4List0 = await get('/api/sessions', m4.token).then((r) => r.json())
+const m4Id = m4List0.sessions?.find((s) => s.current)?.id
+check(
+  'new session has a 22-character public id, label and client kind',
+  typeof m4Id === 'string' &&
+    /^[A-Za-z0-9_-]{22}$/.test(m4Id) &&
+    m4List0.sessions?.length === 1 &&
+    m4List0.sessions[0].label === 'iPhone · Safari' &&
+    m4List0.sessions[0].client === 'mini' &&
+    Number.isFinite(m4List0.sessions[0].createdAt) &&
+    Number.isFinite(m4List0.sessions[0].lastSeenAt),
+  m4List0,
+)
+const m4NoAuth = await get('/api/sessions')
+check('session list needs a session', m4NoAuth.status === 401, m4NoAuth.status)
+const m4Laptop = await post('/api/signin', { key: m4.signInKey, device: 'Mac · Safari', client: 'web' }).then((r) =>
+  r.json(),
+)
+const m4Both = await get('/api/sessions', m4.token).then((r) => r.json())
+const m4LaptopRow = m4Both.sessions?.find((s) => !s.current)
+check(
+  'session list shows both devices, current first, with no token or hash',
+  m4Both.sessions?.length === 2 &&
+    m4Both.sessions[0].current === true &&
+    m4Both.sessions[1].current === false &&
+    m4LaptopRow?.label === 'Mac · Safari' &&
+    !JSON.stringify(m4Both).includes(m4.token) &&
+    !JSON.stringify(m4Both).includes(m4.signInKey) &&
+    !('token_hash' in (m4Both.sessions[0] || {})) &&
+    !('tokenHash' in (m4Both.sessions[0] || {})),
+  m4Both,
+)
+const m4OtherCircle = await post('/api/circle', { name: 'Other', circleName: 'Other Device Lab' }).then((r) => r.json())
+const m4OtherId = (await get('/api/sessions', m4OtherCircle.token).then((r) => r.json())).sessions[0].id
+const m4ForeignRename = await patch(`/api/sessions/${m4OtherId}`, { label: 'Hijack' }, m4.token)
+const m4ForeignDelete = await fetch(BASE + `/api/sessions/${m4OtherId}`, { method: 'DELETE', headers: H(m4.token) })
+const m4UnknownRename = await patch('/api/sessions/aaaaaaaaaaaaaaaaaaaaaa', { label: 'Ghost' }, m4.token)
+const m4UnknownDelete = await fetch(BASE + '/api/sessions/aaaaaaaaaaaaaaaaaaaaaa', { method: 'DELETE', headers: H(m4.token) })
+const m4OtherAfter = await get('/api/sessions', m4OtherCircle.token).then((r) => r.json())
+check(
+  'foreign and unknown session ids return 404 and change nothing',
+  m4ForeignRename.status === 404 &&
+    m4ForeignDelete.status === 404 &&
+    m4UnknownRename.status === 404 &&
+    m4UnknownDelete.status === 404 &&
+    (await get('/api/me', m4OtherCircle.token)).status === 200 &&
+    m4OtherAfter.sessions?.length === 1 &&
+    m4OtherAfter.sessions[0].label === 'Device',
+  [m4ForeignRename.status, m4ForeignDelete.status, m4UnknownRename.status, m4UnknownDelete.status],
+)
+const m4Rename = await patch(`/api/sessions/${m4LaptopRow.id}`, { label: '  Work laptop  ' }, m4.token)
+const m4RenameBody = await m4Rename.json()
+const m4BadRename = await patch(`/api/sessions/${m4LaptopRow.id}`, { label: '<b>bad</b>' }, m4.token)
+const m4EmptyRename = await patch(`/api/sessions/${m4LaptopRow.id}`, { label: '   ' }, m4.token)
+const m4LongRename = await patch(`/api/sessions/${m4LaptopRow.id}`, { label: 'x'.repeat(41) }, m4.token)
+const m4RenamedList = await get('/api/sessions', m4.token).then((r) => r.json())
+check(
+  'rename saves a clean label and rejects empty, long or unsafe labels',
+  m4Rename.status === 200 &&
+    m4RenameBody.ok === true &&
+    m4RenameBody.session?.label === 'Work laptop' &&
+    m4BadRename.status === 400 &&
+    m4EmptyRename.status === 400 &&
+    m4LongRename.status === 400 &&
+    (await m4BadRename.json()).error === 'invalid_label' &&
+    m4RenamedList.sessions.find((s) => s.id === m4LaptopRow.id)?.label === 'Work laptop',
+  [m4Rename.status, m4RenameBody, m4BadRename.status, m4EmptyRename.status, m4LongRename.status],
+)
+const m4LegacyLabel = await localDb((db) => db.query('UPDATE sessions SET label = NULL WHERE id = ?').run(m4LaptopRow.id).changes > 0)
+const m4LegacyList = await get('/api/sessions', m4.token).then((r) => r.json())
+check(
+  'session without a label shows Device',
+  m4LegacyLabel && m4LegacyList.sessions.find((s) => s.id === m4LaptopRow.id)?.label === 'Device',
+  m4LegacyList,
+)
+const m4Pad = await post('/api/signin', { key: m4.signInKey, device: 'Android · Chrome' }).then((r) => r.json())
+const m4PadId = (await get('/api/sessions', m4Pad.token).then((r) => r.json())).sessions.find((s) => s.current).id
+const m4SubEndpoint = 'https://push.example/m4-pad'
+const m4Sub = await post(
+  '/api/push/subscribe',
+  { endpoint: m4SubEndpoint, keys: { p256dh: 'p256dh-key', auth: 'auth-key' } },
+  m4Pad.token,
+)
+const m4SubRow = await localDb((db) => ({ row: db.query('SELECT session_id FROM subs WHERE endpoint = ?').get(m4SubEndpoint) }))
+const m4EndPad = await fetch(BASE + `/api/sessions/${m4PadId}`, { method: 'DELETE', headers: H(m4.token) })
+const m4PadAfter = await get('/api/me', m4Pad.token)
+const m4PadSubs = await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM subs WHERE endpoint = ?').get(m4SubEndpoint).n }))
+const m4StillIn = await get('/api/me', m4.token)
+const m4KeyStill = await post('/api/signin', { key: m4.signInKey }).then((r) => r.json())
+check(
+  'signing out one device revokes only that session and removes its push row',
+  m4Sub.status === 200 &&
+    m4SubRow?.row?.session_id === m4PadId &&
+    m4EndPad.status === 200 &&
+    m4PadAfter.status === 401 &&
+    m4PadSubs?.n === 0 &&
+    m4StillIn.status === 200 &&
+    !!m4KeyStill.token,
+  [m4Sub.status, m4SubRow, m4EndPad.status, m4PadAfter.status, m4PadSubs, m4StillIn.status, !!m4KeyStill.token],
+)
+const m4SelfId = (await get('/api/sessions', m4KeyStill.token).then((r) => r.json())).sessions.find((s) => s.current).id
+const m4SelfDel = await fetch(BASE + `/api/sessions/${m4SelfId}`, { method: 'DELETE', headers: H(m4KeyStill.token) })
+const m4SelfAfter = await get('/api/me', m4KeyStill.token)
+check(
+  'deleting the current session id signs it out and clears the cookie',
+  m4SelfDel.status === 200 &&
+    (m4SelfDel.headers.get('set-cookie') || '').includes('Max-Age=0') &&
+    m4SelfAfter.status === 401,
+  [m4SelfDel.status, m4SelfDel.headers.get('set-cookie'), m4SelfAfter.status],
+)
+const m4b = await post('/api/circle', { name: 'Host', circleName: 'Devices Lab 2', device: 'Orbit Now' }).then((r) =>
+  r.json(),
+)
+const m4bPhone = await post('/api/signin', { key: m4b.signInKey, device: 'Phone' }).then((r) => r.json())
+const m4bDesk = await post('/api/signin', { key: m4b.signInKey, device: 'Desktop', client: 'desktop' }).then((r) =>
+  r.json(),
+)
+const m4bEndpoint = 'https://push.example/m4-host'
+const m4bSub = await post(
+  '/api/push/subscribe',
+  { endpoint: m4bEndpoint, keys: { p256dh: 'p', auth: 'a' } },
+  m4b.token,
+)
+const m4bExport = await exportJson(m4b.token)
+const m4bExportText = JSON.stringify(m4bExport.json?.sessions || [])
+check(
+  'export.json includes the session list with no token or hash',
+  m4bExport.status === 200 &&
+    Array.isArray(m4bExport.json?.sessions) &&
+    m4bExport.json.sessions.length === 3 &&
+    m4bExport.json.sessions.filter((s) => s.current).length === 1 &&
+    m4bExport.json.sessions.some((s) => s.label === 'Orbit Now' && s.current === true) &&
+    m4bExport.json.sessions.some((s) => s.label === 'Desktop' && s.client === 'desktop') &&
+    !m4bExportText.includes(m4b.token) &&
+    !m4bExportText.includes(m4b.signInKey) &&
+    !m4bExportText.includes('token_hash') &&
+    !m4bExportText.includes('tokenHash'),
+  m4bExport.json?.sessions ?? m4bExport,
+)
+const m4bOut = await post('/api/sessions/signout-others', {}, m4b.token)
+const m4bOutBody = await m4bOut.json()
+const m4bPhoneAfter = await get('/api/me', m4bPhone.token)
+const m4bDeskAfter = await get('/api/me', m4bDesk.token)
+const m4bHostAfter = await get('/api/me', m4b.token)
+const m4bLeft = await get('/api/sessions', m4b.token).then((r) => r.json())
+const m4bSubs = await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM subs WHERE member_id = ?').get(m4b.me.id).n }))
+const m4bKey = await post('/api/signin', { key: m4b.signInKey }).then((r) => r.json())
+check(
+  'sign out other devices keeps the current session, its push row and the sign-in key',
+  m4bOut.status === 200 &&
+    m4bOutBody.ok === true &&
+    m4bOutBody.signedOut === 2 &&
+    m4bPhoneAfter.status === 401 &&
+    m4bDeskAfter.status === 401 &&
+    m4bHostAfter.status === 200 &&
+    m4bLeft.sessions?.length === 1 &&
+    m4bLeft.sessions[0].current === true &&
+    m4bSubs?.n === 1 &&
+    !!m4bKey.token,
+  [
+    m4bOut.status,
+    m4bOutBody,
+    m4bPhoneAfter.status,
+    m4bDeskAfter.status,
+    m4bHostAfter.status,
+    m4bLeft.sessions?.length,
+    m4bSubs,
+    !!m4bKey.token,
+  ],
+)
+
+// T18: the share target path reaches the app when no service worker controls
+// the page, and push subscriptions follow the session that created them.
+const sharePage = await fetch(BASE + '/share', { redirect: 'manual' })
+const sharePost = await fetch(BASE + '/share', {
+  method: 'POST',
+  headers: { origin: BASE, 'content-type': 'multipart/form-data; boundary=orbit' },
+  body: '--orbit\r\nContent-Disposition: form-data; name="text"\r\n\r\nshared link\r\n--orbit--\r\n',
+  redirect: 'manual',
+})
+check(
+  'share target path sends a direct Worker hit back to the app',
+  sharePage.status === 303 &&
+    (sharePage.headers.get('location') || '').endsWith('/') &&
+    sharePost.status === 303 &&
+    (sharePost.headers.get('location') || '').endsWith('/?share_error=1'),
+  [sharePage.status, sharePage.headers.get('location'), sharePost.status, sharePost.headers.get('location')],
+)
+const pushLab = await post('/api/circle', { name: 'Push', circleName: 'Push Lab' }).then((r) => r.json())
+const pushPhone = await post('/api/signin', { key: pushLab.signInKey, device: 'Phone' }).then((r) => r.json())
+const pushPad = await post('/api/signin', { key: pushLab.signInKey, device: 'Tablet' }).then((r) => r.json())
+const pushPhoneId = (await get('/api/sessions', pushPhone.token).then((r) => r.json())).sessions.find((s) => s.current).id
+const pushPadId = (await get('/api/sessions', pushPad.token).then((r) => r.json())).sessions.find((s) => s.current).id
+const pushPhoneEndpoint = 'https://push.example/t18-phone'
+const pushPadEndpoint = 'https://push.example/t18-pad'
+const pushSubPhone = await post(
+  '/api/push/subscribe',
+  { endpoint: pushPhoneEndpoint, keys: { p256dh: 'phone-key', auth: 'phone-auth' } },
+  pushPhone.token,
+)
+const pushSubPad = await post(
+  '/api/push/subscribe',
+  { endpoint: pushPadEndpoint, keys: { p256dh: 'pad-key', auth: 'pad-auth' } },
+  pushPad.token,
+)
+const pushRows = await localDb((db) => ({
+  phone: db.query('SELECT session_id FROM subs WHERE endpoint = ?').get(pushPhoneEndpoint),
+  pad: db.query('SELECT session_id FROM subs WHERE endpoint = ?').get(pushPadEndpoint),
+}))
+check(
+  'push subscriptions follow the session that created them',
+  pushSubPhone.status === 200 &&
+    pushSubPad.status === 200 &&
+    pushRows?.phone?.session_id === pushPhoneId &&
+    pushRows?.pad?.session_id === pushPadId &&
+    pushPhoneId !== pushPadId,
+  [pushSubPhone.status, pushSubPad.status, pushPhoneId, pushPadId, pushRows],
+)
+const pushBad = await post('/api/push/subscribe', { endpoint: 'http://not-secure', keys: {} }, pushPhone.token)
+check('push subscribe rejects an invalid subscription', pushBad.status === 400, pushBad.status)
+const pushUnsub = await post('/api/push/unsubscribe', { endpoint: pushPhoneEndpoint }, pushPhone.token)
+const pushAfter = await localDb((db) => ({
+  phone: db.query('SELECT COUNT(*) AS n FROM subs WHERE endpoint = ?').get(pushPhoneEndpoint).n,
+  pad: db.query('SELECT COUNT(*) AS n FROM subs WHERE endpoint = ?').get(pushPadEndpoint).n,
+}))
+check(
+  'push unsubscribe removes only this device and keeps the other session',
+  pushUnsub.status === 200 && pushAfter?.phone === 0 && pushAfter?.pad === 1,
+  [pushUnsub.status, pushAfter],
+)
+const pushSignOut = await fetch(BASE + '/api/session/cookie', { method: 'DELETE', headers: H(pushPad.token) })
+const pushPadAfter = await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM subs WHERE endpoint = ?').get(pushPadEndpoint).n }))
+check(
+  'signing out a device removes its push subscription',
+  pushSignOut.status === 200 && pushPadAfter?.n === 0,
+  [pushSignOut.status, pushPadAfter],
+)
+
+// T2: a 429 check for every remaining mutating API route.
+const burstLimit = async (run, max, expected = null) => {
+  let allowed = 0
+  let limited = 0
+  for (let i = 0; i < max + 1; i++) {
+    const r = await run(i)
+    if (r.status === 429) limited++
+    else if (expected === null || r.status === expected) allowed++
+  }
+  return { allowed, limited }
+}
+const check429 = (name, res, max) => check(name, res.allowed === max && res.limited === 1, res)
+
+// IP-keyed entry routes: invalid payloads still spend the limit.
+await resetLocalAttempts()
+const rlIpCircle = await burstLimit(() => post('/api/circle', {}), 8, 400)
+check429('circle create is rate limited (8/hour per IP)', rlIpCircle, 8)
+await resetLocalAttempts()
+const rlIpJoin = await burstLimit(() => post('/api/join', { name: 'Nobody', code: 'ZZZZZZZ' }), 12, 404)
+check429('join is rate limited (12 per 10 minutes per IP)', rlIpJoin, 12)
+await resetLocalAttempts()
+const rlIpSignin = await burstLimit(() => post('/api/signin', { key: 'nope' }), 20, 401)
+check429('sign-in is rate limited (20 per 10 minutes per IP)', rlIpSignin, 20)
+await resetLocalAttempts()
+const rlIpRejoin = await burstLimit(() => post('/api/rejoin', { token: 'short' }), 20, 404)
+check429('rejoin is rate limited (20 per 10 minutes per IP)', rlIpRejoin, 20)
+
+// One rate lab circle for the per-member mutating routes.
+await resetLocalAttempts()
+const rlLab = await post('/api/circle', { name: 'Rate', circleName: 'Rate Limit Lab' }).then((r) => r.json())
+const rlOther = await post('/api/join', { code: rlLab.circle.code, name: 'Other' }).then((r) => r.json())
+const rlLeaver = await post('/api/join', { code: rlLab.circle.code, name: 'Leaver' }).then((r) => r.json())
+const rlHeld = await post('/api/join', { code: rlLab.circle.code, name: 'Held' }).then((r) => r.json())
+await post(`/api/members/${rlHeld.me.id}/remove`, { deleteContent: false }, rlLab.token)
+const rlTarget = await post('/api/messages', { kind: 'text', body: 'limit target' }, rlLab.token).then((r) => r.json())
+const rlAsk = await post('/api/messages', { kind: 'ask', meta: { to: rlLeaver.me.id } }, rlLab.token).then((r) => r.json())
+await resetLocalAttempts()
+
+const rlPhone = await burstLimit(() => patch('/api/me/phone', { phone: '12' }, rlLab.token), 30, 400)
+check429('phone update is rate limited (30/hour)', rlPhone, 30)
+const rlNote = await burstLimit(() => patch('/api/me/note', { note: '<b>x</b>' }, rlLab.token), 30, 400)
+check429('status note is rate limited (30/hour)', rlNote, 30)
+const rlName = await burstLimit(() => patch('/api/me', { name: '' }, rlLab.token), 20, 400)
+check429('profile name is rate limited (20/hour)', rlName, 20)
+const rlPlace = await burstLimit(() => post('/api/place', { lat: 999, lng: 0 }, rlLab.token), 180, 400)
+check429('place writes are rate limited (180/hour)', rlPlace, 180)
+const rlPlaceDel = await fetch(BASE + '/api/place', { method: 'DELETE', headers: H(rlLab.token) })
+check('place clear shares the place limit (429)', rlPlaceDel.status === 429, rlPlaceDel.status)
+const rlRead = await burstLimit(() => post('/api/read', { seq: 0 }, rlLab.token), 240, 400)
+check429('read receipts are rate limited (240/10 min)', rlRead, 240)
+const rlTickets = await burstLimit(() => post('/api/rt/ticket', {}, rlLab.token), 40)
+check429('realtime tickets are rate limited (40/min)', rlTickets, 40)
+const rlMedia = await burstLimit(
+  () =>
+    fetch(BASE + '/api/media', {
+      method: 'POST',
+      headers: { ...H(rlLab.token), 'content-type': 'text/html' },
+      body: 'x',
+    }),
+  120,
+  415,
+)
+check429('media upload is rate limited (120/hour)', rlMedia, 120)
+const rlLeaveSeed = await seedAttempts(`leave:${rlLeaver.me.id}`, 5, 3600_000)
+const rlLeave = await post('/api/leave', {}, rlLeaver.token)
+check('leave is rate limited (5/hour)', rlLeaveSeed && rlLeave.status === 429, [rlLeaveSeed, rlLeave.status])
+check('rate-limited leave keeps the member', (await get('/api/me', rlLeaver.token)).status === 200, null)
+let rlDelAllowed = 0
+let rlDelLimited = 0
+for (let i = 0; i < 4; i++) {
+  const r = await fetch(BASE + '/api/circle', { method: 'DELETE', headers: H(rlLab.token) })
+  if (r.status === 409) rlDelAllowed++
+  else if (r.status === 429) rlDelLimited++
+}
+check(
+  'delete circle is rate limited (3/hour)',
+  rlDelAllowed === 3 && rlDelLimited === 1,
+  { rlDelAllowed, rlDelLimited },
+)
+const rlRenewal = await burstLimit(() => post('/api/session/cookie', {}, rlLab.token), 120, 200)
+check429('session cookie renewal is rate limited (120/hour)', rlRenewal, 120)
+const rlKeyRotate = await burstLimit(() => post('/api/me/key', { replace: true }, rlLab.token), 6, 200)
+check429('key rotation is rate limited (6/hour)', rlKeyRotate, 6)
+const rlCodeRotate = await burstLimit(() => post('/api/invite', {}, rlLab.token), 6, 200)
+check429('invite code rotation is rate limited (6/hour)', rlCodeRotate, 6)
+const rlLinks = await burstLimit(() => post('/api/invites', { mode: 'day' }, rlLab.token), 12, 200)
+check429('invite link creation is rate limited (12/hour)', rlLinks, 12)
+const rlSelfRemove = await burstLimit(
+  () => post(`/api/members/${rlOther.me.id}/remove`, {}, rlOther.token),
+  10,
+  400,
+)
+check429('member removal is rate limited (10/hour)', rlSelfRemove, 10)
+const rlRejoinLinks = await burstLimit(
+  () => post(`/api/members/${rlHeld.me.id}/rejoin-link`, {}, rlLab.token),
+  20,
+  200,
+)
+check429('rejoin link creation is rate limited (20/hour)', rlRejoinLinks, 20)
+const rlReleaseSeed = await seedAttempts(`release:${rlLab.me.id}`, 20, 3600_000)
+const rlRelease = await post(`/api/members/${rlHeld.me.id}/release`, {}, rlLab.token)
+const rlMeAfterRelease = await get('/api/me', rlLab.token).then((r) => r.json())
+check(
+  'seat release is rate limited (20/hour)',
+  rlReleaseSeed && rlRelease.status === 429 && rlMeAfterRelease.reserved?.some((r) => r.id === rlHeld.me.id),
+  [rlReleaseSeed, rlRelease.status, rlMeAfterRelease.reserved],
+)
+const rlEdit = await burstLimit(
+  () => patch(`/api/messages/${rlTarget.message.id}`, { body: 'hack' }, rlOther.token),
+  60,
+  403,
+)
+check429('message edit is rate limited (60/10 min)', rlEdit, 60)
+const rlDel = await burstLimit(
+  () => post(`/api/messages/${rlTarget.message.id}/delete`, {}, rlOther.token),
+  60,
+  403,
+)
+check429('message delete is rate limited (60/10 min)', rlDel, 60)
+const rlAnswer = await burstLimit(
+  () => post(`/api/messages/${rlAsk.message.id}/answer`, { value: 'yes' }, rlOther.token),
+  60,
+  403,
+)
+check429('ask answer is rate limited (60/10 min)', rlAnswer, 60)
+const rlPin = await burstLimit(
+  () => post(`/api/messages/${rlTarget.message.id}/pin`, { pinned: true }, rlLab.token),
+  30,
+  200,
+)
+check429('message pin is rate limited (30/10 min)', rlPin, 30)
+const rlMoment = await burstLimit(() => post('/api/moments', {}, rlLab.token), 60, 400)
+check429('moment adds are rate limited (60/hour)', rlMoment, 60)
+const rlMomentDone = await burstLimit(() => post('/api/moments/t_missing/done', {}, rlLab.token), 120, 404)
+check429('moment done is rate limited (120/hour)', rlMomentDone, 120)
+const rlPushSub = await burstLimit(() => post('/api/push/subscribe', {}, rlLab.token), 60, 400)
+check429('push subscribe is rate limited (60/hour)', rlPushSub, 60)
+const rlPushUnsub = await post('/api/push/unsubscribe', { endpoint: 'https://example.test/push' }, rlLab.token)
+check('push unsubscribe shares the push limit (429)', rlPushUnsub.status === 429, rlPushUnsub.status)
+const rlPushTest = await burstLimit(() => post('/api/push/test', {}, rlLab.token), 12)
+check429('push test is rate limited (12/10 min)', rlPushTest, 12)
+const rlTone = await burstLimit(() => post('/api/tone', { text: 'hello' }, rlLab.token), 40)
+check429('tone assist is rate limited (40/hour)', rlTone, 40)
+
+// Sign-out needs a fresh session per call, so rotate sign-ins and keep the
+// member's sign-out counter intact while clearing only the IP sign-in counter.
+await resetLocalAttempts()
+const rlSig = await post('/api/circle', { name: 'Sig', circleName: 'Signout Lab' }).then((r) => r.json())
+let rlSigToken = rlSig.token
+let rlSigAllowed = 0
+let rlSigLimited = 0
+for (let i = 0; i < 31; i++) {
+  if (i > 0) {
+    if (i === 16) await clearAttempts('signin:')
+    const rlFresh = await post('/api/signin', { key: rlSig.signInKey }).then((r) => r.json())
+    rlSigToken = rlFresh.token
+  }
+  const rlOut = await fetch(BASE + '/api/session/cookie', { method: 'DELETE', headers: H(rlSigToken) })
+  if (rlOut.status === 200) rlSigAllowed++
+  else if (rlOut.status === 429) rlSigLimited++
+}
+check(
+  'sign-out is rate limited (30/hour)',
+  rlSigAllowed === 30 && rlSigLimited === 1,
+  { rlSigAllowed, rlSigLimited },
+)
+check('rate-limited sign-out keeps the session', (await get('/api/me', rlSigToken)).status === 200, null)
+
+// M4: the three new mutating session routes are rate-limited with a 429 check.
+await resetLocalAttempts()
+const m4rl = await post('/api/circle', { name: 'Dev', circleName: 'Device Rate Lab' }).then((r) => r.json())
+const m4rlId = (await get('/api/sessions', m4rl.token).then((r) => r.json())).sessions[0].id
+const rlSessionRename = await burstLimit(
+  () => patch(`/api/sessions/${m4rlId}`, { label: 'Lab device' }, m4rl.token),
+  30,
+  200,
+)
+check429('session rename is rate limited (30/hour)', rlSessionRename, 30)
+await resetLocalAttempts()
+let m4rlToken = m4rl.token
+let m4rlDelAllowed = 0
+let m4rlDelLimited = 0
+for (let i = 0; i < 31; i++) {
+  if (i > 0) {
+    if (i % 15 === 0) await clearAttempts('signin:')
+    const m4rlFresh = await post('/api/signin', { key: m4rl.signInKey }).then((r) => r.json())
+    m4rlToken = m4rlFresh.token
+  }
+  const m4rlTarget = (await get('/api/sessions', m4rlToken).then((r) => r.json())).sessions.find((s) => s.current).id
+  const r = await fetch(BASE + `/api/sessions/${m4rlTarget}`, { method: 'DELETE', headers: H(m4rlToken) })
+  if (r.status === 200) m4rlDelAllowed++
+  else if (r.status === 429) m4rlDelLimited++
+}
+check(
+  'session sign-out is rate limited (30/hour)',
+  m4rlDelAllowed === 30 && m4rlDelLimited === 1,
+  { m4rlDelAllowed, m4rlDelLimited },
+)
+check('rate-limited session sign-out keeps the session', (await get('/api/me', m4rlToken)).status === 200, null)
+await resetLocalAttempts()
+const m4rlKeep = await post('/api/signin', { key: m4rl.signInKey }).then((r) => r.json())
+await post('/api/signin', { key: m4rl.signInKey })
+const rlSignoutOthers = await burstLimit(() => post('/api/sessions/signout-others', {}, m4rlKeep.token), 10, 200)
+check429('sign out other devices is rate limited (10/hour)', rlSignoutOthers, 10)
 
 await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)

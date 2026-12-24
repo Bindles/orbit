@@ -6,8 +6,10 @@ one-tap calling, one personal sign-in key, a toggleable "where are you",
 push notifications, member removal with reserved seats and one-time invite-back
 links — installable on iPhone, Android, Windows and the browser.
 
-See [ROADMAP.md](ROADMAP.md) for the path to 1.0 and [CHANGELOG.md](CHANGELOG.md)
-for what changed in each version. The current version is 0.9.0.
+See [ROADMAP.md](ROADMAP.md) for the path to 1.0, [BOARD.md](BOARD.md) for the
+kanban view of roadmap cards (`bun run board`), and [CHANGELOG.md](CHANGELOG.md)
+for what changed in each version. The current version is 0.9.0. The privacy note
+is in [docs/PRIVACY.md](docs/PRIVACY.md) and at `/privacy`.
 
 There are two home-screen surfaces: **Orbit**, the full room, and **Orbit Now**,
 a one-screen widget with the last lines, presence, six signals and a quick
@@ -18,15 +20,18 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~46.4 kB gzip
-app bundle, ~67.3 kB for the whole shell), one Cloudflare Worker (22.9 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (~49.2 kB gzip
+app bundle, ~70.4 kB for the whole shell), one Cloudflare Worker (26.6 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
-the live socket, and a small Rust shell for Windows.
+the live socket, and a small Rust shell for Windows. The build fails if the app
+passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
 
 ```
 .
 ├── src/
-│   ├── worker.ts            Cloudflare Worker: API, auth, D1 schema, push, realtime ticket
+│   ├── worker.ts            Cloudflare Worker: API, auth, push, realtime ticket
+│   ├── migrations.ts        numbered D1 schema migrations + schema_migrations table
+│   ├── zip.ts              store-only streaming zip writer for data exports
 │   ├── thumbs.ts            image header/orientation parsing + Photon thumbnail encoding
 │   ├── thumb-sizes.ts       shared thumbnail widths + signed thumbnail URL
 │   └── client/
@@ -39,10 +44,12 @@ the live socket, and a small Rust shell for Windows.
 ├── scripts/
 │   ├── build.mjs            esbuild client + Wrangler worker/wasm bundle + content hashing
 │   ├── check.mjs            one command: typecheck, build, local server, reset, tests
+│   ├── board.mjs            kanban card commands for BOARD.md (list, move, check)
 │   ├── fetch-realtime.mjs   downloads the local realtime helper worker
 │   └── icons.mjs            regenerates the PNG icons and iOS launch images
-├── docs/                    operations note and release checklist
+├── docs/                    operations note, release checklist and privacy note
 ├── .github/workflows/       check.yml runs bun run check on GitHub Actions
+├── BOARD.md                 kanban cards for every ROADMAP item
 ├── CHANGELOG.md             user-visible changes by version
 ├── desktop/                 native Windows shell (wry + tao, uses WebView2)
 ├── dev/                     wrangler configs for local development
@@ -71,7 +78,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 221 checks
+bun run check              # typecheck, build, server, reset, 320 checks
 ```
 
 `bun run check` runs typecheck and build, uses a local server already on
@@ -82,33 +89,60 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test               # 221 checks against the running local server
+bun run test:migrations    # 12 schema-migration checks (no server needed)
+bun run test               # migrations + 308 checks against the local server
+bun run board              # list roadmap cards by column
+bun run board check        # cards match ROADMAP.md (id, priority, size, done-when)
 ```
 
 `.github/workflows/check.yml` runs `bun run check` in GitHub Actions on pushes
 to `main` and on pull requests. It has not run there yet: this repository has
 no remote.
 
-The suites create real circles over HTTP and assert on the responses, then
-leave them in the local database.
+The migration suite uses in-memory SQLite copies; the other suites create real
+circles over HTTP and assert on the responses, then leave them in the local
+database.
 
-- `test/features.mjs` — 110 checks: states, places and TTL, reciprocity, phone
-  and status-note validation/update/clear and circle visibility,
+- `test/migrations.mjs` — 12 checks on in-memory SQLite copies: an old schema
+  upgrades to version 1, the fixed v0.9.0 schema without a version table is
+  adopted once, `schema_migrations` records version, name and applied time, an
+  active legacy token gets a session row while a signed-out legacy token stays
+  invalid, a rerun is a no-op, a lost version record is re-adopted safely, a
+  recorded newer version stops older code, concurrent first boots record one
+  row, and a fresh database has every table, column and index.
+- `test/features.mjs` — 160 checks: states, places and TTL,
+  reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
-  key rotation and revocation, state write rate limits, reaction removal on
+  key rotation and revocation, state write rate limits, message write rate
+  limits (the 429 message is not stored), reaction removal on
   leave, the last-member circle delete, member removal with and without
-  content delete, reserved seats counting toward the six seats, one-time
-  re-admit links, early seat release, expired seats and links (aged in the
-  local D1 file by a test helper), react meta normalization, react rate-limit
-  atomicity and ordering, and last-leave cleanup of reserved seats and links.
-- `test/smoke.mjs` — 111 checks: auth, sign-in and sign-out revocation, messages,
-  media and thumbnails, edits, receipts, pin, tone fallback, rate limits,
-  native manifest/service-worker contracts, a redacted leave broadcast, a
-  live-socket presence probe, removed-socket and stale-ticket cutoff,
-  rotated-room isolation, photo delete cleanup, removal-with-delete of a member's messages, moments,
-  photos and thumbnails, one-time re-admit, and removal of the leaver's asks,
-  photos, thumbnails and moments.
+  content delete, reserved seats counting toward the six seats, safer invite
+  links (one-time and 24-hour modes, expiry by local clock backdating,
+  rotation, full-circle refusal, link limits, cleanup and racing joins),
+  one-time re-admit links, early seat release, expired seats and links (aged
+  in the local D1 file by a test helper), react meta normalization, react
+  rate-limit atomicity and ordering, last-leave cleanup of reserved seats and
+  links, and a `429` check for every mutating route.
+- `test/smoke.mjs` — 148 checks: strict CSP and baseline security headers on
+  the shell, mini, bundles, manifest, static privacy page and its CSS, signed
+  media and API; HSTS on HTTPS; a `/privacy` page with no scripts that shares
+  its text with the app bundle; the privacy helper follows the preview host's
+  `.html` redirect once and never loops; the service worker's CSP allows its
+  own same-origin fetch on the served file and through the Worker's `secure()`
+  path, never `default-src 'none'`, and its install refetches only the HTML
+  shell (the other URLs use the HTTP cache); the no-key offer waits 7 days and returns,
+  and the app keeps the **No sign-in key** badge and blocked sign-out text;
+  auth, sign-in and sign-out revocation, messages,
+  media and thumbnails, edits, receipts, pin, tone fallback, rate limits, native
+  manifest/service-worker contracts, a streamed data export zip with manifest
+  and multiple original media files, delete-circle refusal and cleanup, a redacted leave
+  broadcast, a live-socket presence probe, removed-socket and stale-ticket
+  cutoff, rotated-room isolation, simultaneous removals sharing one room
+  rotation and final-room tickets, expired-wave recovery, photo delete
+  cleanup, removal-with-delete of a member's messages, moments, photos and
+  thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
+  thumbnails and moments.
 
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
@@ -154,7 +188,9 @@ Without `VAPID_JWK`, push is simply off and the settings sheet says so. Without
 Deploy **after** changing secrets so the new values bind. `bun run build`
 prints the version and build hash; `/api/health`, `/api/config` and `/api/boot`
 return them, and Settings shows them in the footer. Compare the build hash with
-`/api/health` after each deploy.
+`/api/health` after each deploy. On boot the Worker applies pending schema
+migrations from `src/migrations.ts` and records each step in
+`schema_migrations`.
 
 ## Install on a phone
 
@@ -187,11 +223,19 @@ falls back quietly where one is missing.
   the whole share; abandoned payloads older than a day are pruned, and only
   the newest four are kept. iOS does not support web share targets, so sharing
   *out* of Orbit still uses its native share sheet.
-- **Reply from a notification.** Push notifications carry **Reply** and **Open
-  Orbit** actions. Reply focuses the composer directly, even from a cold
-  launch. Opening an ordinary or ask notification focuses the room without
-  reloading, so the scroll position and a half-written draft survive; an ask
-  also lights the where-are-you control in place.
+- **Notifications on or off per device.** Settings has one **Notifications**
+  switch. It asks browser permission only when turned on, sends this device's
+  subscription with the current session, and shows a test button while on.
+  Turning it off calls the unsubscribe route and removes the browser
+  subscription; other devices keep theirs. Denied and unsupported states show
+  plain text.
+- **Reply from a notification.** Where the browser supports notification
+  actions (Android Chrome and desktop browsers), push notifications carry
+  **Reply** and **Open Orbit** actions. Reply focuses the composer directly,
+  even from a cold launch. iOS web push does not show action buttons; tapping
+  the notification opens Orbit. Opening an ordinary or ask notification focuses
+  the room without reloading, so the scroll position and a half-written draft
+  survive; an ask also lights the where-are-you control in place.
 - **Native photo actions.** The photo viewer has **Share** (the system share
   sheet with a real image file where supported) and **Save**, with the same
   keyboard focus trap as the rest of the overlays.
@@ -224,10 +268,16 @@ second nested PWA on the same origin; if that happens, Orbit Now still opens as
 a web page, and a separate origin or native wrapper is the path to a second
 WebAPK.
 
-**Invite without a new account.** In People, tap the invite code to copy it,
-copy the join link, use the native share sheet, or open a ready-written text on
-a phone or an email on any device. These are plain links — no contact access
-and no extra service.
+**Invite without a new account.** In People, copy a one-time link or a 24-hour
+link, use the native share sheet, or open a ready-written text on a phone or an
+email on any device. Invite links are random and stored only as hashes; each
+expires within 24 hours, and a one-time link stops after its first join. A join
+claims the link and checks the seat in one guarded database batch, so racing
+joins never pass six seats; a dead link switches the gate to code entry. The
+7-character readable code stays for in-person joins and can be rotated at any
+time, which stops the old code. A full circle hides every invite action and
+refuses new links. These are plain links — no contact access and no extra
+service.
 
 **One key to return.** Each member gets a 16-character sign-in key (80 random
 bits) when they create or join. It is shown once and stored only as a SHA-256
@@ -241,9 +291,12 @@ keeps the member's seat. There is nothing to set up — no email service, no OAu
 client and no extra secret. Sessions are indexed rows in D1 that hold only
 hashes; the raw token lives in the device's HttpOnly cookie and local app
 storage (the Orbit Now handoff). The key is the account: if both the key and
-every signed-in device are lost, a full circle cannot re-admit that member.
-Members who joined before keys existed get a one-time offer, and can always make
-one in Settings; their current devices keep working without one.
+every signed-in device are lost, another member can remove the seat and send a
+one-time rejoin link while it is reserved. Members who joined before keys
+existed get a one-time offer, and can always make one in Settings; their current
+devices keep working without one. Until a key exists, Settings shows a **No
+sign-in key** badge, the offer returns after 7 days, and **Sign out of this
+device** stays blocked.
 
 **Make it yours:** Settings → Accent has the six circle colours (including the
 new Citrus) and a custom colour well. Settings → Atmosphere adds four subtle
@@ -251,6 +304,48 @@ sky presets (Midnight, Dawn, Grove and Tide) without changing the accent or
 anyone else's device. The accent flows through primary actions, own-message
 bubbles, focus rings, the install call-to-action and the Orbit Now surface.
 `favicon.svg` and the generated app icons carry the same orbital mark.
+
+## Privacy, export and your data
+
+- **The server can read your messages and media.** Orbit has no end-to-end
+  encryption; it needs plain text for thumbnails, push previews and optional
+  tone assist. Other members of your circle see what you share there; phone
+  numbers, status notes and shared spots are visible only to the circle.
+- **Where it lives.** Cloudflare runs the app, the D1 database and the R2 media
+  bucket. Push notifications pass through your browser maker's push service.
+  There are no analytics, ads, remote fonts or third-party trackers.
+- **Retention and deletion.** Messages and moments stay until deleted, leave or
+  removal. Leaving and removal-with-delete remove D1 rows, R2 originals and
+  every thumbnail. The last member leaving erases the circle's rows and every
+  R2 object under its media and thumbnail prefixes. Reserved seats expire after
+  30 days. Signing out revokes the session. Push subscriptions go when a member
+  leaves, is removed or the push endpoint is gone. Short-lived rate-limit
+  counters expire on their own; member counters also go on leave, seat release,
+  expired-seat cleanup and circle delete.
+- **Export.** Settings → **Export my data** downloads a zip with `export.json`
+  (your profile, circle, members, moments and the messages you can see) and
+  `media/` with the original photos and voice notes attached to those messages.
+  Each original is streamed straight into the zip, not buffered in memory.
+- **Delete the circle.** The last active member can delete the circle after a
+  confirm in Settings; it erases the circle's and members' rows, member
+  rate-limit counters, and every R2 object under the circle's media and
+  thumbnail prefixes, including uploads never attached to a message.
+- **One source for the note.** `docs/PRIVACY.md` builds the static `/privacy`
+  page (readable with JavaScript off) and the Settings sheet; this README
+  summarises it. The service worker leaves `/privacy` to the network, so a
+  cached app shell never stands in for the page.
+- **Lost key.** Another member can remove the seat and send a one-time rejoin
+  link while it is reserved.
+- **Security headers.** Every response carries a strict CSP (same-origin
+  scripts, no unsafe inline script; the boot style is allowed by hash), HSTS
+  over HTTPS, nosniff, frame, referrer and permissions headers. Existing static
+  files get them from the generated `_headers` file; the Worker also sets them
+  on API, client-route and static responses from `src/security.ts`, and gives
+  `/sw.js` the app CSP so the service worker can fetch. The build uses the same
+  CSP function for `_headers`, and the smoke check tests the Worker path for
+  `/sw.js` directly.
+- Full plain-language note (the source): [docs/PRIVACY.md](docs/PRIVACY.md).
+  Readable page: `/privacy`; same sections in Settings.
 
 ## Little things that keep it simple
 
@@ -359,15 +454,18 @@ it opens production.
   pixel. A 100-event local probe dropped from 3.5 ms to 0.5 ms of synchronous
   handler time.
 - **A smaller, earlier shell.** Release CSS is minified, the boot icon is
-  preloaded, the service worker fills its shell in parallel, and appending a
-  live message updates the transcript index instead of rebuilding all of it.
+  preloaded, the service worker fills its shell in parallel and reloads only
+  the HTML documents on install (the HTTP cache revalidates the rest), and
+  appending a live message updates the transcript index instead of rebuilding
+  all of it.
+- **Release budgets.** The build fails if the gzip sizes pass 50 kB for
+  `app.js`, 75 kB for the client total or 30 kB for the Worker.
 - **No blur on the conversation.** `backdrop-filter` on a scrolling list is the
   most expensive thing an old phone can be asked to paint, so message bubbles
   and the composer are opaque.
-- **Old-engine fallbacks.** A one-time probe measures real flex-gap support and
-  adds `.no-flexgap`, which the stylesheet turns into margins; inputs are 16px so
-  iOS never zooms on focus; `ResizeObserver` is optional; `100dvh` has a `100vh`
-  fallback.
+- **Old-engine fallbacks.** Inputs are 16px so iOS never zooms on focus;
+  `ResizeObserver` is optional; `100dvh` has a `100%` fallback. Flex gap is
+  required (D5 baseline: current and previous major Chrome, Safari 16.4+).
 - **Images** are resized to 1280px on the device and encoded as WebP where the
   browser can, JPEG where it cannot. WebP at the same quality is typically
   smaller than JPEG, so uploads are lighter on a phone connection.
@@ -391,6 +489,6 @@ it opens production.
 | --- | --- |
 | "Too many attempts" or HTTP 429 | Per-IP limits on create/join (8/hour) and per-member write limits (for example messages 120/min, state 30/10 min, leave 5/hour). Local: `bun run test:reset` clears the limits. |
 | Stale app after a deploy | Installed PWAs update on the second launch by design. Close and reopen. |
-| No notifications | `VAPID_JWK` not set, or the browser permission was denied. Settings shows a test button. |
+| No notifications | `VAPID_JWK` not set, the browser permission was denied, or the Settings toggle is off. |
 | Settings says push is not configured | The Worker has no `VAPID_JWK`; `/api/config` returns `pushKey: null`. |
 | A member sees no shared spots | Sharing is reciprocal: you see others' spots only while yours is fresh. |

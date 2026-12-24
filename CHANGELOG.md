@@ -3,10 +3,319 @@
 User-visible changes to Orbit. Version 1.0.0 is the release target and is not
 shipped yet.
 
+## [1.2] — 2026-12-24
+
+M5 Android feel (T15–T19), local build `f7a60f52c9`; not committed or
+deployed. The app version string stays `0.9.0` until the 1.0 release line;
+this entry records the Orbit 1.2 M5 work.
+
+### Added
+
+- **Install and home screen**: complete manifest (name, short name, standalone,
+  `#07060c` theme and background, 192/512/maskable icons), head meta,
+  install prompt from Settings and the install card, and an **Add to home
+  screen** hint. Icons are 256-colour indexed PNGs.
+- **Android feel**: fixed bottom navigation (Chat, People, Moments, Play,
+  Settings), safe-area and `100dvh` layout, Android back stack (child sheet to
+  parent sheet to room, overlays first), refresh button in the top bar, no
+  grey tap flash, control text selection off, and 44 px minimum touch targets
+  across the room, sheets, Settings, share sheet, palette and emoji tray.
+- **Offline shell and update path**: 18-URL versioned cache (`orbit-<build>`),
+  old caches deleted after a complete install, `/api/*` never cached, cached
+  snapshot painted before `/api/boot`, **You are offline. Messages send when
+  you are back online.** bar, disabled send with **Offline — sending is off**,
+  draft kept and no queued sends; **Update available.** with Reload when a new
+  worker takes over.
+- **Notifications**: one Settings **Notifications** switch that asks
+  permission only on tap, subscribes with the current session, shows **Send a
+  test notification** and unsubscribes this device. Denied, unsupported and
+  no-VAPID states are plain text. Sign-out, key rotation and expiry delete
+  linked push rows; legacy subscriptions still work.
+- **Share target**: text, links and images shared from another app stay a
+  draft until send; a direct Worker `/share` hit returns to the app instead
+  of an asset 404.
+- **M5 proof** (`test/proof.mjs`, `bun run test:proof`): 6 checks cover the app
+  gzip under 50 kB, no API or token URLs in the shell cache list, manifest
+  fields, share target, service worker registration and offline fallback.
+  The 50 kB app budget is kept; the app is 49,938 B gzip (1,262 B under),
+  client total 70.4 kB, Worker 29.2 kB.
+
+### Changed
+
+- The logged-out gate draws immediately and no longer waits for
+  `/api/config` before rendering; config arrives with the first boot after
+  create or join.
+- At 620 px height or less the decorative orbit ring is hidden so a 320×568
+  phone keeps a usable conversation feed (253 px on local build
+  `f7a60f52c9`), and the short-height tier keeps 44 px controls.
+
+### Measured and checked
+
+- Cached launch on local build `f7a60f52c9` at 390×844: `orbit:painted` at
+  25.9–27.6 ms from navigation start (`orbit:boot` at 16.3–17.6 ms; no layout
+  shift recorded). A cold launch with cached data reads the local snapshot,
+  removes the boot overlay and paints the last chat at once, starts
+  `/api/boot` in parallel and reconciles in place. With the server unreachable
+  it stays on cached messages (27.5 ms paint), shows the offline line, disables
+  send and keeps the draft.
+- Typecheck, build, 19 migration checks, 179 feature checks, 148 smoke checks
+  (`test/smoke.mjs` untouched), proof 6/6 and board check pass. Not checked on
+  Nick's Android phone yet; preview deploy and the phone acceptance bar are
+  pending.
+
+### M5.1 polish — local build `30eb29fdef`
+
+- **Long-room speed**: transcript windows cap at 48 rows; with 2,100 messages in
+  the cached snapshot (`orbit:painted` 33.3 ms, `orbit:boot` 15.7 ms) the room
+  opened with 16 DOM rows. A 61-step scroll pass across the whole history kept
+  at most 26 rows mounted; window updates averaged 2.73 ms, p95 3.7 ms and max
+  8.7 ms, with no update over 16.7 ms. The jump-to-latest pill now counts new
+  messages both while scrolled up and after a hidden tab or reconnect, and
+  updates its `aria-label`.
+- **Older history anchor fixed**: hiding the **Load earlier messages** button
+  after the last page no longer shifts the transcript. The anchor row stayed
+  at 11.0 px → 11.4 px in a delayed-fetch browser check instead of moving about
+  56 px.
+- **Reconnect and tab wake**: `online` and tab wake open one fresh socket and
+  resync after the last sequence; `wake()` ignores stale sockets by generation,
+  and transcript merges de-dupe by id and clientId. A fast double reconnect
+  and tab-wake check kept one copy, kept the draft, and left the jump pill at
+  `1 new message`.
+- **Accessibility**: icon-only buttons have `aria-label`s (Adjust tone, Add
+  photo, Voice note, Send, Ask …), bottom-nav buttons label their views and
+  hide decorative icons from screen readers, sheets make both the app and the
+  bottom bar inert, and fields, the palette search, composer and nav show clear
+  gold focus rings. The offline line contrast is 15.7:1 and the disabled send
+  keeps 0.62 opacity with the reason label.
+- **Send error line**: rate-limit and signed-out send failures show one plain
+  line above the composer with **Retry** and keep the draft. Retry reuses the
+  same clientId, so the server de-dupes it; a successful retry clears the line
+  and draft. Signed-out sends keep the session on screen instead of dropping
+  to the gate. Network retries also work; share-sheet sends keep their own
+  status line.
+- **Tests and checks**: new `test/m5-1.mjs` (`bun run test:m5-1`, also part of
+  `bun run test`) has 8 checks for 2,200-row window math, anchor offset through
+  an older-page prepend, and fast-reconnect de-dupe. Typecheck, build, 19
+  migration, 179 feature, 148 smoke, M5.1 unit 8/8, proof 6/6 and board check
+  pass. App gzip is 50,601 B (599 B under the 51,200 B limit); client total
+  71.2 kB, Worker 29.2 kB. Browser checks ran on local build `30eb29fdef` at
+  390×844; phone acceptance and preview deploy are still pending.
+
+### M5.2 robustness on slow links — local build `49494bd6a7`
+
+- **Slow link**: the preview tool has no real 4G throttle, so slow responses
+  were simulated with delayed `fetch`. A cached launch with the server stopped
+  used the service-worker shell and snapshot (`orbit:boot` 18.2 ms,
+  `orbit:painted` 26.0 ms, 16 rows, offline line shown). While `/api/boot` was
+  delayed the chat stayed visible; two `online` events shared one `/api/boot`
+  request. A text send under a delayed POST showed `sending…`, then settled
+  with 1 POST. Photo and voice bubbles also show `sending…` during upload.
+- **Media retry**: photo and voice uploads keep their blob until the message
+  confirms, show one error line with Retry, and drop the optimistic bubble on
+  failure. A failed photo upload retried once (1 failed upload + 1 successful
+  upload, 1 message POST). A photo or voice message POST that failed with 429
+  left the upload count at 1; Retry reused the same clientId and mediaKey
+  (2 POSTs, 1 upload) and cleared the line. Blob URLs are revoked on success,
+  and voice cleanup now clears `audio.src`.
+- **Photo placeholder**: photo rows keep their reserved box (260×195 before
+  and after retry); rows without dimensions fall back to a 220×165 box. A
+  gradient placeholder with a `loaded` class covers slow images, and the
+  animation stops under reduced motion.
+- **Memory**: in a synthetic 2,100-message room, 60 scroll steps mounted 10–22
+  rows (max 22), kept the DOM at 274 nodes, averaged 1.95 ms per window update
+  (max 3.6 ms), and left 0 active blob URLs. Ten sheet open/close cycles peaked
+  at 500 DOM nodes and returned to 274; ten lightbox cycles peaked at 283 and
+  returned to 274, with 0 active blob URLs. The transcript height cache is now
+  capped at 512 entries (mounted rows kept) and is covered by a unit check.
+- **Background and wake**: simulated hiding for 60 s, with a message arriving
+  from the other member, then returning with `visibilitychange` and `online`
+  together. One ticket POST, one `/api/boot`, one resync GET and one new
+  WebSocket (1 active) ran; `scrollTop` stayed at 800 with the same top row and
+  offset, the draft stayed in the composer and storage, the new message
+  appeared once in the DOM and snapshot, and the pill read `1 new message`
+  until tapped. Slow wake/resync triggers now share in-flight boot and ticket
+  requests.
+- **Tests and checks**: new `test/m5-2.mjs` (`bun run test:m5-2`, also part of
+  `bun run test`) has 2 checks for the height-cache cap. Typecheck, build,
+  19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2, proof 6/6 and
+  board 39 cards pass. App gzip is 50,848 B / 51,200 B (352 B under); client
+  total 71.5 kB, Worker 29.2 kB. Browser checks ran on local build
+  `49494bd6a7` at 390×844; nothing is committed or deployed, and real slow-link
+  phone testing still waits on preview deploy and Nick's phone.
+
+### M5.3 reliability and room to grow — local build `1444ffb66c`
+
+- **Bundle room**: app gzip is 49,263 B / 51,200 B (1,937 B under the
+  50 kB budget; client total 73.3 kB, Worker 29.2 kB) and `test/proof.mjs` now
+  fails unless the app is at least 1.5 kB under the budget. The repeated SVG
+  icon markup moved to a shared inline sprite in the cached HTML shell, and
+  the static prompt decks moved to a cached HTML template, leaving only small
+  `<use>` and lookup code in `app.js`. Removed the unused `.wrap` CSS rule and
+  reused the repeated sign-in-key hint string.
+- **Error boundary**: one top-level guard on `error` and `unhandledrejection`
+  saves the draft and shows one plain line, **Something went wrong. Draft
+  kept.**, with **Reload**. It shows no raw error, token or third-party log.
+  A browser check threw a real uncaught render error: one alert line and one
+  Reload button appeared, the draft stayed in the composer and storage, and
+  Reload restored the room with the draft intact.
+- **Self-check in Settings**: a quiet private sheet shows five lines with
+  Pass or Fail: App version, Worker reachable, Service worker active, Push
+  state and Session age. It shows no tokens, device labels or other members'
+  data. Local browser check on `1444ffb66c`: version `Orbit 0.9.0 · build
+  1444ffb66c` Pass, worker Reachable Pass, service worker Active Pass, push
+  `Not set up on this server` Fail (no VAPID locally), session age `1 min`
+  Pass; the token and partner name were absent from the sheet.
+- **Storage hygiene**: the local snapshot is capped at 96 KiB (98,304
+  characters); an oversized snapshot is removed on read and not written. The
+  offline shell cache is capped at 2 MB during install; an oversized cache is
+  deleted instead of kept. Settings has **Clear local data** with a confirm
+  step: Cancel kept the snapshot, draft, cached shell and session; Confirm
+  removed the snapshot, drafts and `orbit-*` caches, cleared the composer and
+  showed `Local data cleared`, while keeping the session token, preferences
+  and unrelated caches.
+- **Tests and checks**: new `test/m5-3.mjs` (`bun run test:m5-3`, also part of
+  `bun run test`) has 5 checks for the error-boundary copy and wiring, five
+  self-check pass/fail lines, snapshot cap, and the clear-data plan. Typecheck,
+  build, 19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5,
+  proof 6/6 and board 39 cards pass. Not committed or deployed; preview deploy
+  and Nick's phone check remain pending.
+
 ## [Unreleased]
 
 ### Added
 
+- **Device sessions and signed-in devices (M4, T11–T14)**: schema migration
+  step 3 (`device sessions`) adds a public session id, a short device label, a
+  client kind and a last-seen time to each session, and links new push
+  subscriptions to the session that created them. `GET /api/sessions` lists
+  the signed-in member's own sessions with the current session first, then
+  newest last seen; `PATCH /api/sessions/:id` renames one (1–40 characters, no
+  control characters or `<>`, 30/hour); `DELETE /api/sessions/:id` signs one
+  device out and removes its push rows (30/hour); and
+  `POST /api/sessions/signout-others` signs out every other device while
+  keeping the current session and the sign-in key (10/hour). Unknown or
+  other-member ids return 404. Settings has a **Signed-in devices** sheet with
+  **This device**, inline rename, per-device **Sign out**, **Sign out other
+  devices** with a count confirm, the no-key guard, a plain error line and a
+  refresh after each change. The gate and rejoin send a short fixed-word device
+  label (for example `Windows · Edge`); old sessions without a label show
+  `Device`. `export.json` includes the session list with no token or hash. The
+  app build target moved from es2018 to es2020 to stay inside the 50 kB budget
+  while matching D5. Local build `e6e247a0b7` (not committed or deployed) ran
+  typecheck, build (app 49.6 kB, client total 70.8 kB, Worker 29.0 kB gzip),
+  19 migration checks, 174 feature checks and `bun run board check`; the
+  devices sheet and 320 px layout were not checked in a browser, and
+  `test/smoke.mjs` was not touched.
+- **No-key state stays visible (T10)**: Settings shows a **No sign-in key**
+  badge beside the Sign-in key label until a key exists; it hides when a key
+  is made there or found on another device. The one-time key offer for members
+  who joined before keys returns after 7 days (`src/client/key-nudge.ts`) and
+  stops once a key exists. **Sign out of this device** stays blocked without a
+  key and says "Make a sign-in key first. You need it to come back." Three
+  smoke checks cover the 7-day rule and the badge and blocked-sign-out text.
+  Local browser check on build `8b55878a5b` (member key cleared in local D1):
+  the offer showed, the stored time ruled out a return within 7 days and
+  allowed one after 8 days, the badge showed in Settings, sign-out was blocked
+  with the session kept, creating a key showed the key once, and the badge was
+  hidden afterwards. Preview `8b55878a5b` showed the badge hidden for a member
+  with a key (test circle deleted). `bun run check`: 318 checks (12 migration,
+  160 feature, 146 smoke); gzip sizes app 49.8 kB (budget 50 kB), client total
+  71.1 kB (budget 75 kB), Worker 27.6 kB (budget 30 kB).
+- **Safer invite links**: People now makes random invite links in two modes:
+  a one-time link that stops after its first join, and a 24-hour link that can
+  seat more than one person within a day. Both are stored only as SHA-256
+  hashes and always expire within 24 hours. `/?invite=...` opens the join gate
+  for that link; a join claims the link, checks the seat and name, and writes
+  the member, session and system line in one guarded D1 batch, so racing joins
+  never pass six seats or reuse a one-time link. If the link is dead, the gate
+  switches to code entry and offers **Use the code instead**. A full circle
+  returns `circle_full`, hides every invite action in People and in the command
+  palette, and does not spend a one-time link on a refused join. The
+  7-character readable code stays for in-person joins and still rotates. Links
+  are deleted with the circle, on last-member leave and on a raced last-two
+  leave; expired rows are cleared on the next link creation. Schema migration
+  version 2 adds the `invites` table. The service worker serves `?invite=` from
+  the network first and reloads open invite windows on a shell upgrade, like
+  `?rejoin=`. Feature checks cover one-time use, repeated 24-hour joins, expiry
+  by local clock backdating, unknown links, code rotation, full-circle refusal,
+  invite-link limits, invite cleanup and racing joins; smoke checks the
+  service-worker reload.
+- **A `429` test for every mutating route**: remaining limits now have explicit
+  checks — circle create/delete, join, sign-in, rejoin, invite code rotation,
+  invite link creation, tone assist, media upload, message edit/delete/answer/pin,
+  moments add/done, place (POST and DELETE), profile name/phone/note, push
+  subscribe/unsubscribe/test, realtime tickets, leave, member removal, rejoin
+  links, seat release, key rotation, session cookie renewal and sign-out.
+  Leave and seat release pre-fill the local
+  counter because a successful call removes the seat; all other checks send
+  real bursts and assert both the allowed count and the single `429`. Local
+  build `8b55878a5b` passes `bun run check`: 318 checks (12 migration, 160
+  feature, 146 smoke), gzip sizes app 49.8 kB (budget 50 kB), client total
+  71.1 kB (budget 75 kB), Worker 27.6 kB (budget 30 kB). Preview build
+  `60e9cb70c7` passed 49 live checks (headers, `/privacy`, invite join, export
+  and delete circle) and deleted its test circle. Preview build `fa17b3076c`
+  adds the service-worker CSP fix below and passed the browser pass. Preview
+  build `dc8a877741` adds the polish and speed pass below. Preview build
+  `8b55878a5b` adds the no-key state card above; local build `f8cbf423df`
+  adds the Worker-path `/sw.js` CSP smoke checks.
+- **Export my data** in Settings downloads a zip with `export.json` (your
+  profile, circle, members with a `removedAt` marker for reserved seats,
+  moments and visible messages, including reactions and metadata) and `media/`
+  with the original photos and voice notes attached to those messages. It
+  needs a signed-in session, is limited to 6 per hour and leaves out deleted
+  messages and other members' phone numbers. The zip writer is now
+  `src/zip.ts`: it reads each R2 original once as a stream, computes the CRC as
+  bytes pass and never holds a whole file in memory.
+- **Delete the circle** in Settings lets the last active member erase the circle
+  after a confirm. It deletes every R2 object under the circle's media and
+  thumbnail prefixes (originals, thumbnails and uploads never attached to a
+  message), messages, moments, subscriptions, sessions, reserved seats, members,
+  member-seat rate-limit counters and the circle row. Last-member leave and
+  raced last-leave sweeps do the same sweep; seat release and expired-seat
+  cleanup also clear that member's rate-limit counters. While another member is
+  active the server refuses with `not_last_member`. Smoke checks cover refusal,
+  foreign origin, success, session revocation, invite-code loss and media
+  removal.
+- **Privacy note** in plain words, written once in `docs/PRIVACY.md`. The build
+  turns it into a static `/privacy` page (`privacy.html` plus a small
+  `privacy.css`) with no script, served at `/privacy` and linked from the join
+  gate and Settings, and injects the same sections into the Settings sheet. It
+  covers what is stored, that the server can read content, Cloudflare and push
+  services, retention, push endpoints, who sees phone numbers, no analytics,
+  export and deletion, and the lost-key rule. README has a shorter summary.
+  `sw.js` leaves `/privacy` to the network so a cached app shell never stands in
+  for the static note.
+- **Security headers on every response**: strict CSP (`script-src 'self'`, no
+  unsafe inline script, the one inline boot style allowed by its build hash),
+  HSTS over HTTPS, nosniff, frame, referrer and permissions headers on HTML,
+  JS, CSS, manifest, signed media, API and client routes. Existing static files
+  get them from a generated `_headers` file; the Worker adds them to API and
+  client-route responses. Smoke checks cover each response kind and HSTS on
+  HTTPS only.
+- **Kanban board**: `BOARD.md` holds one card per roadmap item across Backlog,
+  Ready, Doing, Review and Done. `bun run board` lists cards,
+  `bun run board move <ID> <column>` moves one and `bun run board check` fails
+  if a card is missing, duplicated or differs from ROADMAP.md on priority, size
+  or done-when.
+- **Versioned schema migrations**: `src/migrations.ts` holds numbered steps and
+  the new `schema_migrations` table records the version, name and applied time
+  of each one. Boot reads the recorded version and runs only pending steps; a
+  normal cold start runs no DDL, and only the one-time baseline step inspects
+  columns when adopting a database made before migrations existed. Version 1 is
+  the v0.9.0 baseline and adopts fresh, very old or current production-shaped
+  databases once: it adds missing columns and indexes and backfills legacy
+  sessions. Twelve migration checks in `test/migrations.mjs` run on in-memory
+  copies with fixed DDL and prove an active legacy token gets a session, a
+  signed-out legacy token stays invalid, a second run is a no-op, a lost
+  version record is re-adopted safely, a recorded newer version stops older
+  code, and concurrent first boots record one row. A legacy-shaped local D1
+  migrated by the real local Worker let an active legacy token sign in
+  (`/api/me` 200) while a signed-out legacy token stayed 401.
+- Sign-out is rate-limited (30 per hour per member). 264 checks (12 migration,
+  112 feature, 140 smoke), including message write rate limits (the 429 message
+  is not stored), the header checks, export zip parsing with multiple streamed
+  media files, delete-circle checks, the static privacy page sharing its text
+  with the app bundle, and the service worker bypass for `/privacy`.
 - Remove a member from their profile card after a confirm. Choose **keep their
   history** or **delete their messages and moments**; their sessions, push
   subscriptions, phone, note, place and sign-in key stop at once. The seat stays
@@ -29,13 +338,92 @@ shipped yet.
   that started before removal lands in the fresh room. The main app signs out
   and closes its socket, Orbit Now signs out and stops reconnecting, and
   remaining clients reconnect to the fresh room.
+- Two removals on the same circle at the same time share one removal wave and
+  one room rotation. A removal that lands within 50 ms after the wave released
+  also joins it instead of rotating again. A ticket requested while a removal
+  is in flight waits for it to finish, and a ticket minted while a wave starts
+  is discarded and retried, so remaining clients reconnect only to the final
+  room. Removal frames publish to the room clients occupied before the wave;
+  a late join also publishes to the final room. A stalled wave expires after
+  one minute so tickets and later removals recover.
 - Expired seats and links are tested by backdating a reservation in the local
   D1 file: the expired link returns 404, the seat leaves the reserved list and
   the old name and seat can be used again.
-- 221 HTTP checks: 110 feature and 111 smoke, including react meta normalization, react rate-limit atomicity and ordering, last-leave cleanup of reserved seats and rejoin links, removal socket cutoff and rotated-room isolation.
+- Fourth-pass checks reached 231 HTTP checks (110 feature and 121 smoke; now 264 with this pass), including react meta normalization, react rate-limit atomicity and ordering, last-leave cleanup of reserved seats and rejoin links, simultaneous removal serialization and final-room tickets, expired-wave recovery, removal socket cutoff and rotated-room isolation.
+
+### Fixed
+
+- **Service worker CSP test covers the Worker path**: the smoke check for
+  `/sw.js` now also calls the Worker's response wrapper with `/sw.js`, which is
+  the path the preview host uses, because local Wrangler serves `/sw.js` with
+  the app CSP from `_headers` and hid the preview bug. A focused check fails if
+  the Worker path gives `/sw.js` `default-src 'none'`. The CSP strings and
+  response headers moved from `src/worker.ts` to `src/security.ts`, shared by
+  the Worker and the generated `_headers` in `scripts/build.mjs`. Local build
+  `f8cbf423df` passes 320 checks (12 migration, 160 feature, 148 smoke) with
+  the same gzip sizes (app 49.8 kB, client total 71.1 kB, Worker 27.6 kB); not
+  deployed to preview (which stays on `8b55878a5b`).
+- **Service worker on the preview host**: the preview host runs the Worker
+  for static files, and the plain CSP `default-src 'none'` on `/sw.js` bound
+  the service worker itself, blocking its `fetch()` calls. A fresh browser
+  cache stayed empty and an invite link showed the offline page. `/sw.js` now
+  gets the app CSP (`src/worker.ts`), so `connect-src 'self'` lets the worker
+  fill its cache; a smoke check requires that `/sw.js` carries
+  `connect-src 'self'` and not `default-src 'none'`. Preview `fa17b3076c`
+  passed the browser pass: the gate (dead invite fallback and **Use the code
+  instead**), `/privacy` and the in-app Privacy note, Settings **Export my
+  data** (zip download and "Export ready"), and the **Delete the circle**
+  confirm (cancel and confirm; old session 401).
+- **Privacy page on the preview host**: the preview asset layer redirects
+  `/privacy.html` to `/privacy`, which is the same Worker route, so the page
+  looped with 307 responses on the first preview deploy. The Worker now follows
+  that same-origin redirect once (`src/privacy.ts`); a smoke check covers direct
+  serve, one redirect and no loop. Preview live check on `60e9cb70c7` returned
+  the static page from `/privacy` and `/privacy.html`.
 
 ### Changed
 
+- **Polish and speed pass** (local build `dc8a877741`): the service worker
+  install now reloads only the two HTML documents (`/` and `/mini`) and lets
+  the HTTP cache answer or revalidate the other 13 shell URLs, which send
+  `ETag` and `Cache-Control: public, max-age=0, must-revalidate`. Before,
+  install reloaded all 15 URLs, so a first visit downloaded `app.js`,
+  `styles.css` and `icon-192.png` a second time right after the page loaded
+  them. A local server log with a fresh incognito tab on `dc8a877741` showed
+  those three requests return `304 Not Modified` during install (about 245 kB
+  less downloaded on that first install), and the cache still held all 15
+  shell URLs; a smoke check covers the install requests. `migrate()` now reads
+  `schema_migrations` directly and creates the table only when the read
+  reports `no such table`, so a normal cold start makes one D1 query for
+  migrations instead of two (the expiry sweep stays separate). `secure()`
+  reuses the parsed request URL, so a response does not parse it again. Local
+  build `dc8a877741` passes 315 checks (12 migration, 160 feature, 143 smoke)
+  with the same gzip sizes; preview `dc8a877741` loaded the gate in a fresh
+  incognito tab with the service worker active and all 15 shell URLs cached.
+- Local build `512046680d` adds the data and trust pass and versioned schema
+  migrations on top of `8af1adacf9`. Build-time gzip budgets now fail the build
+  if `app.js` passes 50 kB, the client total 75 kB or the Worker 30 kB; this
+  build is 49.2 kB app, 70.4 kB client total and 26.6 kB Worker gzip. The Settings footer says the
+  server can read messages and media (no end-to-end encryption) and that there
+  are no analytics, ads or trackers. README now says iOS web push does not show
+  Reply/Open action buttons and that a lost key can be recovered by another
+  member's removal and one-time rejoin link.
+- Fourth performance pass (`8af1adacf9`): join, rejoin and remove fold their
+  lookups, rate attempts, link/seat claims, writes and response reads into
+  fewer D1 batches; remove uses `RETURNING` rows and keeps its release guarded,
+  and a near-simultaneous removal joins the previous wave for 50 ms. Ticket
+  minting now polls the realtime helper quickly until its route deadline
+  instead of sitting out publish retries and failing; after 60 rapid sends the
+  first ticket no longer returns 503 (it waited 0.92 s instead of failing at
+  1.55 s) and all 10 follow-up tickets returned 200. The client defers the
+  flex-gap layout probe and first jump-button measurement until after paint,
+  drops duplicate pad layout writes and keeps the existing paint marks. Local
+  REST medians (two runs, before → after): join 24.8 → 15.6–15.9 ms, rejoin
+  25.9–26.4 → 15.3–19.8 ms, remove 26.7–28.5 → 19.5–22.0 ms. Local browser
+  with 60 messages: snapshot-less paint 103.7 → 95.5 ms, warm snapshot paint
+  39.3 → 32.0 ms, hydrate-to-paint 11.7 → 7.5 ms; 260 DOM nodes. App 46.4 kB
+  gzip, client total 67.5 kB gzip, Worker 24.1 kB gzip. The 8x/4x aims were
+  not reached.
 - Performance pass: auth loads the circle in the same D1 query, rate limits use
   one guarded atomic statement (denied requests stay read-only), boot, People
   and history batch their reads, media URLs cache one HMAC per circle and week,

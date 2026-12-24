@@ -1,14 +1,95 @@
 # Orbit — Roadmap to 1.0
 
-Status: 18 December 2026. Production runs `b636be1c3a` (version `0.9.0`, built
-from `136bb4f`). Preview runs `eb2470aa30` with member removal, reserved seats,
-one-time re-admit links and three performance passes plus a behavior-neutral
-cleanup (published and checked by preview API benchmarks and local checks; the
-client changes were checked in the local browser before the cleanup). Local
-build `93f864e29c` adds immediate realtime room rotation on removal and reloads
-open rejoin links on the cached 0.9.0 shell; it is not deployed yet. The
-`v0.9.0` tag points to the earlier baseline that built `d419a21dc1`. The newer
-preview build `eb2470aa30` is not in production yet.
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) planned 24 December 2026; T15 done 24 December 2026 in local build `08e9daa660`; T16 done 24 December 2026 in local build `8a73549331`; T17 done 24 December 2026 in local build `526668c682`; T18 done 24 December 2026 in local build `86d8a3e682`; T19 done 24 December 2026 in local build `f7a60f52c9` (M5 done; phone acceptance and preview deploy pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef`; M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; not committed or deployed; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; not committed or deployed); next milestone M6 — Native fallback decision.
+Production runs `b636be1c3a` (version `0.9.0`, built
+from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
+built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
+adds the Worker-path `/sw.js` CSP smoke checks on top of `8b55878a5b` and is
+not deployed yet. `8b55878a5b` adds safer invite links (one-time or 24-hour, stored
+hashed, claimed in one guarded D1 batch), schema migration step 2 (`invites`),
+a `429` test for every mutating route, strict security headers on every
+response, a data export zip, last-member circle delete with full R2 prefix
+sweeps, one privacy note (`docs/PRIVACY.md`) rendered as a static `/privacy`
+page and in Settings, message rate-limit tests, versioned schema migrations
+recorded in a `schema_migrations` table and build-time gzip budgets.
+Preview build `60e9cb70c7` passed 49 live HTTP checks and deleted its test
+circle: headers on the shell, mini, assets, `/privacy`, `sw.js` and
+`/api/health`; the static `/privacy` and `/privacy.html` pages; test circle
+create, one-time invite join (reuse 404), media upload, messages, a moment;
+export zips for two members with the original photo bytes and a deleted
+message left out; delete-circle refusal (409) while a second member was
+active, foreign origin 403, then last-member delete with both sessions revoked
+and media, join code and invite link gone. `fa17b3076c` fixes the
+service-worker CSP on the preview host (`/sw.js` now gets the app CSP) and
+passed a browser pass: the gate (dead invite link falls back to code entry),
+**Use the code instead**, the `/privacy` link and page, the Settings Privacy
+note, Settings **Export my data** (zip download and "Export ready"), and the
+**Delete the circle** confirm (cancel and confirm; old session 401); the test
+circle was deleted. The preview boot ran the migration path without error and
+step 2 is in use (`POST /api/invites` works); the preview D1
+`schema_migrations` rows were not read directly (no preview D1 query access
+from the local session). `dc8a877741` adds a polish and speed pass on top of
+`fa17b3076c`: the service worker install reloads only `/` and `/mini` and
+lets the HTTP cache revalidate the other 13 shell URLs, `migrate()` reads the
+schema version in one D1 query on a normal cold start, and `secure()` reuses
+the parsed URL. `bun run check` on `dc8a877741` passed 315 checks (12
+migration, 160 feature, 143 smoke); a fresh incognito tab on preview
+`dc8a877741` loaded the gate with the service worker active and all 15 shell
+URLs cached. `8b55878a5b` closes T10 on top of that: Settings keeps a **No
+sign-in key** badge until a key exists, the one-time offer for members who
+joined before keys returns after 7 days (and stops once a key exists), and
+sign-out stays blocked without a key. `bun run check` on `8b55878a5b` passed
+318 checks (12 migration, 160 feature, 146 smoke); local and preview checks
+passed (below). Local build `f8cbf423df` moves the Worker security headers and
+CSP strings to `src/security.ts` (shared with the generated `_headers`), calls
+the Worker's `secure()` with `/sw.js` in the smoke test as the preview host
+does, and adds a focused check that fails if `/sw.js` gets `default-src 'none'`;
+`bun run check` on `f8cbf423df` passed 320 checks (12 migration, 160 feature,
+148 smoke), but the build is not deployed to preview. The first deploy of the tree, `cefc403f58` (04:08
+UTC), exposed a `/privacy` redirect loop on the preview asset layer;
+`60e9cb70c7` follows that redirect once (`src/privacy.ts`). Earlier preview
+builds `77c83fd785` (19 live checks on 18 December) and `eb2470aa30` are no
+longer live. Local build `512046680d` builds on `8af1adacf9` (immediate
+realtime room rotation on removal, one shared rotation with a 50 ms late-join
+window, tickets waiting only while a removal is in flight, reload of open
+rejoin links on the cached 0.9.0 shell, batched join/rejoin/remove D1 work and
+deferred first-paint layout probes) and adds the security headers, export zip,
+circle delete, privacy note, message rate-limit tests, versioned migrations
+and gzip budgets. None of these builds is committed. The
+`v0.9.0` tag points to the earlier baseline that built `d419a21dc1`. Production
+`b636be1c3a` already contains the removal/rejoin changes from `77c83fd785` plus
+the first performance pass, but not builds `77c83fd785`, `8af1adacf9`,
+`512046680d`, `cefc403f58`, `60e9cb70c7`, `fa17b3076c`, `dc8a877741`, `8b55878a5b` or `f8cbf423df`. `BOARD.md` tracks every roadmap item as a kanban card
+(`bun run board`); `bun run board check` fails if a card drifts from ROADMAP.md.
+The 20 December 2026 review settled the invite model (D4: T9 stays in 1.0 as
+P1), the browser baseline (D5: no Firefox), the 429 rule (T2: one test per
+mutating route) and the Android question (D7: stay with the PWA).
+
+M5.2 slow-link robustness (local build `49494bd6a7`, 24 December 2026) adds
+photo and voice retry without a second upload, pending bubbles, a gradient
+image placeholder with a reserved fallback box, a 512-entry height-cache cap,
+audio cleanup, and shared in-flight boot/ticket/resync requests for slow wake.
+Delayed-fetch browser checks (the preview tool has no real network throttle)
+covered pending sends, retries, a 2,100-message scroll pass (max 22 rows, DOM
+274, 0 active blob URLs), 10 sheet and 10 lightbox cycles, and a simulated
+60-second hide/wake (one socket, one message copy, draft and scroll kept).
+Typecheck, build, 19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2,
+proof 6/6 and board 39 cards pass. Not committed or deployed; preview deploy
+and Nick's phone acceptance remain pending.
+
+M5.3 reliability and room to grow (local build `1444ffb66c`, 24 December 2026)
+trims the app to 49,263 B gzip (1,937 B under the 50 kB budget; client total
+73.3 kB): the SVG icon set and static prompt decks moved to the cached HTML
+shell, the unused `.wrap` CSS rule went away, and the proof script now requires
+at least 1.5 kB headroom. It adds a top-level error boundary with a Reload
+button that keeps the draft, a private Settings self-check with five Pass/Fail
+lines (version, worker, service worker, push state, session age), a 96 KiB
+snapshot cap, a 2 MB shell-cache cap, and a confirmed **Clear local data**
+button. `test/m5-3.mjs` adds 5 unit checks; browser checks covered the error
+boundary, self-check output with no token or partner data, and clear-data
+cancel/confirm. Typecheck, build, 19 migration, 179 feature, 148 smoke, M5.1
+8/8, M5.2 2/2, M5.3 5/5, proof 6/6 and board 39 cards pass. Not committed or
+deployed; preview deploy and Nick's phone acceptance remain pending.
 
 `package.json`, `desktop/Cargo.toml` and `desktop/Cargo.lock` now say `0.9.0`;
 `1.0.0` is reserved for the release gate. The app works and is deployed. The
@@ -43,13 +124,67 @@ Shipped and live:
 - Rate limits on content and account writes. Leaving removes the member's R2
   originals and thumbnails, moments, reactions and asks; the last member
   deletes the circle. Photo delete removes originals and thumbnails too.
-- `bun run check` (221 HTTP checks: 110 feature, 111 smoke), typecheck, a 46.4 kB
-  gzip app bundle, a 67.5 kB gzip shell and a 23.1 kB gzip Worker. Version and
-  build hash show in `/api/health`, `/api/config`, `/api/boot` and Settings.
-- Performance passes in preview: fewer D1 round trips per request, guarded
-  atomic rate limits, cached media signatures, background realtime publish with
-  ordered event groups, progressive Catmull-Rom thumbnails and reused transcript
-  rows while scrolling. A second pass checks the schema once per cold start,
+- Local build `f8cbf423df` (not committed; preview runs `8b55878a5b`):
+  `bun run check` passes with 320 checks (12 migration, 160 feature, 148 smoke), typecheck,
+  build, `bun run board check`, a 49.8 kB gzip app bundle (under the 50 kB
+  budget), a 71.1 kB gzip client total and a 27.6 kB gzip Worker. The
+  build fails if app passes 50 kB, client total 75 kB or Worker 30 kB gzip.
+  Carries the `8af1adacf9` measurements: local REST medians (two runs) join
+  24.8 → 15.6–15.9 ms, rejoin 25.9–26.4 → 15.3–19.8 ms, remove 26.7–28.5 →
+  19.5–22.0 ms; after 60 rapid sends the first ticket waited 0.92 s and all 10
+  succeeded instead of failing at 1.55 s with 503; local browser with 60
+  messages snapshot-less paint 103.7 → 95.5 ms, warm snapshot paint 39.3 →
+  32.0 ms, hydrate-to-paint 11.7 → 7.5 ms. This build adds a strict CSP
+  (same-origin scripts, no unsafe inline script, boot style by hash), HSTS over
+  HTTPS, nosniff, frame, referrer and permissions headers on static files
+  (`_headers`), API and client-route responses; a zip export (`src/zip.ts`)
+  that reads each R2 original once as a stream via `head()` plus a single
+  `get()`; last-member circle delete and last leave sweeping every R2 object
+  under the circle's media and thumbnail prefixes, plus member rate-limit
+  counters; a static `/privacy` page with no script, built from
+  `docs/PRIVACY.md` together with the Settings sheet sections; a sign-out rate
+  limit and message 429 tests; gzip build budgets; versioned D1 migrations in
+  `src/migrations.ts` with a `schema_migrations` version table and twelve
+  migration checks in `test/migrations.mjs` (in-memory copies of old, fixed
+  v0.9.0 and fresh schemas, plus a legacy-shaped database migrated by the real
+  local Worker and D1); safer invite links (one-time or 24-hour, stored
+  hashed, one guarded D1 batch) with migration step 2 (`invites`) and a `429`
+  test for every mutating route; the privacy helper that follows the preview
+  host's `/privacy.html` → `/privacy` redirect once; the `/sw.js` app CSP so
+  the service worker can fetch on the preview host; a browser pass covering
+  the gate, `/privacy`, Settings export and the delete-circle confirm; a
+  board check that compares priority, size and done-when with ROADMAP.md; and
+  a polish and speed pass: the service worker install reloads only `/` and
+  `/mini` and lets the HTTP cache revalidate the other 13 shell URLs (local
+  fresh-profile server log: `app.js`, `styles.css` and `icon-192.png` returned
+  `304 Not Modified` during install, about 245 kB less downloaded, and all 15
+  URLs were cached), `migrate()` reads the version in one D1 query when the
+  table exists, `secure()` reuses the parsed request URL and a smoke check
+  covers the install requests; T10 adds a **No sign-in key** badge in Settings
+  until a key exists, a 7-day return for the one-time offer
+  (`src/client/key-nudge.ts`) that stops once a key exists, and a blocked
+  sign-out without a key, with three smoke checks.
+  Recorded checks: preview build `60e9cb70c7` passed 12 migration, 160 feature
+  and 141 smoke checks (313) and 49 live HTTP checks; preview build
+  `fa17b3076c` passed 314 checks (12 migration, 160 feature, 142 smoke) and
+  the browser pass; local and preview build `dc8a877741` passed 315 checks (12
+  migration, 160 feature, 143 smoke) and a preview gate and service-worker
+  cache check; build `8b55878a5b` passed 318 checks (12 migration, 160 feature,
+  146 smoke), a local browser check of the no-key state (key cleared in local
+  D1) and a preview check on a member with a key (gate, service-worker cache,
+  badge hidden). Local build `f8cbf423df` passed 320 checks (12 migration, 160
+  feature, 148 smoke), including the Worker-path `/sw.js` CSP checks; the
+  focused check failed when `/sw.js` was temporarily given `default-src 'none'`.
+  The browser tool's real mouse clicks did not reach the page
+  during the T10 local check, so those UI steps used DOM `.click()` in the
+  page. Version and build hash show in `/api/health`,
+  `/api/config`, `/api/boot` and Settings.
+- Performance passes tested on earlier preview builds (`b297102a08`,
+  `d91f499fc0` and `eb2470aa30`; none is live now): fewer D1 round trips per
+  request, guarded atomic rate limits, cached media signatures, background
+  realtime publish with ordered event groups, progressive Catmull-Rom thumbnails
+  and reused transcript rows while scrolling. A second pass checks the schema
+  once per cold start,
   skips it on health/config/media, batches auth, rate limit and writes, and cuts
   client listeners and eager audio. Preview medians on `b297102a08` (from
   `b636be1c3a`): boot 189.6 → 111.5 ms, history 187.5 → 106.9 ms, send 298.0 →
@@ -67,16 +202,30 @@ Shipped and live:
   redundant leave/media and stream branches plus the profiling-only
   `orbit:stream` measure, and keeps the same round trips (local: boot 8.0, send
   11.0, react 10.5 ms, cleanup 9.8 ms). The 8x speed and 4x lightness aims were
-  not reached; Worker gzip is 22.9 kB and client 67.3 kB.
+  not reached; Worker gzip is 22.9 kB and client 67.3 kB. Those builds are not
+  live now: preview runs `8b55878a5b`, while local `f8cbf423df` keeps the
+  performance code and `8af1adacf9`'s realtime room rotation, concurrent
+  removal serialization, rejoin reload fixes and fourth network/render pass,
+  and adds the security headers, export zip, circle delete, privacy note,
+  message rate-limit tests, gzip budgets, safer invite links, full `429`
+  coverage, the privacy redirect fix, the service-worker CSP fix, the
+  polish and speed pass (install reuses the HTTP cache for non-HTML shell
+  files, one D1 query for migrations on a normal cold start, one URL parse per
+  response), T10 (no-key badge, 7-day offer, blocked sign-out) and the
+  Worker-path `/sw.js` CSP smoke checks.
 - Member removal, reserved seats and one-time re-admit links are live in
   production build `b636be1c3a`: any member can remove another member (keep
   history or delete their messages), the seat stays reserved for 30 days, a
   one-time link restores the same identity and key, and a reserved seat can be
   released early. A full circle hides invite actions and shows reserved seats
-  in its place. Preview `eb2470aa30` has later performance passes.
+  in its place. That build includes these removal changes plus the first
+  performance pass. Preview `8b55878a5b` adds the later work on top of these
+  removal changes; local `f8cbf423df` adds the Worker-path `/sw.js` CSP smoke
+  checks.
 - Local Git repository tagged `v0.9.0`, `.gitignore` for generated files,
-  `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md` and a GitHub Actions
-  workflow for `bun run check`.
+  `CHANGELOG.md`, `docs/OPERATIONS.md`, `docs/RELEASE.md`, `docs/PRIVACY.md`,
+  the `BOARD.md` kanban with `bun run board` and a GitHub Actions workflow for
+  `bun run check`.
 - A Windows shell in `desktop/`.
 
 Not ready for 1.0:
@@ -87,18 +236,39 @@ Not ready for 1.0:
   to remove them and send a one-time rejoin link.
 - No orphan-media check yet. Backup and restore for D1 and R2 is not set up,
   and RPO/RTO are not recorded.
-- No circle or message export (only vCard and calendar files), no delete-circle
-  flow and no privacy note.
-- Security headers apply only to `/api/` responses. The schema migration runs at
-  boot with no automated migration test. Rate limits exist on every content and
-  account write except sign-out, but the 429 test covers state writes only.
+- Security headers, export, delete circle, the privacy note, safer invite
+  links (one-time or 24-hour) and full `429` coverage are in local build
+  `f8cbf423df`, live on preview only as `8b55878a5b` (uncommitted; production
+  stays `b636be1c3a`). A 49-check live preview run on `60e9cb70c7` passed for headers,
+  the static `/privacy` and `/privacy.html` pages, a test circle, one-time
+  invite join, media, messages, moments, export for both members and
+  last-member circle delete; the test circle was deleted. `fa17b3076c` fixes
+  the service-worker CSP on the preview host. A browser pass on `fa17b3076c`
+  passed for the gate (dead invite link falls back to code entry; **Use the
+  code instead**), the `/privacy` link and page, the Settings Privacy note,
+  **Export my data** (zip download and "Export ready") and the **Delete the
+  circle** confirm (cancel and confirm; old session 401); the test circle was
+  deleted. `dc8a877741` adds the polish and speed pass; a fresh incognito tab
+  on preview `dc8a877741` loaded the gate with the service worker active and
+  all 15 shell URLs cached, and `/sw.js` still carries the app CSP. `8b55878a5b`
+  closes T10: Settings keeps a **No sign-in key** badge until a key exists, the
+  one-time offer returns after 7 days, and sign-out stays blocked without a
+  key; a local browser check with a keyless member and a preview check on a
+  member with a key passed. The keyless state was not tested on preview.
+  Preview boot ran the migration path without error and step 2
+  (`invites`) is in use, but the preview D1 `schema_migrations` rows were not
+  read directly and no pre-deploy preview session was available to test. Still
+  needed: a real-device pass, a browser check of hidden invite actions on a
+  full circle, and a migration trial on a production-like copy.
+  The leave and seat-release `429` tests pre-fill the local counter because a
+  successful call removes the seat; every other mutating route is tested with
+  real requests.
 - Settings labels, contrast and zoom are not audited. No browser or device test
   matrix is recorded.
 - The Windows shell has no installer, signing or update path. It can open a
   local server when one is running.
-- Push copy says notifications have Reply and Open actions, but iOS web push
-  does not support action buttons. The copy and tests must say what each
-  platform does.
+- README now says iOS web push does not show action buttons; the in-app push
+  copy and tests still need the same per-platform wording.
 
 ## Principles
 
@@ -131,14 +301,16 @@ Make every change testable, recoverable and repeatable.
 
 Exit: CI is green, the restore drill passed, and the baseline is tagged.
 
-Progress (18 Dec 2026): R1 partial: repository, ignores and tag `v0.9.0` exist,
+Progress (22 Dec 2026): R1 partial: repository, ignores and tag `v0.9.0` exist,
 but the tag points at a release-record commit, not the first commit. R2 partial:
-`bun run check` works locally; the CI workflow has not run on GitHub. R3 done:
-version `0.9.0`, version and build in health/config/boot/Settings,
-`CHANGELOG.md`. R4 draft: `docs/OPERATIONS.md` exists; owners and backup steps
-are TBD. R5 not started. R6 partial: `docs/RELEASE.md` is written; the rollback
-drill is not run, and the authenticated production session check was skipped
-to avoid changing production data.
+`bun run check` works locally (320 checks on `f8cbf423df`: 12 migration, 160
+feature, 148 smoke) and `bun run board check` passes; the CI
+workflow has not run on GitHub. R3 done: version `0.9.0`, version and build in
+health/config/boot/Settings, `CHANGELOG.md`. R4 draft: `docs/OPERATIONS.md`
+exists; owners and backup steps are TBD. R5 not started. R6 partial:
+`docs/RELEASE.md` is written; the rollback drill is not run, and the
+authenticated production session check was skipped to avoid changing production
+data.
 
 ### M1 — Trust and data care (about 3–4 weeks)
 
@@ -157,7 +329,7 @@ Seat and data rules (target model):
 | ID | Work | Priority | Size | Done when |
 | --- | --- | --- | --- | --- |
 | T1 | Headers on every response | P0 | M | CSP with hashes or a nonce and no unsafe inline script, HSTS in production, nosniff, frame, referrer and permissions headers are on HTML, JS, WASM and media. The shell, mini and signed media URLs still work. |
-| T2 | Rate limits on every write | P0 | S | Existing limits stay. Add per-member limits to the routes that lack one: messages, reactions, edits, pins, deletes, asks, moments, state, place, profile, read receipts, push and leave. Tests return `429` for messages and one route from each group. |
+| T2 | Rate limits on every write | P0 | S | Existing limits stay. Add per-member limits to the routes that lack one: messages, reactions, edits, pins, deletes, asks, moments, state, place, profile, read receipts, push, leave, member removal, rejoin links and seat release. Every mutating API route is rate-limited and covered by a `429` test. |
 | T3 | Versioned migrations | P0 | M | A schema version table records each migration. A test upgrades a production-like copy with legacy members and sessions, and asserts that a signed-out legacy token stays invalid. Boot no longer guesses. |
 | T4 | Remove a member | P0 | L | Any member can remove another after a confirm. Removal revokes sessions, subscriptions and stale places at once, posts a system line, and reserves the seat for 30 days (or releases it sooner). A second option removes and deletes their content. Tests cover both. |
 | T5 | Re-admit a member | P0 | M | While the seat is reserved, a remaining member creates a one-time link that restores the same identity. Used or expired links fail. After 30 days the seat is purged; past messages stay as "Former member" unless content was deleted. |
@@ -170,7 +342,7 @@ Seat and data rules (target model):
 Exit: remove/re-admit, export, delete and cleanup work end to end. A preview
 check finds zero orphan media objects. CSP and rate-limit tests pass.
 
-Progress (18 Dec 2026): T4 and T5 are live in production (`b636be1c3a`). Any
+Progress (21 Dec 2026): T4 and T5 are live in production (`b636be1c3a`). Any
 member can remove another with confirmation (keep history or delete
 messages/moments and all R2 originals and thumbnails). Reserved seats
 count toward the six seats for 30 days. A one-time link restores the same
@@ -179,25 +351,153 @@ Remove, rejoin and release use conditional writes so two requests cannot both
 consume a link or remove the same seat. Tests cover both removal modes,
 one-time use, newer links cancelling older links, revoked sessions/keys,
 double release and seat limits. Expired seats and links are covered by a local
-test that backdates the reservation in the local D1 file. Removal rotates the
-circle's realtime room so the removed member's open socket and unused tickets
-receive no further broadcasts at once; other events resolve the current room
-at publish time. The app and mini close and clear the session on self-removal,
-and remaining clients reconnect to the fresh room. A
-service worker upgrade reloads an open rejoin link on a device still on the
-cached 0.9.0 shell, so the link works on first open. Local browser checks
-confirmed the cached 0.9.0 shell auto-reloads to the rejoin gate, mini clears a
-removed session, and main reconnects after another removal. T6 partial:
+test that backdates the reservation in the local D1 file. In local build
+`512046680d` (not deployed, builds on `8af1adacf9`), removal rotates the circle's realtime room so the
+removed member's open socket and unused tickets receive no further broadcasts
+at once; other events resolve the current room at publish time. Two removals
+at the same time share one removal wave and one rotation, and a removal within
+50 ms after the wave released joins it; tickets wait only while a removal is in
+flight, and a ticket minted while a wave starts is discarded and retried, so
+clients reconnect only to the final room. A late join publishes to both the old
+and final rooms. A wave stalled by a dead request expires after one minute, so
+tickets recover. The app
+and mini close and clear the session on self-removal, and remaining clients
+reconnect to the fresh room. A service worker upgrade also reloads an open
+rejoin link on a device still on the cached 0.9.0 shell, so the link works on
+first open. Local browser checks confirmed the cached 0.9.0 shell auto-reloads
+to the rejoin gate, mini clears a removed session, and main reconnects after
+another removal. Preview was redeployed to `77c83fd785` on 18 December at
+18:32 UTC; its live removal, rejoin and cleanup check passed 19 live checks and
+deleted its test circle. T6 partial:
 self-leave, last-member circle delete, photo delete and removal-with-delete
-cleanup are done with tests; the
-concurrent-leave sweep now deletes media left in the shared circle.
-The orphan check is not built. Local check: a leave with 201 tiny PNG items
+cleanup are done with tests; the concurrent-leave sweep deletes media left in
+the shared circle, and last leave and circle delete sweep every R2 object under
+the circle's media and thumbnail prefixes (including uploads never attached to
+a message) and clear member-seat rate-limit counters. The orphan check is not
+built. Local check: a leave with 201 tiny PNG items
 computed 1005 R2 keys across 3 delete chunks and removed all 201 stored
-originals; bulk real thumbnail deletion at that scale was not tested. T9
-partial: a full circle hides invite actions; one-time or 24-hour invite links
-are not built. T2 partial: limits cover every content and account write except
-sign-out (remove, rejoin-link, release and rejoin are limited too); more
-per-group 429 tests still needed. Other items not started.
+originals; bulk real thumbnail deletion at that scale was not tested. T9 done
+in local `60e9cb70c7` (live on preview; stays in 1.0 as P1, decided 20 Dec 2026):
+People makes one-time or 24-hour invite links as `/?invite=...`, stored hashed;
+the claim, seat check, member row, session and system line commit in one
+guarded D1 batch, so a one-time link works once and racing joins never pass
+six seats. Both modes expire after 24 hours, expired rows are removed on the
+next link creation, and links are deleted with the circle, on last leave and
+on a raced last-two leave. A dead `?invite=` link switches the gate to code
+entry. A full circle hides invite actions and returns `circle_full`; the
+readable code stays for in-person joins and still rotates. Tests cover one use,
+repeated 24-hour joins, expiry by local clock backdating, unknown links,
+rotation, full-circle refusal, invite cleanup and racing joins; smoke covers
+the service-worker reload of `?invite` windows. Preview live check covered a
+one-time invite link create, join and reuse refusal (404). T2 done in `60e9cb70c7`: every mutating API route has
+a limit and a `429` test (messages, state and reactions were covered; the rest
+now include circle create/delete, join, sign-in, rejoin, invite code rotate,
+invite links, member removal, rejoin links, seat release, tone assist, media
+upload, message edit/delete/answer/pin, moments add/done, place, profile
+name/phone/note, push subscribe/unsubscribe/test, realtime tickets, leave, key
+rotation, session cookie renewal and sign-out). Leave and
+seat release use a pre-filled local counter because a successful call removes
+the seat; all other checks send real requests. Local check: 320 checks (12
+migration, 160 feature, 148 smoke) on `f8cbf423df`. T1 done in local `512046680d` and verified
+on preview `fa17b3076c`: CSP with a hashed boot style and no unsafe inline script, HSTS over
+HTTPS, nosniff, frame, referrer and permissions headers are on HTML, JS, CSS,
+manifest, signed media, API and client routes; static files, including the
+static `/privacy` page and its CSS, get them from the generated `_headers`
+file, or from the Worker on the preview host. Smoke checks cover the shell,
+mini, bundles, manifest, privacy page and CSS, signed media, API, HSTS and
+that `/sw.js` carries the app CSP (`connect-src 'self'`, not
+`default-src 'none'`) on the served file and through the Worker's `secure()`
+path (`src/security.ts`, shared with the generated `_headers` for `f8cbf423df`). Preview live check on `60e9cb70c7`: CSP (hashed boot
+style, no unsafe inline script), HSTS, nosniff, frame, referrer and
+permissions headers on `/`, `/mini`, `/app.js`, `/mini.js`, `/styles.css`,
+`/mini.css`, `/manifest.webmanifest`, `/sw.js`, `/privacy`, `/privacy.css`
+and `/api/health`; API CSP starts `default-src 'none'`. Live check on
+`fa17b3076c`: `/sw.js` carries the app CSP (`connect-src 'self'`); the
+browser pass showed the service worker caching all 15 shell URLs; the shell
+loads `app.js?v=fa17b3076c` and `sw.js` is `orbit-fa17b3076c`; preview
+`dc8a877741` still gives `/sw.js` the app CSP (`connect-src 'self' https: ws:
+wss:`) and `secure()` no longer parses the URL a second time. T7 done in local `512046680d` and verified on preview `60e9cb70c7` (HTTP only):
+`GET /api/export` streams a zip (`src/zip.ts`) with `export.json`, `README.txt`
+and original media files read once as streams through `head()` plus `get()`;
+Settings has **Export my data** and **Delete the circle** (last active member,
+after confirm); `DELETE /api/circle` erases every R2 object under the circle's
+media and thumbnail prefixes, member-seat rate-limit counters and all circle
+and member rows. Smoke checks parse the zip, compare the original bytes and
+cover export auth, delete-circle refusal, foreign origin, success, session
+revocation, invite-code loss and media removal; a local browser run on this
+build exported and deleted a test circle, and a direct check against the local
+R2 store showed a never-attached upload was gone after circle delete. Preview
+live check on `60e9cb70c7`: export zips for two members held `README.txt`,
+`export.json` (build `60e9cb70c7`, profile, circle, two members, messages,
+moments) and the original PNG bytes, with a deleted message left out; delete
+circle from a foreign origin returned 403, was refused (409) while a second
+member was active, then succeeded for the last member; both sessions returned
+401, export 401, media 404, and join code and invite link 404. The test circle
+was deleted. Browser pass on preview `fa17b3076c`: **Export my data** returned
+200 and made a 1,429-byte zip download (`orbit-Browser-Pass-Circle-2026-12-22.zip`)
+with the "Export ready" toast; **Delete the circle** showed its confirm, Cancel
+sent no request, and Confirm deleted the circle (200), returned to the gate and
+left the old token at 401. T8 done in local `512046680d` and verified on preview `60e9cb70c7`:
+`docs/PRIVACY.md` is the single source;
+`bun run build` generates the static `/privacy` page (no JavaScript, linked
+from the gate and Settings) and `privacy.css`, and injects the same sections
+into the Settings sheet; the service worker leaves `/privacy` to the network so
+a cached shell never stands in for it; README has a shorter summary. Preview
+live check returned the static page from `/privacy` and `/privacy.html` (200,
+HTML, no script). The earlier preview deploy `cefc403f58` exposed a redirect
+loop: the preview asset layer redirects `/privacy.html` to `/privacy`, the
+same Worker route. `60e9cb70c7` follows that same-origin redirect once
+(`src/privacy.ts`); a smoke check covers direct serve, one redirect and no
+loop. Browser pass on preview `fa17b3076c`: the gate **Privacy note** link
+opened `/privacy` with the service worker active, **Back to Orbit** returned
+to the gate, and the Settings **Privacy note** sheet showed the same sections.
+The contact route still needs a named owner in `docs/OPERATIONS.md`.
+T3 done in local `512046680d` and preview `60e9cb70c7`: `src/migrations.ts` holds numbered schema
+steps and D1's `schema_migrations` table records version, name and applied
+time of each. Boot calls `migrate()` and runs only pending steps; a normal cold
+start reads the version table and runs no DDL (only the one-time baseline step
+inspects columns, when adopting a database made before migrations existed).
+Version 1 is the v0.9.0 baseline and adopts fresh, very old and v0.9.0
+production-shaped databases once, adding missing columns and indexes and
+backfilling legacy sessions. Twelve migration checks in `test/migrations.mjs`
+use in-memory SQLite copies with fixed DDL: old-schema upgrade, v0.9.0
+adoption, the version record, an active legacy token getting a session, a
+signed-out legacy token staying invalid, a no-op rerun, a lost version record
+being re-adopted safely, a recorded newer version stopping older code,
+concurrent first boots recording one row, and a fresh database. A
+legacy-shaped temporary D1 migrated by the real local Worker: `/api/me`
+returned 200 for an active legacy token and 401 for a signed-out legacy token,
+and `schema_migrations` recorded version 1. The local D1 also recorded version
+1 on boot; `60e9cb70c7` adds step 2 on the existing local D1. Preview
+builds `60e9cb70c7` and `fa17b3076c` booted the migration path without error;
+`POST /api/invites` works (step 2's `invites` table exists), so `migrate()`
+ran step 1 and step 2 and recorded versions 1 and 2; the preview D1 rows were
+not read directly (no preview D1 query access from the local session).
+`dc8a877741` removes the separate table-exists check: `migrate()` reads the
+version directly and creates the table only when the read reports `no such
+table`, so a normal cold start makes one D1 query; `bun run check` on
+`dc8a877741` booted a fresh local D1 through that path and all 12 migration
+checks pass. T10 done in local `8b55878a5b` (live on preview; not committed):
+Settings shows a **No sign-in key** badge beside the Sign-in key label until a
+key exists (hidden once a key is made or found on the `/api/me` refresh), the
+one-time offer for members who joined before keys returns after 7 days
+(`src/client/key-nudge.ts`; an old `'1'` flag counts as due) and stops once a
+key exists, and **Sign out of this device** stays blocked without a key
+("Make a sign-in key first. You need it to come back."). Three smoke checks
+cover the 7-day rule and the badge and blocked-sign-out text. A local browser
+check with a keyless member (key cleared in local D1, test circle deleted):
+the offer showed, **Not now** closed it, a reload within 7 days showed none,
+an 8-day-old stored time showed it again; the badge showed in Settings;
+sign-out was blocked with the session kept; creating a key showed the confirm
+and the 19-character key sheet, and the badge was hidden afterwards
+(`/api/me` `hasKey: true`). The real browser clicks from the tool did not
+reach the page in that check, so the UI steps used DOM `.click()` in the page.
+A preview check on `8b55878a5b` (fresh incognito tab, member with a key, test
+circle deleted): the gate loaded, the service worker cached all 15 shell URLs,
+no offer showed, and Settings showed the badge hidden with **Create a new
+key**. The keyless state was not tested on preview (no preview D1 access).
+Other
+items not started.
 
 ### M2 — Everyday reliability (about 3–4 weeks)
 
@@ -229,7 +529,155 @@ Freeze, prove and ship.
 | V4 | Security and dependency review | P0 | M | CSP, headers, session and key flow, secret scan and dependency audit are reviewed. No open P0 or P1 defect. |
 | V5 | Release candidate and 1.0 | P0 | M | Feature freeze. Full checks, migration test, restore drill and preview sign-off pass. Production is backed up first. Deploy, verify an old session, tag `v1.0.0`, publish notes and watch for 48 hours. |
 
+Progress (18 Dec 2026): V2 partial: the gzip budget is now enforced in
+`scripts/build.mjs`; the build fails if `app.js` passes 50 kB gzip, the client
+total 75 kB or the Worker 30 kB. Local build `512046680d` is 49.2 kB app,
+70.4 kB client total and 26.6 kB Worker. Lighthouse and installability checks on
+preview are still to do. V4 can start with the new CSP, export and delete
+routes; the dependency audit and V3 uptime probe are not run.
+
 Exit: every item in the 1.0 gate below is true.
+
+### M4 — Device control (Orbit 1.1, about 1–2 weeks, after 1.0)
+
+Let a member see where they are signed in and end a lost or shared device
+without making a new sign-in key. Spec: [docs/specs/m4-devices.md](docs/specs/m4-devices.md).
+
+| ID | Work | Priority | Size | Done when |
+| --- | --- | --- | --- | --- |
+| T11 | Device session records | P0 | M | Each sign-in session has an opaque public id, a short device label, a client kind and a last-seen time; migration step 3 backfills existing sessions and links new push subscriptions to their session. No API returns a token or token hash. |
+| T12 | Signed-in devices in Settings | P1 | M | Settings lists every signed-in device with its label, sign-in date, last seen time and a "This device" marker. The member can rename this device. The list is included in `export.json`. |
+| T13 | Sign out one device | P1 | M | A member can sign out another signed-in device after a confirm. That device's next request returns 401, its push subscriptions are removed, and other sessions and the sign-in key keep working. Unknown or other-member ids return 404. |
+| T14 | Sign out other devices | P1 | S | A member can sign out every other signed-in device with one confirm. The current session and the sign-in key keep working. The action is rate-limited and has a 429 test. |
+
+Exit: a member sees every device signed in to their seat, can rename this
+device, and can sign out one or all other devices without losing their
+sign-in key. Every new mutating route has a 429 test and migration step 3
+passes. This milestone is planned after 1.0 and does not change the 1.0 gate.
+
+Progress (24 December 2026): T11–T14 done in local build `e6e247a0b7` (not
+committed or deployed). Migration step 3 (`device sessions`), session routes
+(`GET /api/sessions`, `PATCH /api/sessions/:id`, `DELETE /api/sessions/:id`,
+`POST /api/sessions/signout-others`) with ownership checks and three 429
+tests, export `sessions`, and the Settings **Signed-in devices** sheet are in.
+The sheet lists each device with label, client, sign-in date, relative last
+seen time and a **This device** badge; it has inline rename, per-device
+**Sign out**, **Sign out other devices** with a count confirm, a plain error
+line, a refresh after each change and the no-key guard. The gate and rejoin
+send a short fixed-word device label. The app build target moved from es2018
+to es2020 to stay inside the 50 kB budget while matching D5 (current and
+previous Chrome, Edge and Safari, iOS 16.4+). Checks: typecheck, build
+(49.6 kB app, 70.8 kB client total, 29.0 kB Worker), 19 migration checks and
+174 feature checks. The sheet and the 320 px layout were not checked in a
+browser, and `test/smoke.mjs` was not touched. Next: M4 has no open cards; the
+next release-gate card is V4 — Security and dependency review, then V5 — Release
+candidate and 1.0. M4 docs updates are in (24 December 2026): `docs/PRIVACY.md`,
+`docs/OPERATIONS.md`, `docs/RELEASE.md` and `CHANGELOG.md`.
+
+### M5 — Android feel (Orbit 1.2, about 2 weeks, after 1.0)
+
+Make the installed Android web app (PWA) feel as close to a native app as
+possible. No Play Store app for now. Spec: [docs/specs/m5-android-feel.md](docs/specs/m5-android-feel.md).
+
+| ID | Work | Priority | Size | Done when |
+| --- | --- | --- | --- | --- |
+| T15 | Install and home screen | P0 | S | Chrome on Android offers an install prompt from a user action and Settings has an "Add to home screen" hint; the installed app shows the Orbit icon (192, 512 and maskable), standalone display, theme and background colours and a matching splash, with no browser bar. |
+| T16 | Android back and native feel | P0 | M | Safe area insets and 100dvh keep the shell clear of the notch and gesture bar; the back button closes an overlay then goes back a view and leaves the app only from the root; touch feedback has no grey tap flash or control text selection; refresh, sticky composer and bottom nav (if chosen) behave on the phone. |
+| T17 | Offline shell and update path | P0 | M | The service worker serves the cached shell offline and clears old caches on a new version; a plain "You are offline" bar shows and the last messages stay visible read-only; a new deploy shows an update path. Tests cover the cache version and offline state. |
+| T18 | Android push and share target | P0 | M | An installed Android app receives Web Push with the app closed; notification permission is asked only after a user action; notifications can be turned on and off per device (with U4); sharing text or images from another app opens Orbit to start a message, if cheap. |
+| T19 | Android proof and bundle budget | P0 | S | On Nick's Android phone the installed app has a real home screen icon, opens with no browser bar, the back button works, notifications arrive with the app closed and the app opens offline with the last messages; the app gzip budget decision (50 kB or raised in writing) is recorded and checks pass. |
+
+Exit: Nick and the owner judge the acceptance bar on Nick's Android phone: a
+real home screen icon, no browser bar, a working back button, notifications
+with the app closed, and offline launch with the last messages. Strict CSP,
+no analytics and the existing gzip budgets pass or the owner approves a new
+budget in writing. This milestone is planned after 1.0 and does not change
+the 1.0 gate.
+
+Progress (24 December 2026): T15 done in local build `08e9daa660` and T16 done
+in local build `8a73549331` (not committed or deployed). Owner choices decided
+24 December 2026: add bottom navigation; keep the 50 kB app budget and trim;
+offline stays read-only in M5 (queued sends wait for U2); start a native app
+if the installed app cannot hold the icon and no-browser-bar launch, the back
+button, push with the app closed or offline open with the last messages, or if
+any main screen takes more than one second to show. T15 covers manifest, head
+meta, indexed icons, Settings "Add to home screen" hint, 100dvh/safe-area
+shell and the speed rule (cached snapshot before /api/boot, no blank frame, no
+boot spinner, instant view switches). T16 adds the fixed bottom nav (Chat,
+People, Moments, Play, Settings), sheet stack for Android back (child sheet to
+parent, then root, then leave from Chat), refresh button in the top bar, native
+feel CSS (no grey tap flash, no control text selection, active press, bottom
+sheet slide-up, momentum scroll, keyboard/safe-area layout) and keeps app.js
+at 48.0 kB gzip by lazy-loading the privacy note from /privacy. T17 keeps the
+18-URL versioned shell cache (shell, scripts, styles, manifests and icons),
+never caches `/api/*`, deletes old `orbit-*` caches on activate after the new
+shell is complete, shows one quiet offline line above the composer with a
+disabled send button and no queued writes when offline, and shows one small
+"Update available." Reload line when a new worker takes over an open
+page. T18 adds the Settings **Notifications** switch (one plain toggle, asks
+permission only on tap, on subscribes this device with the current session and
+shows the test button, off calls `/api/push/unsubscribe` and unsubscribes the
+browser), keeps every linked push row tied to its session when sessions sign
+out, rotate keys or expire, adds a Worker `/share` fallback to the app with a
+plain error when no service worker controls the page, and checks share target
+and push session/unsubscribe behaviour in feature tests. T19 adds
+`test/proof.mjs` (`bun run test:proof`) with 6 checks for the M5 bar: app gzip
+under 50 kB, no API or token URLs in the 18-entry shell cache list, manifest
+fields, share target, service worker registration and offline fallback. The
+50 kB app budget is kept; app.js is 49,938 B gzip (1,262 B under), client total
+70.4 kB, Worker 29.2 kB; typecheck, build, 19 migration, 179 feature, 148 smoke,
+proof 6/6 and board check pass (`test/smoke.mjs` untouched). Local browser on
+`f7a60f52c9` at 390×844: cached launch `orbit:painted` at 25.9–27.6 ms from
+navigation start (`orbit:boot` 16.3–17.6 ms; no layout shift recorded);
+`/api/boot` finished after paint. A cold launch with cached data paints the
+local snapshot at once, removes the boot overlay, starts `/api/boot` in
+parallel and reconciles in place; with the server unreachable it stayed on 12
+cached rows at 27.5 ms with the offline line, send disabled and the draft kept.
+The speed/polish sweep stopped the logged-out gate waiting for `/api/config`
+before drawing, hid the decorative ring at 620 px height or less (320×568 now
+has a 253 px conversation feed) and brought remaining controls under 44 px to
+at least 44 px across the room, Settings, sheets, palette and emoji tray. M5
+is done in local build `f7a60f52c9` (not committed or deployed); Nick's Android
+phone acceptance and the preview deploy (preview needs `VAPID_JWK`, the built
+Worker and `deploy.json`) are still pending. Nothing is checked on Nick's
+phone yet. Next milestone: M6 — Native fallback decision.
+
+M5.1 polish (24 December 2026, local build `30eb29fdef`, not committed or
+deployed): the transcript window caps at 48 rows and the jump-to-latest pill
+counts new messages while scrolled up, hidden or reconnecting. The window math
+and reconnect de-dupe helpers live in `src/client/room.ts` and have 8 checks in
+`test/m5-1.mjs` (part of `bun run test`). A 2,100-message cached snapshot on
+390×844 opened at `orbit:painted` 33.3 ms (`orbit:boot` 15.7 ms) with 16 DOM
+rows; a 61-step scroll pass kept at most 26 rows mounted and averaged 2.73 ms
+per window update (p95 3.7 ms, max 8.7 ms, none over 16.7 ms). A delayed-fetch
+older-page load kept the anchor row at 11.0 px → 11.4 px after the last page
+hid **Load earlier messages**. Reconnect/tab wake opens one fresh socket and
+resyncs after the last sequence; a fast double reconnect kept one copy, the
+draft and `1 new message`. Icon buttons have labels, sheets inert the app and
+bottom bar, focus rings are visible, the offline line is 15.7:1 contrast and
+disabled send is 0.62 opacity. Rate-limit and signed-out send failures show
+one plain line with **Retry** and keep the draft; retry reuses the clientId so
+the server de-dupes it. Typecheck, build, 19 migration, 179 feature, 148 smoke,
+M5.1 unit 8/8, proof 6/6 and board check pass. App gzip is 50,601 B (599 B
+under the 50 kB budget); client total 71.2 kB, Worker 29.2 kB. Still next:
+M6/T20 Native fallback decision, after Nick's phone acceptance and preview
+deploy.
+
+### M6 — Native fallback decision (after M5)
+
+Decide whether the installed Android PWA passes the acceptance bar or a native
+Android fallback starts. Trigger (D8): the installed app cannot hold the icon
+and no-browser-bar launch, the back button, push with the app closed or offline
+open with the last messages, or any main screen takes more than one second to
+show.
+
+| ID | Work | Priority | Size | Done when |
+| --- | --- | --- | --- | --- |
+| T20 | Native fallback decision | P0 | S | The M5 acceptance bar is recorded on Nick's Android phone with the preview build hash; if it passes, keep the PWA and record the decision, and if it fails or any main screen takes over one second, start the native Android fallback with the named trigger. |
+
+Exit: the acceptance bar is recorded with the build hash, and the next step is
+either a written keep-PWA decision or a started native fallback with the failed
+trigger named. This milestone does not change the 1.0 gate.
 
 ## 1.0 release gate
 
@@ -262,30 +710,84 @@ All items must be true on the release candidate:
 
 P0 items are release blockers and appear in the 1.0 gate. P1 items are planned
 for 1.0 but can move to 1.0.x with a written decision. P2 items are after 1.0.
-After 1.0: a list of signed-in devices; sign out other devices without rotating
-the key; passkeys or TOTP; native wrappers; translated UI.
+After 1.0 (M4): a list of signed-in devices; sign out one device or all other
+devices without rotating the key. After 1.0 (M5): make the installed Android
+web app feel as close to native as possible, with no Play Store app for now.
+Later: passkeys or TOTP; translated UI. A full native Android app is not
+planned now (D7); if the installed web app still feels off on a phone, a real
+native app is the fallback later.
 
 **Not in 1.0:**
 
 - End-to-end encryption. The server needs plaintext for thumbnails, push copy
   and tone assist. Say this in the privacy note. Revisit after 1.0.
-- Native iOS or Android apps or a true home-screen widget.
+- Native iOS or Android apps or a true home-screen widget. D7 covers Android
+  (including a Play Store wrapper): stay with the PWA; revisit only on a named
+  trigger.
 - More than six seats, public discovery, bots, calls or complex admin roles.
 - Passwords, email login or OAuth. The random key is the account.
 - Analytics, ads or third-party trackers.
 - A full legal compliance programme. Use a plain privacy note, export and
   delete first. Get local advice before a public launch in the EU or UK.
 
-## Decisions to settle
+## Decisions
 
-| ID | Decision | Proposed default |
-| --- | --- | --- |
-| D1 | Who can remove a member and re-admit a seat? | Any remaining member, with a confirm and a system line. No owner role. This fits a trusted circle of six. |
-| D2 | What happens to a removed seat? | Reserve the seat for 30 days so a one-time re-admit link returns the same identity. It still counts as one of the six seats. After 30 days, purge the seat; past content stays as "Former member" unless the circle chose removal-with-delete. Self-leave deletes the seat and content at once. |
-| D3 | Does the Windows shell ship in 1.0? | No. Label it preview for 1.0. Ship the PWA. Add a signed installer after 1.0. |
-| D4 | Invite model | Keep the 7-character code for in-person joins. Add one-time or 24-hour links for sharing. Show "circle full" and hide invite actions. |
-| D5 | Browser baseline | Current and previous major Chrome, Edge, Safari and Firefox. iOS 16.4+ for push. No legacy browsers. |
-| D6 | End-to-end encryption | Out of scope for 1.0. Document that the server can read content. Review later. |
+| ID | Decision | Status | Choice |
+| --- | --- | --- | --- |
+| D1 | Who can remove a member and re-admit a seat? | Live in 0.9.0 | Any remaining member, with a confirm and a system line. No owner role. This fits a trusted circle of six. |
+| D2 | What happens to a removed seat? | Live in 0.9.0 | Reserve the seat for 30 days so a one-time re-admit link returns the same identity. It still counts as one of the six seats. After 30 days, purge the seat; past content stays as "Former member" unless the circle chose removal-with-delete. Self-leave deletes the seat and content at once. |
+| D3 | Does the Windows shell ship in 1.0? | Proposed default | No. Label it preview for 1.0. Ship the PWA. Add a signed installer after 1.0. |
+| D4 | Invite model | Decided 20 Dec 2026 | Keep the 7-character code for in-person joins. Add one-time or 24-hour links for sharing. Show "circle full" and hide invite actions. T9 stays in 1.0 as P1. |
+| D5 | Browser baseline | Decided 20 Dec 2026 | Current and previous major Chrome, Edge and Safari. iOS 16.4+ for push. No legacy browsers. Firefox is not in the baseline or the test matrix. |
+| D6 | End-to-end encryption | Proposed default | Out of scope for 1.0. Document that the server can read content. Review later. |
+| D7 | Full native Android app | Decided 20 Dec 2026 | No. Stay with the PWA. Do not build a Play Store wrapper or a full native app now. See "Android decision" below. |
+| D8 | Android feel after 1.0 | Decided 24 Dec 2026 | Make the installed Android web app (PWA) feel as close to a native app as possible. Owner choices: add a bottom navigation bar (native feel); keep the 50 kB app budget and trim; offline stays read-only in M5 with queued sends in U2. No Play Store app for now. Start a real native Android app if the installed app cannot hold the icon and no-browser-bar launch, the Android back button, push with the app closed or offline open with the last messages, or if any main screen takes more than one second to show. |
+
+## Android decision (20 Dec 2026)
+
+The review asked whether a full native Android app is worth building. The
+answers: only a full native app would make native Android worth building (a
+thin wrapper is not); Android can get 2–3 months after 1.0 without slowing
+1.0; and a Google Play listing is not needed because web install is enough.
+
+Decision: **No full native Android app now. Stay with the PWA.** A thin
+Android wrapper around the same web app is also not planned: its main gain is
+a Play listing, and web install is enough.
+
+Reasons:
+
+- **Time.** A full native app is a second client with the same features:
+  messages, photos, voice notes, realtime, push, removal, export and privacy.
+  The web client is 8,745 lines (`app.ts`, `mini.ts`, `sw.js`), the Worker is
+  2,888 lines, and the suite has 264 checks. The 1.0 plan is 12–14 weeks at
+  about 60% time. The same app in native code costs more than 2–3 months for
+  one developer. A cut-down app would not meet the 1.0 standard of "safe to
+  recommend to a non-technical friend".
+- **Upkeep.** Every feature, fix and security change would be built twice, on
+  two build setups. A second client slows all later work.
+- **No Play listing.** Without Play, Android users would install an app file
+  (APK) by hand and update it by hand. That is harder for a non-technical
+  friend than the install button in Orbit today.
+- **Android already has the main native features.** The installed PWA has a
+  full-screen window, an app-drawer icon, push with Reply/Open, share target,
+  app shortcuts, the back gesture and the screen wake lock (see README,
+  "Native where the platform allows"). A full native app would add a true
+  home-screen widget and a native UI toolkit, not a new core feature.
+- **Push.** Orbit uses Web Push. A native app would need a second, native push
+  service, more server code and more secrets.
+
+What would reopen the decision:
+
+- Android Chrome stops supporting installed PWA push, share target or
+  full-screen install for members.
+- A true home-screen widget becomes a must. Then test a small companion app
+  for the widget first, not a full rewrite. It still needs its own app to
+  install and sign; with no Play listing, users install and update it by hand.
+- A maintainer joins who can own a second client for the long term.
+
+Until a trigger is met, no native Android card is in M0–M3. If 2–3 months open
+after 1.0, use them for the after-1.0 list and 1.0.x follow-ups, not for a
+second client.
 
 ## Main risks
 
@@ -296,10 +798,13 @@ the key; passkeys or TOTP; native wrappers; translated UI.
 | Lost key and lost devices | A seat is locked forever | Remove and re-admit by one-time link. Keep the no-key badge visible. |
 | Invite links leak | An unintended person joins | One-time or expiring links, full-circle state, member removal. |
 | iOS push and action claims are wrong | Users expect buttons that do not exist | Test an installed iPhone PWA. Change docs and UI copy to match. |
+| Full native Android app starts before 1.0 | 1.0 slips; two clients to maintain | D7: stay with the PWA; start only on a named trigger. |
 | Scope grows past 1.0 | No release | Hold the gate. Put new ideas in a "post-1.0" list without building them. |
 | Windows shell stays an unsigned prototype | Trust and update problems | Default to preview. Ship only with signing, installer and updates. |
 
 ## First week
+
+This was the starting plan. Current status lives in the milestones above.
 
 1. Initialize Git with safe ignores. Commit the current tree. Tag `v0.9.0`.
 2. Set `package.json` and `desktop/Cargo.toml` to `0.9.0`.
@@ -321,6 +826,10 @@ These facts shape the plan. Check them again before release.
   does not offer notification action buttons; verify this on a device.
 - Android share target needs an installed PWA and a `POST` handler in the
   service worker. iOS has no `beforeinstallprompt`.
+- Android Chrome installs a PWA as a WebAPK (a browser-generated app shell)
+  with an app-drawer entry, notification actions, share target and shortcuts.
+  It gives no Play listing and no true home-screen widget; those need a native
+  app or a wrapper.
 - Service workers update lazily. Old caches must be deleted on activation, and
   the app needs an "update available" path.
 - D1 is enough for six people: 2 MB per row, 10 GB per database on the paid
@@ -341,6 +850,7 @@ These facts shape the plan. Check them again before release.
   https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers
 - Chrome, Web Share Target:
   https://developer.chrome.com/docs/capabilities/web-apis/web-share-target
+- web.dev, WebAPKs on Android: https://web.dev/articles/webapks
 - Cloudflare D1 limits: https://developers.cloudflare.com/d1/platform/limits/
 - Cloudflare D1 Time Travel: https://developers.cloudflare.com/d1/reference/time-travel/
 - Cloudflare Workers limits: https://developers.cloudflare.com/workers/platform/limits/
