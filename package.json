@@ -20,14 +20,16 @@
     "test:m6": "bun run test/m6.mjs",
     "test:migrations": "bun run test/migrations.mjs",
     "test:proof": "bun run test/proof.mjs",
+    "test:e2e": "bun run scripts/e2e.mjs",
     "perf:audit": "bun run scripts/perf-audit.mjs",
     "test:reset": "wrangler d1 execute orbit-local --local --config dev/app.wrangler.jsonc --command \"DELETE FROM attempts\""
   },
   "devDependencies": {
     "esbuild": "^0.25.0",
+    "node-win-x64": "26.14.0",
+    "playwright": "1.65.2",
     "typescript": "7.0.2",
-    "wrangler": "4.171.0",
-    "node-win-x64": "26.14.0"
+    "wrangler": "4.171.0"
   },
   "dependencies": {
     "@cf-wasm/photon": "0.4.0"

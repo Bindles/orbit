@@ -8,3 +8,4 @@ desktop/target/
 screenshot-desktop.png
 dev/realtime-worker.js
 .freebuff/
+test-results/
