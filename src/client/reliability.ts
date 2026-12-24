@@ -13,6 +13,14 @@ export function snapshotFits(raw: string): boolean {
   return raw.length <= SNAP_LIMIT
 }
 
+export type BackStep = 'parent' | 'close' | 'room'
+// Back closes the current sheet, restores a hidden parent sheet, then returns
+// to the room. Shared by the app and the M6 unit check.
+export function overlayBack(open: boolean, hidden: number): BackStep {
+  if (!open) return 'room'
+  return hidden > 0 ? 'parent' : 'close'
+}
+
 export type CheckLine = { label: string; pass: boolean; detail: string }
 export type SelfCheckInput = {
   version: string

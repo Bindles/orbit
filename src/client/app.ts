@@ -4,7 +4,7 @@ import { THUMB_WIDTHS, thumbUrl } from '../thumb-sizes'
 import { TOKEN_KEY, isWidgetInstalled, platformKind, widgetUrl } from './widget'
 import { keyNudgeDue } from './key-nudge'
 import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
-import { clearPlan, faultView, selfCheckLines, snapshotFits } from './reliability'
+import { clearPlan, faultView, overlayBack, selfCheckLines, snapshotFits } from './reliability'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -5412,7 +5412,12 @@ function goView(view: AppView) {
 
 function closeOverlayFromBack() {
   if (!overlayHistory) return
-  if (sheetParts && sheetStack.length) return popSheet()
+  if (sheetParts && overlayBack(true, sheetStack.length) === 'parent') {
+    popSheet()
+    overlayHistory = false
+    pushOverlayHistory()
+    return
+  }
   overlayHistory = false
   if (lightboxEl) {
     closeLightbox(true)
