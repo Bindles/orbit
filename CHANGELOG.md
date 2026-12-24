@@ -5,9 +5,12 @@ shipped yet.
 
 ## [1.3] — 2026-12-24
 
-M6 Android polish (T24–T25), local build `f44306a53f`; not committed or
-deployed. T21, T22, T23 and T26 wait on Nick's phone; T20 is the native
-fallback decision.
+M6 Android polish and phone-run prep (T22–T26 prep), local build `f6c4ccda82`;
+not deployed. T24 (`384825e`), T25 (`ac5ad9b`), T22 (`e45e92e`) and T23
+(`82a2a2d`) are committed locally. T26 prep adds the rewritten
+`docs/PHONE_TEST.md`, the new `docs/DEPLOY.md` preview runbook and a local
+build rehearsal. T21 and the T26 phone run wait on Nick's phone; T20 is the
+native fallback decision.
 
 - **Back, overscroll and refresh trap (T24)**: a back gesture now closes the
   top sheet, restores the parent sheet with a fresh history sentinel, then
@@ -27,14 +30,41 @@ fallback decision.
   `orbit:painted` at 57.7, 58.6 and 64.2 ms from navigation start (median
   58.6 ms; `orbit:boot` 34.7–42.2 ms), with 11 cached rows and the offline
   line shown.
-- **Tests and checks**: new `test/m6.mjs` (`bun run test:m6`, also part of
-  `bun run test`) has 4 checks for sheet back order, top-drag containment and
-  no reload handler, the branded cached offline page with one **Try again**,
-  and a worker fetch simulation that returns the cached offline page when the
-  shell misses. App gzip is 49,296 B / 51,200 B (1,904 B under; 33 B growth),
-  client total 74.2 kB, Worker 29.2 kB. Typecheck, build, all tests and proof
-  pass. T24/T25 code is local and uncommitted; only the M6 spec is committed
-  locally (`9f3f9b6`). No push or deploy.
+- **Share target fields and edge cases (T22)**: the existing `POST /share`
+  path keeps title, text, link and image in separate fields. The draft shows
+  the title as the source label, composes text plus link in the body, and
+  uses safe fallbacks: empty title leaves the source blank, a very long link
+  is capped at 2000 characters, an image-only share has an empty body with
+  the image kept, and a share with no text falls back from link to title. The
+  4-file and 12 MB limits stay; no upload happens before Send.
+- **Shortcuts and badge (T23)**: the first launcher shortcut is **New
+  message** (`/?reply=1`) and opens the room with the composer focused;
+  **Moments** opens Moments. Shortcut handling now waits for a fresh server
+  boot, so a stale cached snapshot cannot open a screen before the session is
+  ready. The badge title shows `(n) Orbit`, `setAppBadge(n)` shows the unread
+  count, and the badge clears when the room is read or focused.
+- **Phone run sheet and preview runbook (T26 prep)**: `docs/PHONE_TEST.md` is
+  now a 12-step numbered run sheet with the phone model, browser, WebAPK or
+  shortcut and build hash at the top. Each step has a step, an expected result
+  and Pass/Fail boxes; it covers install, splash and icon, cold start, share
+  text/link/photo and photo-only, **New message** and **Moments** shortcuts,
+  badge set/clear, back gesture, airplane mode and notifications. The new
+  `docs/DEPLOY.md` gives the exact build commands, preview-only env names
+  (worker URL, `APP_SECRET`, `VAPID_JWK`, `VAPID_SUBJECT`), the single preview
+  deploy action, three post-deploy checks, the preview push check and the
+  rollback step. Secrets are named only, never written in the file.
+- **Tests, rehearsal and checks**: `test/m6.mjs` (`bun run test:m6`, also part
+  of `bun run test`) has 11 checks covering sheet back order, top-drag
+  containment and no reload handler, the branded cached offline page, the
+  worker offline fallback, share target fields and the four edge cases, the
+  two shortcuts with session-ready gating, and badge count/clear. Local
+  production rehearsal printed build `f6c4ccda82`: `bun run typecheck` pass,
+  build pass, 19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2, M5.3
+  5/5 and M6 11/11 checks pass, and proof 6/6 pass. App gzip is 49,397 B /
+  51,200 B (1,803 B under; 101 B growth), client total 74.3 kB, Worker
+  29.2 kB. Local post-checks returned build `f6c4ccda82` on `/api/health` and
+  `/api/config` (`pushKey: null` locally without VAPID) and
+  `VERSION = 'orbit-f6c4ccda82'` on `/sw.js`. No push or deploy.
 
 ## [1.2] — 2026-12-24
 

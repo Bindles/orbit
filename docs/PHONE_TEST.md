@@ -1,43 +1,29 @@
-# Phone test — 5 minutes
+# Orbit phone run sheet — under 5 minutes
 
-Use the Orbit preview link in Chrome on an Android phone. Do each line once.
-Tell us Pass or Fail for each line, and add a short note if a line fails.
+Use the Orbit preview link in Chrome on one Android phone. Do each step once.
+Tick **Pass** or **Fail** for every step. If a step fails, add one short note.
 
-Phone: ____________________   Date: ____________
+## Results
 
-## Minute 1 — Install from Chrome
+- Phone model: ______________________________
+- Browser and version: ______________________________
+- Installed as: [ ] WebAPK (Install app)  [ ] shortcut (Add to Home screen)
+- Build hash: ______________________________
+- Date: ______________________________
 
-- [ ] Open the preview link in Chrome.
-- [ ] Tap **Install Orbit**, or open Chrome's menu and choose **Install app**.
-- [ ] See the Orbit icon on the home screen.
+## Run sheet
 
-## Minute 2 — First open
+1. **Open and sign in** — Step: Open the preview link in Chrome and sign in to a test circle. Expected: The room opens with the bottom bar for Chat, People, Moments, Play and Settings. Result: [ ] Pass [ ] Fail
+2. **Install** — Step: Tap **Install Orbit**, or open Chrome's menu and tap **Install app**. Expected: The Orbit icon appears on the home screen. Result: [ ] Pass [ ] Fail
+3. **Splash and icon** — Step: Close Chrome, then open Orbit from the home screen icon. Expected: A dark `#07060c` splash shows, the masked icon looks clean, the status bar is dark and no address bar shows. Result: [ ] Pass [ ] Fail
+4. **Cold start** — Step: Close Orbit fully, then open it from the icon and time it. Expected: The last chat shows in under 1 second. Result: [ ] Pass [ ] Fail
+5. **Share from another app** — Step: In Chrome or Messages, share a page with a title, text and link, plus one photo, to Orbit. Expected: Orbit opens a draft with the title, text and link, and a photo preview; nothing sends until **Send**; after **Send** the message shows in the chat. Result: [ ] Pass [ ] Fail
+6. **Share only a photo** — Step: Share one photo only to Orbit, then tap **Not now**. Expected: The draft has the photo and no text; **Not now** closes it without sending. Result: [ ] Pass [ ] Fail
+7. **New message shortcut** — Step: Long-press the Orbit icon and tap **New message**. Expected: The room opens with the composer ready and the keyboard up. Result: [ ] Pass [ ] Fail
+8. **Moments shortcut** — Step: Long-press the Orbit icon and tap **Moments**. Expected: The Moments screen opens. Result: [ ] Pass [ ] Fail
+9. **Badge** — Step: Put Orbit in the background, send a message from another device, then open Orbit and read the room. Expected: The home screen badge shows the unread count (or a dot if your launcher ignores counts), then the badge clears when you read the room. Result: [ ] Pass [ ] Fail
+10. **Back gesture** — Step: Open Settings and press Back. Then open People, open a person, and press Back twice. Expected: Settings closes to the room; the person closes to People; People closes to the room. Result: [ ] Pass [ ] Fail
+11. **Airplane mode** — Step: Load the room once, close Orbit, turn on airplane mode and open Orbit. Then turn airplane mode off. Expected: The last chat shows with the offline line, Send is off and a typed draft stays; the offline line goes away when you are back online. Result: [ ] Pass [ ] Fail
+12. **Notifications** — Step: In Settings, turn on **Notifications** and allow the phone prompt. Tap **Send a test notification**. Close Orbit fully, then send a message from another device. Expected: The prompt appears only after your tap; the test notification arrives; the closed-app message notification arrives; tapping it opens the room. Result: [ ] Pass [ ] Fail
 
-- [ ] Open Orbit from the home screen icon.
-- [ ] See the room open with no address bar.
-- [ ] See the bottom bar with Chat, People, Moments, Play and Settings.
-
-## Minute 3 — Send a message
-
-- [ ] Open Chat and type a short message.
-- [ ] Tap Send and see your message in the chat.
-- [ ] See the same message on another signed-in phone or browser.
-
-## Minute 4 — Airplane mode and back button
-
-- [ ] Turn on airplane mode, then open Orbit from the home screen.
-- [ ] See the last chat and the line: **You are offline. Messages send when you are back online.**
-- [ ] See that Send is off and your typed draft stays in the box.
-- [ ] Turn off airplane mode and see the offline line go away.
-- [ ] Open Settings, then press the phone's Back button once and see Settings close.
-- [ ] Go to People, press Back and see the room return.
-
-## Minute 5 — Notifications and share a link
-
-- [ ] In Settings, turn on **Notifications** and allow the phone prompt.
-- [ ] Tap **Send a test notification** and see a notification arrive.
-- [ ] In another app (for example Chrome or Messages), share a link to Orbit.
-- [ ] See Orbit open with the link in the message box and not sent yet.
-- [ ] Tap Send and see the link message in the chat.
-
-When you are done, send us the Pass or Fail lines.
+Send the results and the build hash back when you finish.
