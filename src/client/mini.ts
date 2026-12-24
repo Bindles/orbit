@@ -108,10 +108,13 @@ const initials = (name: string) => {
 }
 
 async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  // A 401 from a request sent before a handoff token arrived must not clear
+  // the newer token or show the gate over the room it just opened.
+  const auth = token
   const res = await fetch(path, {
     method,
     headers: {
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(auth ? { authorization: `Bearer ${auth}` } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -119,8 +122,10 @@ async function api<T = any>(path: string, method = 'GET', body?: unknown): Promi
     cache: 'no-store',
   })
   const data = await res.json().catch(() => ({}))
-  unauthorized = res.status === 401
-  if (res.status === 401) endSession()
+  if (res.status === 401 && auth === token) {
+    unauthorized = true
+    endSession()
+  }
   if (!res.ok) throw new Error(data.error || `http_${res.status}`)
   return data as T
 }
@@ -367,6 +372,7 @@ function endSession() {
   try {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(SNAP_KEY)
+    ;(navigator as any).clearAppBadge?.()
   } catch {
     /* private mode */
   }

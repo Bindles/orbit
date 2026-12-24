@@ -1334,7 +1334,6 @@ const run = async () => {
     !!leaveFrame && !leaveFrame.data.member.place && !leaveFrame.data.member.phone,
     JSON.stringify(leaveFrame?.data?.member),
   )
-  sLeave.ws.close()
 
   ok('leave circle', leave.status === 200)
   const goneLeaveMedia = await call(leaveMediaUrl, { origin: null, raw: true })
@@ -1361,6 +1360,40 @@ const run = async () => {
   ok('left member is unauthorized', after.status === 401, String(after.status))
   const remaining = await call('/api/me', { token: t1 })
   ok('circle still has the owner', remaining.data.members.length === 1)
+
+  // Leave rotates the realtime room: the remaining client reconnects and the
+  // old room stops getting new messages.
+  const oldLeaveRoom = sLeave.messages.find((m) => m.type === 'ready')?.room || ''
+  const tkLeaveFresh = await call('/api/rt/ticket', { method: 'POST', token: t1 })
+  let sLeaveFresh = null
+  try {
+    sLeaveFresh = await socket(tkLeaveFresh.data.websocketUrl)
+    await waitFor(() => sLeaveFresh.messages.find((m) => m.type === 'ready'))
+  } catch {
+    sLeaveFresh = null
+  }
+  const freshLeaveRoom = sLeaveFresh?.messages.find((m) => m.type === 'ready')?.room || ''
+  const afterLeaveMsg = await call('/api/messages', {
+    method: 'POST',
+    token: t1,
+    body: { kind: 'text', body: 'post-leave room check', clientId: 'smoke-leave-room' },
+  })
+  const freshLeaveDelivery = await waitFor(() =>
+    sLeaveFresh?.messages.find(
+      (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === afterLeaveMsg.data?.message?.id,
+    ),
+  )
+  await sleep(600)
+  const oldLeaveDelivery = sLeave.messages.some(
+    (m) => m.type === 'broadcast' && m.event === 'msg' && m.data?.message?.id === afterLeaveMsg.data?.message?.id,
+  )
+  ok(
+    'leave rotates the realtime room and cuts the old room off',
+    !!oldLeaveRoom && !!freshLeaveRoom && oldLeaveRoom !== freshLeaveRoom && !!freshLeaveDelivery && !oldLeaveDelivery,
+    JSON.stringify({ oldLeaveRoom, freshLeaveRoom, freshLeaveDelivery: !!freshLeaveDelivery, oldLeaveDelivery }),
+  )
+  sLeave.ws.close()
+  sLeaveFresh?.ws.close()
 
   // the last member can delete the whole circle and its media
   const deletedCircle = await call('/api/circle', { method: 'DELETE', token: t1 })

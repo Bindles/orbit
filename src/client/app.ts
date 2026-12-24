@@ -7542,6 +7542,20 @@ function openSettings() {
         exportBtn.textContent = 'Export my data'
       }
     })
+    const deleteDataBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Delete my data') as HTMLButtonElement
+    deleteDataBtn.addEventListener('click', async () => {
+      if (!confirm('Delete all your messages here? This cannot be undone.')) return
+      deleteDataBtn.disabled = true
+      try {
+        await api('/api/me/delete-data', { method: 'POST' })
+        await reconcile()
+        toast('Deleted your messages.', 3600)
+      } catch (e) {
+        toast(errorText(e instanceof ApiError ? e.code : 'network'))
+      } finally {
+        deleteDataBtn.disabled = false
+      }
+    })
     panel.append(
       el(
         'div',
@@ -7551,12 +7565,12 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           exportBtn,
+          deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Export downloads a zip of your profile, messages, moments and original media.'),
+        el('span', { class: 'phone-note' }, 'Export downloads a zip. Delete my data marks your messages deleted and removes their media, moments and reactions.'),
       ),
     )
-
     panel.append(
       el(
         'button',
@@ -7586,14 +7600,22 @@ function openSettings() {
           type: 'button',
           style: { marginTop: '10px' },
           onclick: async () => {
-            if (!confirm('Leave this circle? Your messages here are removed.')) return
+            if (!confirm('Leave this circle? Your messages, photos and moments are removed. This cannot be undone.')) return
             try {
               await api('/api/leave', { method: 'POST' })
-            } catch {
-              /* leaving anyway */
+            } catch (e) {
+              const code = e instanceof ApiError ? e.code : 'network'
+              if (code === 'unauthorized') {
+                closeSheet()
+                signOut()
+                return
+              }
+              toast(errorText(code))
+              return
             }
             closeSheet()
             signOut()
+            toast('You left the circle.', 4000)
           },
         },
         'Leave the circle',
@@ -8031,6 +8053,7 @@ class Live {
           // here so an open client cannot keep calling or exporting them.
           if (updated.id === S.me?.id) {
             signOut()
+            toast('You left the circle.', 4000)
             break
           }
           S.members = S.members.filter((m) => m.id !== updated.id)
@@ -8050,6 +8073,8 @@ class Live {
           refreshCards()
           paintWhere()
           writeSnapshot()
+          // Leave rotates the realtime room, so reconnect to the new one.
+          this.cycle()
           break
         }
         const i = S.members.findIndex((x) => x.id === updated.id)

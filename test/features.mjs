@@ -1254,6 +1254,134 @@ await clearAttempts('msg:')
 const memberAfter = await post('/api/messages', { kind: 'text', body: 'member clear works' }, sec.token)
 check('member can send after its window clears', memberAfter.status === 200, memberAfter.status)
 
+// Real leave: all devices lose the membership, push rows go, content and media
+// go, and the leaver cannot sign in again with the old key.
+await resetLocalAttempts()
+const pngBytes = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
+const lv = await post('/api/circle', { name: 'LvOwner', circleName: 'Leave Lab' }).then((r) => r.json())
+const lvLeaver = await post('/api/join', { code: lv.circle.code, name: 'Leaver' }).then((r) => r.json())
+const lvPhone = await post('/api/signin', { key: lvLeaver.signInKey, device: 'Phone' }).then((r) => r.json())
+const lvSubA = await post(
+  '/api/push/subscribe',
+  { endpoint: 'https://push.example/leave-a', keys: { p256dh: 'leave-a', auth: 'leave-a' } },
+  lvLeaver.token,
+)
+const lvSubB = await post(
+  '/api/push/subscribe',
+  { endpoint: 'https://push.example/leave-b', keys: { p256dh: 'leave-b', auth: 'leave-b' } },
+  lvPhone.token,
+)
+const lvOwnerMsg = await post('/api/messages', { kind: 'text', body: 'owner target' }, lv.token).then((r) => r.json())
+await post(`/api/messages/${lvOwnerMsg.message.id}/react`, { emoji: '❤️' }, lvLeaver.token)
+const lvUpload = await fetch(BASE + '/api/media', {
+  method: 'POST',
+  headers: { ...H(lvLeaver.token), 'content-type': 'image/png' },
+  body: pngBytes,
+}).then((r) => r.json())
+const lvPhoto = await post(
+  '/api/messages',
+  { kind: 'photo', mediaKey: lvUpload.key, meta: { w: 1, h: 1 }, clientId: 'leave-photo' },
+  lvLeaver.token,
+).then((r) => r.json())
+const lvMediaUrl = lvPhoto.message?.mediaUrl
+await post('/api/messages', { kind: 'text', body: 'leaver text', clientId: 'leave-text' }, lvLeaver.token)
+await post('/api/moments', { title: 'Leaver plan', at: Date.now() + 3600000 }, lvLeaver.token)
+const lvSubsBefore = await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM subs WHERE member_id = ?').get(lvLeaver.me.id).n }))
+const lvLeave = await post('/api/leave', {}, lvLeaver.token)
+const lvMembers = await get('/api/me', lv.token).then((r) => r.json())
+const lvHistory = await get('/api/messages?limit=50', lv.token).then((r) => r.json())
+const lvMoments = await get('/api/moments', lv.token).then((r) => r.json())
+const lvTarget = lvHistory.messages.find((m) => m.id === lvOwnerMsg.message.id)
+const lvSubsAfter = await localDb((db) => ({ n: db.query('SELECT COUNT(*) AS n FROM subs WHERE member_id = ?').get(lvLeaver.me.id).n }))
+const lvPhoneMe = await get('/api/me', lvPhone.token)
+const lvOldKey = await post('/api/signin', { key: lvLeaver.signInKey })
+const lvMediaGone = lvMediaUrl ? await fetch(BASE + lvMediaUrl, { headers: { origin: BASE } }) : { status: 0 }
+check(
+  'leave removes the membership and revokes every device session',
+  lvSubA.status === 200 &&
+    lvSubB.status === 200 &&
+    lvLeave.status === 200 &&
+    lvPhoneMe.status === 401 &&
+    lvOldKey.status === 401 &&
+    !lvMembers.members.some((m) => m.id === lvLeaver.me.id),
+  [lvLeave.status, lvPhoneMe.status, lvOldKey.status, lvMembers.members?.map((m) => m.name)],
+)
+check(
+  'leave removes all push subscriptions for the member',
+  lvSubsBefore?.n === 2 && lvSubsAfter?.n === 0,
+  [lvSubsBefore, lvSubsAfter],
+)
+check(
+  'leave removes their messages, media, moments and reactions',
+  lvMediaGone.status === 404 &&
+    lvHistory.messages.every((m) => m.memberId !== lvLeaver.me.id) &&
+    lvMoments.moments.every((m) => m.createdBy !== lvLeaver.me.id) &&
+    !(lvTarget?.meta?.reactions && lvLeaver.me.id in lvTarget.meta.reactions),
+  [lvMediaGone.status, lvTarget?.meta, lvMoments.moments?.length],
+)
+
+// Delete my data: own messages become tombstones, media and moments go, own
+// reactions are stripped, and the member stays in the circle.
+await resetLocalAttempts()
+const dd = await post('/api/circle', { name: 'DD Owner', circleName: 'Delete Data Lab' }).then((r) => r.json())
+const ddMember = await post('/api/join', { code: dd.circle.code, name: 'DD Member' }).then((r) => r.json())
+const ddOwnerMsg = await post('/api/messages', { kind: 'text', body: 'owner stays' }, dd.token).then((r) => r.json())
+await post(`/api/messages/${ddOwnerMsg.message.id}/react`, { emoji: '❤️' }, ddMember.token)
+const ddUpload = await fetch(BASE + '/api/media', {
+  method: 'POST',
+  headers: { ...H(ddMember.token), 'content-type': 'image/png' },
+  body: pngBytes,
+}).then((r) => r.json())
+const ddPhoto = await post(
+  '/api/messages',
+  { kind: 'photo', mediaKey: ddUpload.key, meta: { w: 1, h: 1 }, clientId: 'dd-photo' },
+  ddMember.token,
+).then((r) => r.json())
+const ddMediaUrl = ddPhoto.message?.mediaUrl
+await post('/api/messages', { kind: 'text', body: 'my private text', clientId: 'dd-text' }, ddMember.token)
+const ddMoment = await post('/api/moments', { title: 'My plan', at: Date.now() + 3600000 }, ddMember.token).then((r) => r.json())
+const ddDelete = await post('/api/me/delete-data', {}, ddMember.token)
+const ddDeleteBody = await ddDelete.json()
+const ddMe = await get('/api/me', ddMember.token)
+const ddHistory = await get('/api/messages?limit=50', ddMember.token).then((r) => r.json())
+const ddMoments = await get('/api/moments', ddMember.token).then((r) => r.json())
+const ddOwn = ddHistory.messages.filter((m) => m.memberId === ddMember.me.id && m.kind !== 'system')
+const ddTarget = ddHistory.messages.find((m) => m.id === ddOwnerMsg.message.id)
+const ddMediaGone = ddMediaUrl ? await fetch(BASE + ddMediaUrl, { headers: { origin: BASE } }) : { status: 0 }
+check(
+  'delete my data marks own messages deleted and clears their content',
+  ddDelete.status === 200 &&
+    ddDeleteBody.messages === 2 &&
+    ddDeleteBody.moments === 1 &&
+    ddOwn.length === 2 &&
+    ddOwn.every((m) => m.deleted === true && m.body === null && m.mediaUrl === null),
+  [ddDelete.status, ddDeleteBody, ddOwn.map((m) => [m.deleted, m.body, m.mediaUrl])],
+)
+check(
+  'delete my data removes media, own moments and own reactions but keeps membership',
+  ddMediaGone.status === 404 &&
+    ddMe.status === 200 &&
+    ddMoments.moments.every((m) => m.id !== ddMoment.moment?.id) &&
+    !(ddTarget?.meta?.reactions && ddMember.me.id in ddTarget.meta.reactions) &&
+    ddTarget?.deleted !== true,
+  [ddMediaGone.status, ddMe.status, ddTarget?.meta, ddMoments.moments?.length],
+)
+check(
+  'Settings exposes confirmed Delete my data and safe Leave error handling',
+  appSrc.includes("'Delete my data'") &&
+    appSrc.includes('/api/me/delete-data') &&
+    appSrc.includes('Delete all your messages here? This cannot be undone.') &&
+    appSrc.includes("toast('You left the circle.'") &&
+    appSrc.includes("if (code === 'unauthorized')"),
+)
+check('delete-data counter seeded at the cap', await seedAttempts(`wipe:${ddMember.me.id}`, 3, 3600_000))
+const ddLimited = await post('/api/me/delete-data', {}, ddMember.token)
+check('delete my data is rate limited (3/hour)', ddLimited.status === 429, ddLimited.status)
+await clearAttempts('wipe:')
+
 await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

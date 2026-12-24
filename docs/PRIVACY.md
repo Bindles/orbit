@@ -30,7 +30,8 @@ A push subscription is the endpoint URL and the two encryption keys the browser 
 ## How long it stays
 
 - **Messages, photos, voice notes and moments** stay until you delete them, leave the circle, or another member removes you.
-- **Leaving** deletes your messages, media originals and thumbnails, moments, reactions, shared spot, push subscriptions and session at once. The last member leaving deletes the circle, its rows and every R2 object under its media and thumbnail prefixes.
+- **Delete my data** (Settings) marks your own non-system messages as deleted, clears their text and media links, removes their media from R2, deletes your moments and removes your reactions. You stay in the circle. System join messages stay.
+- **Leaving** deletes your membership, messages, media, moments, reactions, spot, push subscriptions and all sessions. Open devices clear their local token, snapshot and push on the leave update; offline devices clear on their next contact. The last member leaving deletes the circle and its data.
 - **Removal** revokes your sessions, keys, subscriptions and spot at once. Past messages and moments stay unless the circle chooses removal with content delete.
 - **Reserved seats** last 30 days, count toward the six seats, and are purged after that. A member can release a reserved seat sooner.
 - **Invite links** stop working after 24 hours; a one-time link stops after its first join. Expired rows are removed the next time a member makes a link for that circle, and all invite links are deleted with the circle or when its last member leaves.
@@ -45,7 +46,7 @@ Only the active members of your circle. A phone number is never shown on the joi
 
 - **See and change:** Settings lets you view, change or clear your name, phone number, status note and shared spot. You can create or rotate your sign-in key, rename this device in Settings → **Signed-in devices**, sign out another signed-in device, or sign out all other devices. The current device signs out through **Sign out of this device**. None of these actions changes your sign-in key.
 - **Access and export:** Settings → **Export my data** downloads a zip with `export.json` (your profile, circle, members, your signed-in session list with label, client kind, timestamps and a current marker, moments and the messages you can see) and `media/` with the original photos and voice notes attached to those messages. The export does not include other members' phone numbers or any token, token hash or sign-in secret.
-- **Deletion:** you can delete your own messages, leave the circle, or (as the last active member) delete the circle with all its data. Another member can remove you with or without your content.
+- **Deletion:** you can delete your own messages, use Settings → **Delete my data** for all your own messages, media, moments and reactions, leave the circle, or (as the last member) delete the circle. Another member can remove you with or without your content.
 - **Complaint or question:** contact the person who runs this Orbit site (the owner listed in `docs/OPERATIONS.md`) or open an issue in the project repository. If no owner is named yet, ask the person who invited you.
 
 ## Lost key rule

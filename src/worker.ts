@@ -2283,6 +2283,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const outcome = limitedOutcome(env, ctx, ref, parts, 1, 5)
     if (!outcome.ok) return outcome.response
     const { member, circle } = outcome.session
+    const oldRoom = roomFor(circle)
+    const nextRoom = hex(rand(12))
     const count = resultRows<{ n: number }>(parts[2])[0]
     const last = Number(count?.n || 0) <= 1
     // The query already scopes media to this member, or to the whole room for
@@ -2303,6 +2305,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)
         : env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
       env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
+      ...(last
+        ? []
+        : [
+            env.DB.prepare(
+              'UPDATE circles SET rt_room = ? WHERE id = ? AND NOT (rt_pending > 0 AND (rt_wave_at IS NULL OR rt_wave_at > ?))',
+            ).bind(nextRoom, circle.id, now - REMOVAL_WAVE_TTL),
+          ]),
       ...(attemptIds.length
         ? [
             env.DB.prepare(
@@ -2386,9 +2395,59 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       for (const row of staleReactions) {
         leaveEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
       }
-      publishAll(env, ctx, circle.id, leaveEvents)
+      // Tell the old room before remaining clients reconnect. Rotating the room
+      // cuts the leaver's open sockets off from every later message.
+      publishRoom(env, ctx, oldRoom, leaveEvents)
     }
     return json({ ok: true })
+  }
+
+  if (path === '/api/me/delete-data' && method === 'POST') {
+    const started = await startLimited(req, env, ctx, { prefix: 'wipe:', max: 3, windowMs: 3_600_000 })
+    if (!started.ok) return started.response
+    const { member, circle } = started.session
+    const own = await env.DB.prepare(
+      "SELECT id, seq, media_key, deleted FROM messages WHERE circle_id = ? AND member_id = ? AND kind != 'system'",
+    )
+      .bind(circle.id, member.id)
+      .all<{ id: string; seq: number; media_key: string | null; deleted: number }>()
+    const mediaKeys = (own.results || []).map((r) => r.media_key).filter((k): k is string => !!k)
+    const momentRows = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM moments WHERE circle_id = ? AND created_by = ?',
+    )
+      .bind(circle.id, member.id)
+      .first<{ n: number }>()
+    const reactionRows = await env.DB.prepare(
+      'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
+    )
+      .bind(circle.id, member.id, `%${member.id}%`)
+      .all<{ id: string; seq: number; meta: string }>()
+    const staleReactions = stripReactionsFromRows(reactionRows.results || [], member.id)
+    // Media goes first: a failed R2 delete leaves the rows in place so the
+    // person can retry the action.
+    await deleteMedia(env, mediaKeys)
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, meta = '{}', pinned = 0, edited_at = NULL WHERE circle_id = ? AND member_id = ? AND kind != 'system'",
+      ).bind(circle.id, member.id),
+      env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
+      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+    ])
+    const events: Array<{ event: string; data: unknown }> = []
+    for (const row of own.results || []) {
+      if (!row.deleted) events.push({ event: 'msg.del', data: { id: row.id } })
+    }
+    for (const row of staleReactions) {
+      events.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
+    }
+    if (Number(momentRows?.n || 0) > 0) events.push({ event: 'moments', data: { action: 'refresh' } })
+    publishAll(env, ctx, circle.id, events)
+    return json({
+      ok: true,
+      messages: (own.results || []).filter((r) => !r.deleted).length,
+      moments: Number(momentRows?.n || 0),
+      media: mediaKeys.length,
+    })
   }
 
   /* ---- everything below needs a session ---- */
