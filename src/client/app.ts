@@ -2,6 +2,9 @@
 // Everything renders from one small state object; realtime patches it in place.
 import { THUMB_WIDTHS, thumbUrl } from '../thumb-sizes'
 import { TOKEN_KEY, isWidgetInstalled, platformKind, widgetUrl } from './widget'
+import { keyNudgeDue } from './key-nudge'
+import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
+import { clearPlan, faultView, selfCheckLines, snapshotFits } from './reliability'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -167,6 +170,8 @@ const ICON = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.4"/><path d="M8.6 14.3c.8 1.2 1.9 1.8 3.4 1.8s2.6-.6 3.4-1.8"/><path d="M9 9.6h.01M15 9.6h.01" stroke-width="2.4"/></svg>',
   down:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5.5 9 6.5 6.5L18.5 9"/></svg>',
+  refresh:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.7-3.6L4 9m0-5v5h5"/><path d="M4 13a8 8 0 0 0 14.7 3.6L20 15m0 5v-5h-5"/></svg>',
 }
 
 // A little piece of Orbit for empty screens: an open ring, a warm planet and
@@ -195,6 +200,7 @@ const LS = {
   desktopShell: 'orbit.desktop-shell',
   keyNudge: 'orbit.key.nudge',
 }
+const KEY_NEED = 'Make a sign-in key first. You need it to come back.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -228,6 +234,10 @@ const S = {
 // Whether the shell has been painted: hydrate() paints once, then folds.
 let hydrated = false
 let keyNudgeScheduled = false
+let offlineNow = navigator.onLine === false
+let offlineEl: HTMLElement | null = null
+let updateEl: HTMLElement | null = null
+let updatePending = false
 
 /* ------------------------------------------------------------------ */
 /* tiny DOM helpers                                                   */
@@ -338,6 +348,38 @@ function whenLabel(at: number): string {
   return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ` · ${clock(at)}`
 }
 
+// Short last-seen wording for Settings → Signed-in devices. The time comes
+// from the server session row, never from the device clock of another client.
+function seenText(at: number): string {
+  const mins = Math.floor((Date.now() - at) / 60000)
+  if (mins < 1) return 'Active now'
+  if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`
+  const days = Math.floor(hours / 24)
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`
+}
+
+// A short label built once when a session starts. It holds only fixed OS and
+// browser words: never a token, key, full user agent or link preview URL.
+function deviceLabel(): string {
+  if (isInstalledApp()) return 'Orbit Now'
+  const ua = navigator.userAgent || ''
+  const os = /Android/.test(ua)
+    ? 'Android'
+    : /Windows/.test(ua)
+      ? 'Windows'
+      : /iPhone|iPad|iPod/.test(ua)
+        ? 'iPhone'
+        : /Mac/.test(ua)
+          ? 'Mac'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : ''
+  const br = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : ''
+  return [os, br].filter(Boolean).join(' · ') || 'This device'
+}
+
 function tickMomentLabels() {
   for (const el of document.querySelectorAll<HTMLElement>('[data-at]')) {
     const at = Number(el.dataset.at)
@@ -377,20 +419,22 @@ function dialable(value: string): string {
 const telHref = (value: string): string => `tel:${dialable(value)}`
 const smsHref = (value: string): string => `sms:${dialable(value)}`
 const canShare = (): boolean => typeof (navigator as any).share === 'function'
-const inviteLink = (code: string): string => `${location.origin}/?code=${code}`
-const inviteAsk = (name: string, code: string): string => `Join "${name}" on Orbit — code ${code}`
-const inviteMessage = (name: string, code: string): string =>
-  `${inviteAsk(name, code)}\n${inviteLink(code)}`
+const inviteTokenLink = (token: string): string => `${location.origin}/?invite=${encodeURIComponent(token)}`
+const inviteAsk = (name: string): string => `Join "${name}" on Orbit`
 const inviteSubject = (name: string): string => `Join ${name} on Orbit`
-const inviteSmsHref = (name: string, code: string): string | null => {
+const inviteSmsHref = (message: string): string | null => {
   const kind = platformKind()
   if (kind === 'desktop') return null
   // iOS reads &body=, Android reads ?body=. Both open with no recipient.
   const sms = kind === 'ios' ? 'sms:&body=' : 'sms:?body='
-  return `${sms}${encodeURIComponent(inviteMessage(name, code))}`
+  return `${sms}${encodeURIComponent(message)}`
 }
-const inviteMailtoHref = (name: string, code: string): string =>
-  `mailto:?subject=${encodeURIComponent(inviteSubject(name))}&body=${encodeURIComponent(inviteMessage(name, code))}`
+const inviteMailtoHref = (name: string, message: string): string =>
+  `mailto:?subject=${encodeURIComponent(inviteSubject(name))}&body=${encodeURIComponent(message)}`
+const newInviteLink = async (mode: 'once' | 'day'): Promise<string> => {
+  const res = await api<{ token: string }>('/api/invites', { method: 'POST', body: { mode } })
+  return inviteTokenLink(res.token)
+}
 
 // vCard 3.0 and iCalendar share the same text escaping rules.
 function escapeText(value: string): string {
@@ -423,8 +467,7 @@ function safeFilename(value: string): string {
   return value.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'orbit'
 }
 
-function downloadFile(filename: string, data: string, type: string): void {
-  const blob = new Blob([data], { type: `${type};charset=utf-8` })
+function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob)
   const link = el('a', { href: url, download: filename })
   link.style.display = 'none'
@@ -435,13 +478,14 @@ function downloadFile(filename: string, data: string, type: string): void {
 }
 
 // iOS Safari often ignores a Blob anchor's download attribute. Give a real file
-// to the share sheet (Save to Files / Contacts / Calendar) when the browser can
-// take one, and keep the anchor as the desktop/older-browser fallback.
-async function saveTextFile(filename: string, data: string, type: string): Promise<boolean> {
+// to the share sheet (Save to Files / Contacts / Calendar / the data export)
+// when the browser can take one, and keep the anchor as the desktop and
+// older-browser fallback.
+async function saveFile(filename: string, blob: Blob): Promise<boolean> {
   try {
     const nav = navigator as any
     if (typeof File === 'function' && typeof nav.share === 'function' && typeof nav.canShare === 'function') {
-      const file = new File([data], filename, { type })
+      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' })
       if (nav.canShare({ files: [file] })) {
         try {
           await nav.share({ files: [file], title: filename })
@@ -456,8 +500,12 @@ async function saveTextFile(filename: string, data: string, type: string): Promi
   } catch {
     /* fall through to the download anchor */
   }
-  downloadFile(filename, data, type)
+  downloadBlob(filename, blob)
   return true
+}
+
+async function saveTextFile(filename: string, data: string, type: string): Promise<boolean> {
+  return saveFile(filename, new Blob([data], { type: `${type};charset=utf-8` }))
 }
 
 async function saveContact(m: Me): Promise<void> {
@@ -545,7 +593,22 @@ class ApiError extends Error {
   }
 }
 
-async function api<T = any>(path: string, opts: { method?: string; body?: any } = {}): Promise<T> {
+function setOffline(on: boolean) {
+  if (offlineNow === on) return
+  offlineNow = on
+  paintOffline()
+}
+
+function paintOffline() {
+  if (offlineEl) offlineEl.hidden = !offlineNow
+  document.querySelectorAll<HTMLButtonElement>('.sig-tile, .cbtn[title="Photo"], .cbtn[title="Voice note"]').forEach((b) => {
+    b.disabled = offlineNow
+  })
+  if (textareaEl) autoGrow()
+  if (hydrated && orbitEl) refreshOrbit()
+}
+
+async function api<T = any>(path: string, opts: { method?: string; body?: any; softAuth?: boolean } = {}): Promise<T> {
   const headers = new Headers()
   // Bind the reply to the session that sent it: a slow 401 from a signed-out
   // session must never sign out the circle the person joined since.
@@ -557,10 +620,10 @@ async function api<T = any>(path: string, opts: { method?: string; body?: any } 
     payload = JSON.stringify(opts.body)
   }
   // A dead zone should surface as a sentence, not a spinner that never ends.
-  const controller = typeof AbortController === 'function' ? new AbortController() : null
+  const controller = new AbortController()
   // Tone assist waits on a model, which is allowed to be slower than a query.
   const budget = path.indexOf('/api/tone') === 0 ? 60000 : 15000
-  const timer = controller ? window.setTimeout(() => controller.abort(), budget) : 0
+  const timer = window.setTimeout(() => controller.abort(), budget)
   let res: Response
   try {
     res = await fetch(path, {
@@ -569,13 +632,16 @@ async function api<T = any>(path: string, opts: { method?: string; body?: any } 
       body: payload,
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: controller ? controller.signal : undefined,
+      signal: controller.signal,
     })
   } catch (e) {
-    throw new ApiError((e as any)?.name === 'AbortError' ? 'timeout' : 'network', 0)
+    const timedOut = (e as any)?.name === 'AbortError'
+    if (!timedOut) setOffline(true)
+    throw new ApiError(timedOut ? 'timeout' : 'network', 0)
   } finally {
-    if (timer) clearTimeout(timer)
+    clearTimeout(timer)
   }
+  setOffline(false)
   let data: any = null
   try {
     data = await res.json()
@@ -583,7 +649,9 @@ async function api<T = any>(path: string, opts: { method?: string; body?: any } 
     data = null
   }
   if (res.status === 401 && auth && auth === S.token) {
-    signOut()
+    // A failed send keeps the session and draft on screen so the person can
+    // retry; other requests still sign out immediately.
+    if (!opts.softAuth) signOut()
     throw new ApiError('unauthorized', 401)
   }
   if (!res.ok) throw new ApiError(data?.error || `http_${res.status}`, res.status)
@@ -605,6 +673,7 @@ function signOut() {
   S.token = ''
   localStorage.removeItem(LS.token)
   clearSnapshot()
+  dropPush()
   clearAllDrafts()
   closePalette(false)
   closeEmoji(false)
@@ -647,9 +716,12 @@ function signOut() {
   S.lastReadSent = 0
   updateBadge()
   hydrated = false
-  // A fresh rejoin link is still waiting in the address bar: keep it in view.
-  const pendingRejoin = new URLSearchParams(location.search).get('rejoin')
+  // A fresh rejoin or invite link is still waiting in the address bar: keep it in view.
+  const pending = new URLSearchParams(location.search)
+  const pendingRejoin = pending.get('rejoin')
+  const pendingInvite = pending.get('invite')
   if (pendingRejoin) renderRejoinGate(pendingRejoin)
+  else if (pendingInvite) renderGate('join', '', pendingInvite)
   else renderGate('create')
 }
 
@@ -682,6 +754,7 @@ function errorText(code: string): string {
     invalid_name: 'Pick a name between 1 and 24 characters.',
     invalid_circle_name: 'Give your circle a name.',
     rate_limited: 'Too many attempts — give it a minute.',
+    unauthorized: 'You were signed out. Sign in again to send.',
     network: "Can't reach the server.",
     timeout: 'That took too long — check your signal and try again.',
     media_required: 'That attachment did not upload.',
@@ -697,11 +770,14 @@ function errorText(code: string): string {
     invalid_place: 'That location looked wrong.',
     invalid_phone: 'Use 3–15 digits; + for a country code is fine.',
     invalid_note: 'Keep it under 80 plain characters — no angle brackets.',
+    invalid_label: 'Use 1–40 characters. No angle brackets.',
     invalid_target: 'That person is no longer in your orbit.',
     invalid_emoji: 'That reaction is not available.',
     invalid_rejoin: 'That rejoin link is invalid or has already been used.',
+    invalid_invite: 'That invite link is invalid, used or more than 24 hours old.',
     cannot_remove_self: 'Use Leave the circle to remove yourself.',
     not_found: 'That is no longer available.',
+    not_last_member: 'Only the last member can delete the circle. Ask the others to leave first.',
   }
   return map[code] || 'Something went wrong. Try again.'
 }
@@ -1205,7 +1281,7 @@ async function setState(state: MemberState) {
 }
 
 function sendAsk(target?: Me) {
-  if (!S.circle) return
+  if (offlineNow || !S.circle) return
   const meta: Record<string, any> = target ? { to: target.id, toName: target.name } : {}
   const m = optimistic('ask', null, meta)
   Sound.play('ask')
@@ -1317,6 +1393,10 @@ function readSnapshot(): Snapshot | null {
   try {
     const raw = localStorage.getItem(SNAP_KEY)
     if (!raw) return null
+    if (!snapshotFits(raw)) {
+      localStorage.removeItem(SNAP_KEY)
+      return null
+    }
     const snap = JSON.parse(raw) as Snapshot
     if (
       !snap ||
@@ -1361,7 +1441,8 @@ function writeSnapshot() {
         config: S.config,
       }
       const text = JSON.stringify(snap)
-      if (text.length < 400000) localStorage.setItem(SNAP_KEY, text)
+      if (snapshotFits(text)) localStorage.setItem(SNAP_KEY, text)
+      else localStorage.removeItem(SNAP_KEY)
     } catch {
       /* a full disk is not worth breaking a message over */
     }
@@ -1377,6 +1458,57 @@ function clearSnapshot() {
   }
 }
 
+async function clearLocalData(): Promise<void> {
+  let names: string[] = []
+  try {
+    if ('caches' in window) names = await caches.keys()
+  } catch {
+    /* cache storage is optional */
+  }
+  const plan = clearPlan(Object.keys(localStorage), names)
+  clearTimeout(snapTimer)
+  clearTimeout(draftTimer)
+  for (const key of plan.keys) localStorage.removeItem(key)
+  await Promise.all(plan.caches.map((name) => caches.delete(name).catch(() => false)))
+  if (textareaEl) {
+    textareaEl.value = ''
+    autoGrow()
+  }
+}
+
+function installErrorBoundary() {
+  const fail = () => {
+    try {
+      writeDraftNow()
+    } catch {
+      /* keep the guard itself safe */
+    }
+    if (document.getElementById('fault')) return
+    const view = faultView()
+    document.body.append(
+      el(
+        'div',
+        { id: 'fault', class: 'fault', role: 'alert' },
+        el('span', {}, view.text),
+        el(
+          'button',
+          {
+            class: 'btn small primary',
+            type: 'button',
+            onclick: () => {
+              writeDraftNow()
+              location.reload()
+            },
+          },
+          view.action,
+        ),
+      ),
+    )
+  }
+  window.addEventListener('error', fail)
+  window.addEventListener('unhandledrejection', fail)
+}
+
 /** Only a spot the server confirmed is resumed, never one left on disk. */
 function resumeConfirmedSpot() {
   if (!S.sharing && S.me?.place && Date.now() - S.me.place.at < 1800000) resumeSharing()
@@ -1390,23 +1522,30 @@ function resumeConfirmedSpot() {
 function hydrate(data: Boot, source: 'snapshot' | 'server') {
   const fresh = source === 'server'
   const before = S.messages
-  const changed =
-    before.length !== data.messages.length ||
-    (data.messages.length > 0 && before[before.length - 1]?.id !== data.messages[data.messages.length - 1]?.id)
   S.me = data.me
   S.circle = data.circle
   S.members = data.members
   S.reserved = Array.isArray(data.reserved) ? data.reserved : []
-  // A background reconcile can land while a message is still uploading. The
-  // server payload cannot contain that optimistic row yet, so keep it and let
-  // its own response confirm it instead of making the bubble disappear.
-  const pending = S.messages.filter((m) => m.pending)
-  const confirmedIds = new Set(data.messages.map((m) => m.id))
-  const confirmedClients = new Set(data.messages.map((m) => m.clientId).filter(Boolean))
-  S.messages = [
-    ...data.messages,
-    ...pending.filter((m) => !confirmedIds.has(m.id) && !(m.clientId && confirmedClients.has(m.clientId))),
-  ].sort((a, b) => a.seq - b.seq)
+  // A background reconcile can land while a message is still uploading or
+  // while a fast reconnect has already ingested a newer row. Keep pending and
+  // post-boot rows, and drop any id/clientId copy the boot page also carries.
+  const maxSeq = data.messages.reduce((n, m) => Math.max(n, m.seq), 0)
+  const carry = before.filter(
+    (m) => (m.pending || (m.seq < 1e15 && m.seq > maxSeq)) && msgIndex(data.messages, m) < 0,
+  )
+  const nextMessages = mergeMessages(data.messages, carry)
+  const changed =
+    before.length !== nextMessages.length ||
+    before[0]?.id !== nextMessages[0]?.id ||
+    before[before.length - 1]?.id !== nextMessages[nextMessages.length - 1]?.id
+  if (hydrated && stageEl && !nearBottom()) {
+    const known = new Set(before.map((m) => m.id))
+    const freshOthers = nextMessages.filter(
+      (m) => !m.pending && m.seq < 1e15 && m.kind !== 'system' && m.memberId !== data.me.id && !known.has(m.id),
+    ).length
+    if (freshOthers) S.awayNew += freshOthers
+  }
+  S.messages = nextMessages
   S.pinned = data.pinned
   S.moments = data.moments
   S.sparks = Array.isArray(data.sparks) ? data.sparks : []
@@ -1445,7 +1584,15 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
     setTimeout(async () => {
       if (!S.me || S.me.id !== meId || S.me.hasKey || recorder) return
       if (document.querySelector('.sheet')) return
-      if (localStorage.getItem(`${LS.keyNudge}.${meId}`) === '1') return
+      // The offer returns once a week until a key exists; old '1' flags count
+      // as due now.
+      let shownAt = 0
+      try {
+        shownAt = Number(localStorage.getItem(`${LS.keyNudge}.${meId}`) || 0)
+      } catch {
+        /* private mode: offer again */
+      }
+      if (!keyNudgeDue(shownAt, Date.now())) return
       try {
         const res = await api<{ me: Me }>('/api/me')
         if (!S.me || S.me.id !== meId || S.me.hasKey) return
@@ -1456,7 +1603,11 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
       } catch {
         return
       }
-      localStorage.setItem(`${LS.keyNudge}.${meId}`, '1')
+      try {
+        localStorage.setItem(`${LS.keyNudge}.${meId}`, String(Date.now()))
+      } catch {
+        /* private mode: offer again next time */
+      }
       openSignInKeyNudge()
     }, 1400)
   }
@@ -1480,15 +1631,24 @@ async function fetchBoot(): Promise<Boot | null> {
 function settleReconcile(next: Boot | null): boolean {
   if (next) {
     hydrate(next, 'server')
+    setOffline(false)
     return true
   }
-  if (S.me) toast('Offline — showing the last update.', 2800)
   return false
 }
 
-/** Fetch the newest payload and hand it to hydrate. */
-async function reconcile(): Promise<boolean> {
-  return settleReconcile(await fetchBoot())
+/** Fetch the newest payload and hand it to hydrate. Slow-link wake/push
+ *  triggers share one boot request instead of racing copies. */
+let reconciling: Promise<boolean> | null = null
+function reconcile(): Promise<boolean> {
+  return (
+    reconciling ||
+    (reconciling = fetchBoot()
+      .then(settleReconcile)
+      .finally(() => {
+        reconciling = null
+      }))
+  )
 }
 
 async function boot() {
@@ -1497,7 +1657,15 @@ async function boot() {
   applyTheme()
   applyAtmo()
 
-  const rejoin = new URLSearchParams(location.search).get('rejoin')
+  // /privacy is normally the static page served by the Worker; if a cached
+  // shell ever boots on that path, send it to the static file instead.
+  if (location.pathname === '/privacy') {
+    location.replace('/privacy.html')
+    return
+  }
+
+  const search = new URLSearchParams(location.search)
+  const rejoin = search.get('rejoin')
   // A one-time invite back needs no session. A dead old session signs out into
   // this same gate from signOut(), so the link is never hidden by a stale tab.
   if (!S.token && rejoin) {
@@ -1505,7 +1673,8 @@ async function boot() {
     return
   }
 
-  const deep = new URLSearchParams(location.search).get('code') || location.hash.match(/join\/([A-Za-z0-9]+)/)?.[1]
+  const deep = search.get('code') || location.hash.match(/join\/([A-Za-z0-9]+)/)?.[1]
+  const inviteToken = search.get('invite') || ''
 
   // Start the fresh boot request before reading the snapshot, so the network
   // wait overlaps both the snapshot read and the first render.
@@ -1513,6 +1682,7 @@ async function boot() {
   const snap = S.token ? readSnapshot() : null
   if (snap && pending) {
     hydrate(snap, 'snapshot')
+    hideBoot(true)
     void pending.then(settleReconcile)
     return
   }
@@ -1522,17 +1692,22 @@ async function boot() {
     // settleReconcile / fetchBoot signed out and painted the gate if the session was dead.
     if (!S.token) return
     toast('Offline — showing the join screen.', 3200)
-  } else {
-    // The gate needs the push key and the capacity; one small call.
-    try {
-      const cfg = await fetch('/api/config', { cache: 'no-store' }).then((r) => r.json())
-      S.config = normalizeConfig(cfg)
-    } catch {
-      /* offline: keep defaults */
-    }
   }
 
-  renderGate(deep ? 'join' : 'create', deep || '')
+  // The gate uses no server settings: draw it now and do not wait on the
+  // network. Config arrives with the first boot after create or join.
+  renderGate(inviteToken || deep ? 'join' : 'create', deep || '', inviteToken)
+}
+
+function hideBoot(instant = false) {
+  const bootEl = $('#boot')
+  if (!bootEl) return
+  if (instant) {
+    bootEl.remove()
+    return
+  }
+  bootEl.classList.add('gone')
+  setTimeout(() => bootEl.remove(), 500)
 }
 
 function learnReads() {
@@ -1546,6 +1721,11 @@ function learnReads() {
 
 function renderRejoinGate(token: string) {
   const app = $('#app')!
+  navEl?.remove()
+  navEl = null
+  offlineEl = null
+  updateEl = null
+  activeView = 'chat'
   app.hidden = false
   app.innerHTML = ''
   const err = el('div', { class: 'err', role: 'alert' })
@@ -1569,7 +1749,7 @@ function renderRejoinGate(token: string) {
             circle: Circle
             members: Me[]
             reserved?: Reserved[]
-          }>('/api/rejoin', { body: { token } })
+          }>('/api/rejoin', { body: { token, device: deviceLabel() } })
           S.token = result.token
           localStorage.setItem(LS.token, result.token)
           history.replaceState(null, '', location.pathname + location.hash)
@@ -1631,12 +1811,24 @@ function renderRejoinGate(token: string) {
   )
 }
 
-function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
+function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') {
   const app = $('#app')!
+  navEl?.remove()
+  navEl = null
+  offlineEl = null
+  updateEl = null
+  sendErrorCleanup?.()
+  sendErrorEl = null
+  sendErrorTextEl = null
+  sendRetryBtn = null
+  sendRetry = null
+  sendErrorCleanup = null
+  activeView = 'chat'
   app.hidden = false
   app.innerHTML = ''
 
   const state = { mode, busy: false }
+  let activeInvite = invite
   const nameInput = el('input', {
     id: 'gate-name',
     type: 'text',
@@ -1675,6 +1867,21 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
 
   const circleField = el('div', { class: 'field' }, el('label', { for: 'gate-circle' }, 'Circle name'), circleInput)
   const codeField = el('div', { class: 'field' }, el('label', { for: 'gate-code' }, 'Invite code'), codeInput)
+  const useCode = () => {
+    activeInvite = ''
+    const url = new URL(location.href)
+    url.searchParams.delete('invite')
+    history.replaceState(null, '', url.pathname + url.search + url.hash)
+    switchMode('join')
+    codeInput.focus()
+  }
+  const inviteField = el(
+    'div',
+    { class: 'field' },
+    el('label', {}, 'Invite link'),
+    el('p', { class: 'fine' }, 'You opened an invite link. It works once or expires in 24 hours.'),
+    el('button', { class: 'gate-alt', type: 'button', onclick: () => useCode() }, 'Use the code instead'),
+  )
   const keyField = el(
     'div',
     { class: 'field' },
@@ -1698,6 +1905,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
         ev.preventDefault()
         if (state.busy) return
         const signingIn = state.mode === 'signin'
+        const usingInvite = state.mode === 'join' && !!activeInvite
         const name = nameInput.value.trim()
         if (!signingIn && !name) {
           err.textContent = 'Add your name first.'
@@ -1716,12 +1924,15 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
         try {
           const path =
             state.mode === 'create' ? '/api/circle' : state.mode === 'join' ? '/api/join' : '/api/signin'
+          const device = deviceLabel()
           const body =
             state.mode === 'create'
-              ? { name, circleName: circleInput.value.trim() }
+              ? { name, circleName: circleInput.value.trim(), device }
               : state.mode === 'join'
-                ? { name, code: codeInput.value }
-                : { key: keyInput.value }
+                ? usingInvite
+                  ? { name, invite: activeInvite, device }
+                  : { name, code: codeInput.value, device }
+                : { key: keyInput.value, device }
           const result = await api<{
             token: string
             me: Me
@@ -1732,6 +1943,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
           }>(path, { body })
           S.token = result.token
           localStorage.setItem(LS.token, result.token)
+          if (usingInvite) history.replaceState(null, '', location.pathname + location.hash)
           // The create/join response only proves the session. One boot request
           // then brings the whole first screen and seeds the offline snapshot,
           // so a brand-new member waits for the same single call as everyone.
@@ -1760,6 +1972,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
         } catch (e) {
           const code = e instanceof ApiError ? e.code : 'network'
           err.textContent = errorText(code)
+          if (code === 'invalid_invite') useCode()
           if (code === 'invalid_code') codeInput.focus()
           if (code === 'invalid_key') keyInput.focus()
           submit.disabled = false
@@ -1771,6 +1984,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
     nameField,
     circleField,
     codeField,
+    inviteField,
     keyField,
     err,
     submit,
@@ -1798,12 +2012,14 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
   function switchMode(next: 'create' | 'join' | 'signin') {
     state.mode = next
     const signingIn = next === 'signin'
+    const usingInvite = next === 'join' && !!activeInvite
     seg.hidden = signingIn
     ;(seg.children[0] as HTMLElement).className = next === 'create' ? 'on' : ''
     ;(seg.children[1] as HTMLElement).className = next === 'join' ? 'on' : ''
     nameField.hidden = signingIn
     circleField.hidden = next !== 'create'
-    codeField.hidden = next !== 'join'
+    codeField.hidden = next !== 'join' || usingInvite
+    inviteField.hidden = !usingInvite
     keyField.hidden = !signingIn
     submit.textContent = signingIn ? 'Sign in' : next === 'create' ? 'Create our circle' : 'Join the circle'
     switchLink.textContent = signingIn ? 'New here? Start or join a circle' : 'Have a sign-in key? Sign in'
@@ -1833,8 +2049,9 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '') {
       el(
         'p',
         { class: 'fine' },
-        'No passwords. One invite code to join. One key to come back on a new device.',
+        'No passwords. One invite code or link to join. One key to come back on a new device.',
       ),
+      el('a', { class: 'gate-alt', href: '/privacy' }, 'Privacy note'),
     ),
   )
 }
@@ -1890,8 +2107,16 @@ let capsuleEl: HTMLElement
 let cardsEl: HTMLElement
 let typingEl: HTMLElement
 let dockEl: HTMLElement
+let navEl: HTMLElement | null = null
+type AppView = 'chat' | 'people' | 'moments' | 'play' | 'settings'
+let activeView: AppView = 'chat'
 let composerEl: HTMLFormElement
 let textareaEl: HTMLTextAreaElement
+let sendErrorEl: HTMLElement | null = null
+let sendErrorTextEl: HTMLElement | null = null
+let sendRetryBtn: HTMLButtonElement | null = null
+let sendRetry: (() => Promise<boolean>) | null = null
+let sendErrorCleanup: (() => void) | null = null
 let sendBtn: HTMLButtonElement
 let micBtn: HTMLButtonElement
 let toneBtn: HTMLButtonElement
@@ -1899,7 +2124,6 @@ let scrollRailEl: HTMLElement | null = null
 let scrollThumbEl: HTMLElement | null = null
 let jumpBtnEl: HTMLButtonElement | null = null
 let railResizeHandler: (() => void) | null = null
-let railFallbackResizeHandler: (() => void) | null = null
 let railObserver: ResizeObserver | null = null
 let ringObserver: ResizeObserver | null = null
 
@@ -1907,10 +2131,6 @@ function disposeHomeObservers() {
   if (railResizeHandler) {
     window.removeEventListener('resize', railResizeHandler)
     railResizeHandler = null
-  }
-  if (railFallbackResizeHandler) {
-    window.removeEventListener('resize', railFallbackResizeHandler)
-    railFallbackResizeHandler = null
   }
   railObserver?.disconnect()
   railObserver = null
@@ -1973,6 +2193,17 @@ function renderHome() {
   // Signing in again or switching circles rebuilds the shell; keep the old
   // resize/observer callbacks from holding on to a detached stage.
   disposeHomeObservers()
+  navEl?.remove()
+  navEl = null
+  offlineEl = null
+  updateEl = null
+  sendErrorCleanup?.()
+  sendErrorEl = null
+  sendErrorTextEl = null
+  sendRetryBtn = null
+  sendRetry = null
+  sendErrorCleanup = null
+  activeView = 'chat'
   // A cold launch is the read receipt for a notification: drop the old app
   // badge and title count before painting the room.
   S.unread = 0
@@ -1999,6 +2230,29 @@ function renderHome() {
           onclick: () => openInstall(),
         })
       : null,
+    el(
+      'button',
+      {
+        class: 'icon-btn refresh-btn',
+        type: 'button',
+        'aria-label': 'Refresh room',
+        title: 'Refresh room',
+        html: ICON.refresh,
+        onclick: async (ev: Event) => {
+          const btn = ev.currentTarget as HTMLButtonElement
+          if (btn.classList.contains('busy')) return
+          btn.classList.add('busy')
+          try {
+            if (await reconcile()) {
+              toast('Room refreshed')
+              if (nearBottom()) scrollToBottom(true)
+            }
+          } finally {
+            btn.classList.remove('busy')
+          }
+        },
+      },
+    ),
     el('button', {
       class: 'icon-btn cmd-btn',
       type: 'button',
@@ -2008,10 +2262,14 @@ function renderHome() {
       html: ICON.search,
       onclick: () => openPalette(),
     }),
-    el('button', { class: 'icon-btn', 'aria-label': 'People', title: 'People', html: ICON.people, onclick: () => openPeople() }),
-    el('button', { class: 'icon-btn', 'aria-label': 'Settings', title: 'Settings', html: ICON.settings, onclick: () => openSettings() }),
   )
   top.dataset.role = 'top'
+  updateEl = el(
+    'div',
+    { class: 'update-line', role: 'status', hidden: !updatePending },
+    el('span', {}, 'Update available.'),
+    el('button', { class: 'update-btn', type: 'button', onclick: () => location.reload() }, 'Reload'),
+  )
 
   orbitEl = el('div', { class: 'ring', id: 'ring' })
   capsuleEl = el('div', { class: 'capsule' })
@@ -2096,8 +2354,8 @@ function renderHome() {
     onpaste: () => setTimeout(autoGrow, 0),
   })
 
-  toneBtn = el('button', { class: 'cbtn tone', type: 'button', hidden: true, title: 'Adjust tone', html: ICON.spark, onclick: openTone })
-  const plusBtn = el('button', { class: 'cbtn', type: 'button', title: 'Photo', html: ICON.plus, onclick: pickPhoto })
+  toneBtn = el('button', { class: 'cbtn tone', type: 'button', hidden: true, title: 'Adjust tone', 'aria-label': 'Adjust tone', html: ICON.spark, onclick: openTone })
+  const plusBtn = el('button', { class: 'cbtn', type: 'button', title: 'Photo', 'aria-label': 'Add photo', html: ICON.plus, onclick: pickPhoto })
   const emojiBtn = el('button', {
     class: 'cbtn emoji-btn',
     type: 'button',
@@ -2107,8 +2365,8 @@ function renderHome() {
     html: ICON.smile,
     onclick: (ev: Event) => openEmojiTray(ev.currentTarget as HTMLElement),
   })
-  micBtn = el('button', { class: 'cbtn', type: 'button', title: 'Voice note', html: ICON.mic, onclick: toggleRecord })
-  sendBtn = el('button', { class: 'cbtn send', type: 'submit', title: 'Send', html: ICON.send, hidden: true })
+  micBtn = el('button', { class: 'cbtn', type: 'button', title: 'Voice note', 'aria-label': 'Voice note', html: ICON.mic, onclick: toggleRecord })
+  sendBtn = el('button', { class: 'cbtn send', type: 'submit', title: 'Send', 'aria-label': 'Send', html: ICON.send, hidden: true })
 
   composerEl = el(
     'form',
@@ -2127,19 +2385,49 @@ function renderHome() {
     sendBtn,
   )
 
-  dockEl = el('div', { class: 'dock' }, tileRow, composerEl)
+  offlineEl = el(
+    'div',
+    { class: 'offline-line', role: 'status', hidden: !offlineNow },
+    'You are offline. Messages send when you are back online.',
+  )
+  sendErrorTextEl = el('span', { class: 'send-error-text' })
+  sendRetryBtn = el('button', { class: 'send-retry', type: 'button', onclick: () => void retrySend() }, 'Retry') as HTMLButtonElement
+  sendErrorEl = el('div', { class: 'send-error', role: 'alert', hidden: true }, sendErrorTextEl, sendRetryBtn)
+  dockEl = el('div', { class: 'dock' }, tileRow, offlineEl, sendErrorEl, composerEl)
   dockEl.dataset.role = 'dock'
 
   jumpBtnEl = el('button', {
     class: 'jump-latest',
     type: 'button',
     hidden: true,
+    'aria-label': 'Jump to latest',
     onclick: () => scrollToBottom(false),
   },
   el('span', { class: 'jl-ic', html: ICON.down }),
-  el('span', { class: 'jl-text' }, 'Jump to latest'),
+  el('span', { class: 'jl-text', 'aria-live': 'polite' }, 'Jump to latest'),
   ) as HTMLButtonElement
-  app.append(top, hero, stageEl, typingEl, el('div', { class: 'jump-wrap' }, jumpBtnEl), dockEl)
+  navEl = el('nav', { class: 'nav', 'aria-label': 'Main views' })
+  ;(
+    [
+      ['chat', 'Chat', 'message'],
+      ['people', 'People', 'people'],
+      ['moments', 'Moments', 'calendar'],
+      ['play', 'Play', 'spark'],
+      ['settings', 'Settings', 'settings'],
+    ] as const
+  ).forEach(([view, label, icon]) => {
+    navEl!.append(
+      el(
+        'button',
+        { class: 'nav-btn', type: 'button', 'data-view': view, 'aria-label': label, onclick: () => goView(view) },
+        el('span', { class: 'nav-ic', 'aria-hidden': 'true', html: ICON[icon] }),
+        el('span', { class: 'nav-label' }, label),
+      ),
+    )
+  })
+  app.append(top, updateEl, hero, stageEl, typingEl, el('div', { class: 'jump-wrap' }, jumpBtnEl), dockEl)
+  document.body.append(navEl)
+  paintNav()
   scrollThumbEl = el('div', { class: 'scroll-rail-thumb' })
   scrollRailEl = el('div', { class: 'scroll-rail', 'aria-hidden': 'true' }, scrollThumbEl)
   railCache = { top: '', height: '', thumb: '', transform: '', on: false }
@@ -2180,34 +2468,27 @@ function renderHome() {
   // Resize fires before the new layout exists; measure on the next frame.
   railResizeHandler = () => requestAnimationFrame(updateScrollRail)
   window.addEventListener('resize', railResizeHandler)
-  // Safari before 13.1 has no ResizeObserver; without this guard the whole
-  // home screen would stop rendering halfway through on an old iPhone.
-  if (typeof ResizeObserver === 'function') {
-    ringObserver = new ResizeObserver(() => layoutRing())
-    ringObserver.observe(orbitEl)
-    railObserver = new ResizeObserver(() => updateScrollRail())
-    railObserver.observe(stageEl)
-    railObserver.observe(cardsEl)
-    railObserver.observe(streamEl)
-  } else {
-    let ringTimer = 0
-    railFallbackResizeHandler = () => {
-      clearTimeout(ringTimer)
-      ringTimer = window.setTimeout(() => layoutRing(), 120)
-    }
-    window.addEventListener('resize', railFallbackResizeHandler)
-  }
+  ringObserver = new ResizeObserver(() => layoutRing())
+  ringObserver.observe(orbitEl)
+  railObserver = new ResizeObserver(() => updateScrollRail())
+  railObserver.observe(stageEl)
+  railObserver.observe(cardsEl)
+  railObserver.observe(streamEl)
 
   refreshOrbit()
   rebuildStream()
   refreshCards()
   paintWhere()
+  paintOffline()
   const draft = readDraft()
   if (draft && !textareaEl.value) {
     textareaEl.value = draft
     autoGrow()
   }
-  updateJumpLatest()
+  // The fresh room is already scrolled to its newest row and the jump button
+  // starts hidden. Measuring the scroll box here would force another layout
+  // right after the stream measured itself; the 30 ms timer below does it
+  // after paint instead.
 
   // Home-screen shortcuts launch straight into a sheet. Wait for the first
   // layout so the sheet is not fighting the boot transition for focus.
@@ -2407,7 +2688,7 @@ function refreshOrbit() {
   const sub = $('.top .sub span:last-child') as HTMLElement | null
   if (sub) {
     const parts: string[] = [`${S.members.length}/${S.config.capacity}`]
-    if (!S.online) parts.push('reconnecting')
+    if (!S.online && !offlineNow) parts.push('reconnecting')
     sub.textContent = parts.join(' · ')
   }
   const dot = $('.top .live-dot')
@@ -2668,7 +2949,10 @@ function bubbleFor(m: Msg): HTMLElement {
     let dead = false
     const cleanup = () => {
       dead = true
-      audio?.pause()
+      if (audio) {
+        audio.pause()
+        audio.src = ''
+      }
       cancelAnimationFrame(raf)
     }
     voiceCleanups.set(bubble, cleanup)
@@ -2753,7 +3037,10 @@ function bubbleFor(m: Msg): HTMLElement {
     const open = el('button', { class: 'photo-open', type: 'button', 'aria-label': 'Open photo' }, img)
     open.addEventListener('click', () => openLightbox(full))
     const bubble = el('div', { class: 'bubble photo' }, open)
-    img.addEventListener('load', () => measureStreamSoon())
+    img.addEventListener('load', () => {
+      img.classList.add('loaded')
+      measureStreamSoon()
+    })
     return bubble
   }
 
@@ -2881,7 +3168,7 @@ type StreamAnchor = { key: string; offset: number }
 // conversation. Heights come from what has been measured, and the anchor is
 // restored after every repaint, so an estimate never moves the line being read.
 const STREAM_OVERSCAN = 620
-const STREAM_MAX_ITEMS = 60
+const STREAM_MAX_ITEMS = 48
 const STREAM_DAY_HEIGHT = 34
 
 let streamItems: StreamItem[] = []
@@ -3054,6 +3341,7 @@ function measureStreamNodes(force = false) {
         : rectAt(i).height + (parseFloat(getComputedStyle(node).marginBottom) || 0)
     if (h > 2) streamHeights.set(key, h)
   }
+  trimCache(streamHeights, new Set(streamNodes.map((node) => node.dataset.key || '')), 512)
   syncStreamPrefix()
   layoutStreamPads()
 }
@@ -3081,36 +3369,29 @@ function streamTopOffset(): number {
   return streamEl.getBoundingClientRect().top - stageEl.getBoundingClientRect().top + stageEl.scrollTop
 }
 
-function streamIndexAt(px: number): number {
-  let lo = 0
-  let hi = Math.max(0, streamItems.length - 1)
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    if (streamPrefix[mid] <= px) lo = mid
-    else hi = mid - 1
-  }
-  return lo
-}
-
 function visibleStreamRange(): { start: number; end: number } {
-  if (streamItems.length === 0) return { start: 0, end: -1 }
-  const height = stageEl?.clientHeight || 520
-  const viewTop = (stageEl?.scrollTop || 0) - streamTopOffset()
-  const start = Math.max(0, streamIndexAt(viewTop - STREAM_OVERSCAN))
-  let end = streamIndexAt(viewTop + height + STREAM_OVERSCAN)
-  if (end - start > STREAM_MAX_ITEMS - 1) end = start + STREAM_MAX_ITEMS - 1
-  return { start, end: Math.min(end, streamItems.length - 1) }
+  return windowRange(
+    streamPrefix,
+    streamItems.length,
+    (stageEl?.scrollTop || 0) - streamTopOffset(),
+    stageEl?.clientHeight || 520,
+    STREAM_OVERSCAN,
+    STREAM_MAX_ITEMS,
+  )
 }
 
 function rangeAroundAnchor(anchor: StreamAnchor, idx: number): { start: number; end: number } {
-  const height = stageEl?.clientHeight || 520
   // The anchor was captured relative to the viewport; putting it back at that
   // offset means the top of the viewport is this far into the new transcript.
-  const viewTop = (streamPrefix[idx] || 0) - anchor.offset
-  let start = Math.max(0, streamIndexAt(viewTop - STREAM_OVERSCAN))
-  let end = Math.max(idx, streamIndexAt(viewTop + height + STREAM_OVERSCAN))
-  if (end - start > STREAM_MAX_ITEMS - 1) start = Math.max(0, end - (STREAM_MAX_ITEMS - 1))
-  return { start, end: Math.min(end, streamItems.length - 1) }
+  return anchorRange(
+    streamPrefix,
+    streamItems.length,
+    idx,
+    anchor.offset,
+    stageEl?.clientHeight || 520,
+    STREAM_OVERSCAN,
+    STREAM_MAX_ITEMS,
+  )
 }
 
 function captureStreamAnchor(): StreamAnchor | null {
@@ -3220,7 +3501,6 @@ function paintStreamWindow(
   }
   streamNodes = nodes
   measureStreamNodes()
-  layoutStreamPads()
   if (opts.stick) {
     if (stageEl) stageEl.scrollTop = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight)
   } else {
@@ -3305,7 +3585,6 @@ function reflowStream() {
   streamHeights.clear()
   syncStreamPrefix()
   measureStreamNodes(true)
-  layoutStreamPads()
   if (stick) {
     if (stageEl) stageEl.scrollTop = Math.max(0, stageEl.scrollHeight - stageEl.clientHeight)
   } else {
@@ -3442,7 +3721,7 @@ async function revealStreamMessage(m: Msg) {
 function ingest(m: Msg) {
   // Measure before the transcript grows: appending changes scrollHeight.
   const atBottom = nearBottom()
-  const i = S.messages.findIndex((x) => x.id === m.id || (m.clientId && x.clientId === m.clientId))
+  const i = msgIndex(S.messages, m)
   if (i >= 0) {
     const merged = { ...S.messages[i], ...m, pending: false }
     S.messages[i] = merged
@@ -3457,14 +3736,14 @@ function ingest(m: Msg) {
     }
     appendMessage(m, atBottom)
     const away = document.hidden || !document.hasFocus()
-    if (!atBottom && m.kind !== 'system' && m.memberId !== S.me?.id && !away) {
-      S.awayNew++
-    }
     // A window can be visible behind another app and still be unseen. Count
     // only messages from other people, never a system line or our own echo.
-    if (away && m.kind !== 'system' && m.memberId !== S.me?.id) {
-      S.unread++
-      updateBadge()
+    if (m.kind !== 'system' && m.memberId !== S.me?.id) {
+      if (!atBottom) S.awayNew++
+      if (away) {
+        S.unread++
+        updateBadge()
+      }
     }
   }
   updateJumpLatest()
@@ -3724,47 +4003,80 @@ function optimistic(kind: MsgKind, body: string | null, meta: Record<string, any
   return m
 }
 
-async function flush(m: Msg, restoreDraft = true): Promise<boolean> {
+function clearSendError() {
+  if (sendErrorEl) sendErrorEl.hidden = true
+  if (sendErrorTextEl) sendErrorTextEl.textContent = ''
+  const cleanup = sendErrorCleanup
+  sendErrorCleanup = null
+  cleanup?.()
+  sendRetry = null
+  if (sendRetryBtn) sendRetryBtn.disabled = false
+}
+
+function showSendError(message: string, retry: () => Promise<boolean>, cleanup?: () => void) {
+  if (!sendErrorEl || !sendErrorTextEl) return
+  const old = sendErrorCleanup
+  if (old && old !== cleanup) old()
+  sendErrorCleanup = cleanup || null
+  sendErrorTextEl.textContent = message
+  sendErrorEl.hidden = false
+  sendRetry = retry
+  if (sendRetryBtn) sendRetryBtn.disabled = false
+}
+
+async function retrySend() {
+  if (!sendRetry || !sendRetryBtn) return
+  sendRetryBtn.disabled = true
+  const retry = sendRetry
+  const ok = await retry()
+  if (ok) clearSendError()
+  else if (sendRetryBtn && sendRetry === retry) sendRetryBtn.disabled = false
+}
+
+async function flush(m: Msg, restoreDraft = true, quiet = false): Promise<boolean> {
   const token = S.token
   try {
     const res = await api<{ message: Msg }>('/api/messages', {
+      softAuth: true,
       body: { kind: m.kind, body: m.body, clientId: m.clientId, mediaKey: m.meta?.mediaKey, meta: { ...m.meta, mediaKey: undefined }, },
     })
     // A send belongs to the circle it was written in. If the session changed
     // while it was in flight, its reply must not land in the new transcript.
     if (token !== S.token) return false
-    const i = S.messages.findIndex((x) => x.clientId === m.clientId)
+    const i = msgIndex(S.messages, m)
     if (i >= 0) {
       S.messages[i] = res.message
       replaceMessageNode(res.message)
       noteSpark(res.message)
       countConfirmed(res.message)
     }
+    clearSendError()
     queueRead()
     scrollToBottom(true)
     if (m.kind === 'spark') refreshCards()
     return true
   } catch (e) {
     if (token !== S.token) return false
-    const i = S.messages.findIndex((x) => x.clientId === m.clientId)
+    const code = e instanceof ApiError ? e.code : 'network'
+    const i = msgIndex(S.messages, m)
     // A lost response after the server stored the message is not a failed
     // send. If the realtime echo already confirmed it, leave it in place.
     if (i >= 0 && !S.messages[i].pending) {
       noteSpark(S.messages[i])
       countConfirmed(S.messages[i])
       if (m.kind === 'spark') refreshCards()
+      clearSendError()
       return true
     }
     Sound.play('error')
-    toast(errorText(e instanceof ApiError ? e.code : 'network'))
     if (i >= 0) {
       S.messages.splice(i, 1)
       rebuildStream()
     }
-  if (m.kind === 'spark') {
-    noteSpark(m)
-    refreshCards()
-  }
+    if (m.kind === 'spark') {
+      noteSpark(m)
+      refreshCards()
+    }
     // A dropped connection must never eat what someone typed: put the text back
     // in the box unless they have already started something new.
     if (restoreDraft && m.kind === 'text' && m.body && textareaEl && !S.editing && !textareaEl.value.trim()) {
@@ -3773,6 +4085,24 @@ async function flush(m: Msg, restoreDraft = true): Promise<boolean> {
       scheduleDraft()
       textareaEl.focus({ preventScroll: true })
     }
+    if (quiet) {
+      toast(errorText(code))
+      return false
+    }
+    showSendError(errorText(code), async () => {
+      if (offlineNow || !S.me) return false
+      if (msgIndex(S.messages, m) < 0) {
+        m.pending = true
+        ingest(m)
+      }
+      const ok = await flush(m, false)
+      if (ok && m.kind === 'text' && m.body && textareaEl && textareaEl.value === m.body) {
+        textareaEl.value = ''
+        autoGrow()
+        clearDraft()
+      }
+      return ok
+    })
     return false
   }
 }
@@ -3783,8 +4113,13 @@ function autoGrow() {
   textareaEl.style.height = `${Math.min(textareaEl.scrollHeight, 132)}px`
   const has = textareaEl.value.trim().length > 0 || S.editing !== null
   sendBtn.hidden = !has
+  sendBtn.disabled = offlineNow
+  const label = offlineNow ? 'Offline — sending is off' : 'Send'
+  sendBtn.title = label
+  sendBtn.setAttribute('aria-label', label)
   micBtn.hidden = has
-  if (toneBtn) toneBtn.hidden = !(S.config.ai && textareaEl.value.trim().length > 2 && !S.editing)
+  micBtn.disabled = offlineNow
+  if (toneBtn) toneBtn.hidden = !(S.config.ai && !offlineNow && textareaEl.value.trim().length > 2 && !S.editing)
 }
 
 let lastTyping = 0
@@ -3800,6 +4135,7 @@ function onType() {
 }
 
 async function sendText() {
+  if (offlineNow) return
   const text = textareaEl.value.trim()
   if (!text || !S.me) return
   if (S.editing) {
@@ -3844,7 +4180,7 @@ async function sendText() {
 }
 
 async function sendSpark(spark: Spark, target?: Me, successText = 'Spark sent'): Promise<void> {
-  if (!S.me) return
+  if (offlineNow || !S.me) return
   const meta: Record<string, any> = { category: spark.c, emoji: spark.e }
   if (target) {
     meta.to = target.id
@@ -3867,7 +4203,7 @@ async function sendSpark(spark: Spark, target?: Me, successText = 'Spark sent'):
 }
 
 function sendPulse(p: { emoji: string; label: string }, tile?: HTMLElement) {
-  if (!S.me) return
+  if (offlineNow || !S.me) return
   if (navigator.vibrate) navigator.vibrate(12)
   celebrate(tile)
   pulseOrbit()
@@ -3884,7 +4220,37 @@ function sendPulse(p: { emoji: string; label: string }, tile?: HTMLElement) {
 /* media                                                              */
 /* ------------------------------------------------------------------ */
 
+async function sendMedia(kind: 'photo' | 'voice', blob: Blob, meta: Record<string, any>, url: string): Promise<void> {
+  if (offlineNow || !S.me) {
+    URL.revokeObjectURL(url)
+    return
+  }
+  const m = optimistic(kind, null, meta, url)
+  const done = () => URL.revokeObjectURL(url)
+  let key = ''
+  const retry = async (): Promise<boolean> => {
+    if (offlineNow || !S.me) return false
+    if (msgIndex(S.messages, m) < 0) ingest(m)
+    try {
+      // Reuse a key that already uploaded; only a failed upload calls upload again.
+      if (!key) key = await upload(blob)
+    } catch (e) {
+      const i = msgIndex(S.messages, m)
+      if (i >= 0) {
+        S.messages.splice(i, 1)
+        rebuildStream()
+      }
+      showSendError(errorText(e instanceof ApiError ? e.code : 'network'), retry, done)
+      return false
+    }
+    m.meta.mediaKey = key
+    return flushUpload(m, false, done)
+  }
+  if (await retry()) done()
+}
+
 function pickPhoto() {
+  if (offlineNow) return
   const input = el('input', { type: 'file', accept: 'image/*' })
   input.addEventListener('change', async () => {
     const file = input.files?.[0]
@@ -3892,14 +4258,7 @@ function pickPhoto() {
     toast('Preparing photo…', 1400)
     try {
       const { blob, w, h } = await shrink(file)
-      const key = await upload(blob)
-      const url = URL.createObjectURL(blob)
-      const m = optimistic('photo', null, { mediaKey: key, w, h }, url)
-      try {
-        await flushUpload(m)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
+      void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob))
     } catch (e) {
       toast(errorText(e instanceof ApiError ? e.code : 'media_required'))
     }
@@ -3962,37 +4321,56 @@ async function upload(blob: Blob): Promise<string> {
   return data.key
 }
 
-async function flushUpload(m: Msg): Promise<boolean> {
+async function flushUpload(m: Msg, quiet = false, cleanup?: () => void): Promise<boolean> {
   const token = S.token
   try {
     const res = await api<{ message: Msg }>('/api/messages', {
+      softAuth: true,
       body: { kind: m.kind, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta },
     })
     if (token !== S.token) return false
-    const i = S.messages.findIndex((x) => x.clientId === m.clientId)
+    const i = msgIndex(S.messages, m)
     if (i >= 0) {
       S.messages[i] = res.message
       replaceMessageNode(res.message)
       countConfirmed(res.message)
     }
+    clearSendError()
     scrollToBottom(true)
     queueRead()
     return true
   } catch (e) {
     if (token !== S.token) return false
-    const i = S.messages.findIndex((x) => x.clientId === m.clientId)
+    const code = e instanceof ApiError ? e.code : 'network'
+    const i = msgIndex(S.messages, m)
     // An echo can confirm the post even when its response was lost; that is a
     // success. A still-pending bubble is a real failure and must not be left
     // spinning in the transcript forever.
     if (i >= 0 && !S.messages[i].pending) {
       countConfirmed(S.messages[i])
+      clearSendError()
       return true
     }
     if (i >= 0 && S.messages[i].pending) {
       S.messages.splice(i, 1)
       rebuildStream()
     }
-    toast(errorText(e instanceof ApiError ? e.code : 'network'))
+    if (quiet) {
+      toast(errorText(code))
+      return false
+    }
+    showSendError(
+      errorText(code),
+      async () => {
+        if (offlineNow || !S.me) return false
+        if (msgIndex(S.messages, m) < 0) {
+          m.pending = true
+          ingest(m)
+        }
+        return flushUpload(m, false, cleanup)
+      },
+      cleanup,
+    )
     return false
   }
 }
@@ -4126,7 +4504,7 @@ async function sendShared(body: string, files: Blob[]): Promise<SharedSendResult
   let failed = 0
   let bodyLeft = body
   if (bodyLeft) {
-    if (await flush(optimistic('text', bodyLeft, {}), false)) {
+    if (await flush(optimistic('text', bodyLeft, {}), false, true)) {
       sent++
       bodyLeft = ''
     } else {
@@ -4141,7 +4519,7 @@ async function sendShared(body: string, files: Blob[]): Promise<SharedSendResult
       const shown = URL.createObjectURL(blob)
       const m = optimistic('photo', null, { mediaKey: key, w, h }, shown)
       try {
-        if (await flushUpload(m)) sent++
+        if (await flushUpload(m, true)) sent++
         else {
           failed++
           filesLeft.push(file)
@@ -4296,6 +4674,7 @@ async function toggleRecord() {
     stopRecord(false)
     return
   }
+  if (offlineNow) return
   if (!navigator.mediaDevices?.getUserMedia) {
     toast('Recording is not available in this browser.')
     return
@@ -4389,19 +4768,8 @@ function stopRecord(cancel: boolean) {
   }
 }
 
-async function sendVoice(blob: Blob, seconds: number) {
-  try {
-    const key = await upload(blob)
-    const url = URL.createObjectURL(blob)
-    const m = optimistic('voice', null, { mediaKey: key, duration: Math.round(seconds * 10) / 10 }, url)
-    try {
-      await flushUpload(m)
-    } finally {
-      URL.revokeObjectURL(url)
-    }
-  } catch (e) {
-    toast(errorText(e instanceof ApiError ? e.code : 'network'))
-  }
+function sendVoice(blob: Blob, seconds: number) {
+  void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob))
 }
 
 /* ------------------------------------------------------------------ */
@@ -4477,7 +4845,7 @@ function closeLightbox(fromHistory = false) {
     document.removeEventListener('keydown', lightboxEscape)
     lightboxEscape = null
   }
-  if (!lightboxAppWasInert) document.getElementById('app')?.removeAttribute('inert')
+  if (!lightboxAppWasInert) setInert(false)
   if (previous?.isConnected) previous.focus({ preventScroll: true })
   if (!fromHistory) dropOverlayHistory()
 }
@@ -4540,7 +4908,7 @@ function openLightbox(src: string) {
   lightboxEl = box
   lightboxPreviousFocus = prior
   lightboxAppWasInert = !!document.getElementById('app')?.hasAttribute('inert')
-  document.getElementById('app')?.setAttribute('inert', '')
+  setInert(true)
   pushOverlayHistory()
   close.focus({ preventScroll: true })
   lightboxEscape = (ev: KeyboardEvent) => {
@@ -4551,7 +4919,7 @@ function openLightbox(src: string) {
 
 /** A tiny, finite orbit burst: feedback without a confetti cannon. */
 function celebrate(origin?: HTMLElement | null) {
-  if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
   const box = origin?.getBoundingClientRect()
   const x = box ? box.left + box.width / 2 : innerWidth / 2
   const y = box ? box.top + box.height / 2 : innerHeight * 0.6
@@ -4676,7 +5044,7 @@ function closePalette(restoreFocus = true, fromHistory = false, keepHistory = fa
   paletteInputEl = null
   paletteListEl = null
   paletteItems = []
-  document.getElementById('app')?.removeAttribute('inert')
+  setInert(false)
   if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true })
   if (!fromHistory && !keepHistory) dropOverlayHistory()
 }
@@ -4687,8 +5055,23 @@ function paletteActions(): PaletteItem[] {
     { label: 'Open your people', hint: 'Presence, notes and calls', icon: 'people', modal: true, run: () => openPeople() },
     { label: 'Shared moments', hint: 'Plans and countdowns', icon: 'calendar', modal: true, run: () => openMoments() },
     { label: 'Spark something', hint: 'A prompt, a dare, or a throwback', icon: 'spark', modal: true, run: () => openPlay() },
-    { label: 'Invite someone', hint: 'Share the circle code', icon: 'share', modal: true, run: () => openPeople(true) },
-    { label: 'Copy invite link', hint: 'Put the join link on your clipboard', icon: 'copy', run: () => { if (S.circle) copyText(inviteLink(S.circle.code)) } },
+    ...(S.circle && S.members.length + S.reserved.length >= S.config.capacity
+      ? []
+      : [
+          { label: 'Invite someone', hint: 'Share a link or the circle code', icon: 'share', modal: true, run: () => openPeople(true) },
+          {
+            label: 'Copy invite link',
+            hint: 'Copies a one-time link that expires in 24 hours',
+            icon: 'copy',
+            run: async () => {
+              try {
+                await copyText(await newInviteLink('once'), 'invite')
+              } catch (e) {
+                toast(errorText(e instanceof ApiError ? e.code : 'network'))
+              }
+            },
+          },
+        ]),
     { label: S.sharing ? 'Stop sharing my spot' : 'Share my spot', hint: 'A neighbourhood, not a doorstep', icon: 'compass', run: () => void setSharing(!S.sharing) },
     { label: 'Start a voice note', hint: 'Hold the thought for the circle', icon: 'mic', run: () => void toggleRecord() },
     { label: 'Settings', hint: 'Name, notes, atmosphere and notifications', icon: 'settings', modal: true, run: () => openSettings() },
@@ -4833,7 +5216,7 @@ function openPalette(opener?: HTMLElement | null) {
       : prior?.isConnected
         ? prior
         : hadSheet
-          ? document.querySelector<HTMLElement>('.top .icon-btn[aria-label="Settings"]')
+          ? document.querySelector<HTMLElement>('.nav-btn[data-view="settings"]')
           : null
   const scrim = el('div', { class: 'palette-scrim', onclick: () => closePalette() })
   const input = el('input', {
@@ -4868,7 +5251,7 @@ function openPalette(opener?: HTMLElement | null) {
   paletteInputEl = input
   paletteListEl = list
   pushOverlayHistory()
-  document.getElementById('app')?.setAttribute('inert', '')
+  setInert(true)
   paintPalette('')
   input.focus({ preventScroll: true })
 
@@ -4953,6 +5336,19 @@ let settingsName: HTMLInputElement | null = null
 let settingsPhone: HTMLInputElement | null = null
 let settingsNote: HTMLInputElement | null = null
 let sheetCleanup: (() => void) | null = null
+type SheetLayer = {
+  scrim: HTMLElement
+  panel: HTMLElement
+  cleanup: (() => void) | null
+  previousFocus: HTMLElement | null
+  view: AppView
+  person: string | null
+  people: boolean
+  name: HTMLInputElement | null
+  phone: HTMLInputElement | null
+  note: HTMLInputElement | null
+}
+let sheetStack: SheetLayer[] = []
 
 // One history sentinel covers the current sheet or palette. Closing from the
 // UI walks back over it; the hardware back button pops it and closes the
@@ -4984,8 +5380,39 @@ function dropOverlayHistory() {
   }
 }
 
+function paintNav() {
+  if (!navEl) return
+  navEl.querySelectorAll<HTMLElement>('.nav-btn').forEach((btn) => {
+    const on = btn.dataset.view === activeView
+    btn.classList.toggle('on', on)
+    if (on) btn.setAttribute('aria-current', 'page')
+    else btn.removeAttribute('aria-current')
+  })
+}
+
+function goView(view: AppView) {
+  closePalette()
+  closeEmoji()
+  closeMenu()
+  if (lightboxEl) closeLightbox()
+  if (view === 'chat') {
+    if (sheetParts) closeSheet()
+    activeView = 'chat'
+    paintNav()
+    scrollToBottom(false)
+    return
+  }
+  if (activeView === view && sheetParts && !sheetStack.length) return
+  if (sheetParts) closeSheet(false, false, true)
+  if (view === 'people') openPeople()
+  else if (view === 'moments') openMoments()
+  else if (view === 'play') openPlay()
+  else openSettings()
+}
+
 function closeOverlayFromBack() {
   if (!overlayHistory) return
+  if (sheetParts && sheetStack.length) return popSheet()
   overlayHistory = false
   if (lightboxEl) {
     closeLightbox(true)
@@ -5015,28 +5442,89 @@ function onOverlayPop() {
   closeOverlayFromBack()
 }
 
+function setInert(on: boolean) {
+  document.getElementById('app')?.toggleAttribute('inert', on)
+  navEl?.toggleAttribute('inert', on)
+}
+
 function sheetFocusables(panel: HTMLElement): HTMLElement[] {
   const selector =
     'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
   return Array.from(panel.querySelectorAll<HTMLElement>(selector)).filter((node) => node.getClientRects().length > 0)
 }
 
-function closeSheet(restoreFocus = true, fromHistory = false, keepHistory = false) {
-  sheetCleanup?.()
+function resetSheet() {
   sheetCleanup = null
   openPersonId = null
   openPeopleSheet = false
   settingsName = null
   settingsPhone = null
   settingsNote = null
+}
+
+function dropSheetLayer(layer: { scrim: HTMLElement; panel: HTMLElement; cleanup: (() => void) | null }) {
+  layer.cleanup?.()
+  layer.scrim.remove()
+  layer.panel.remove()
+}
+
+function removeCurrentSheet() {
+  if (!sheetParts) return
+  dropSheetLayer({ ...sheetParts, cleanup: sheetCleanup })
+  sheetParts = null
+  resetSheet()
+}
+
+function hideCurrentSheet() {
+  if (!sheetParts) return
+  sheetStack.push({
+    ...sheetParts,
+    cleanup: sheetCleanup,
+    previousFocus: sheetPreviousFocus,
+    view: activeView,
+    person: openPersonId,
+    people: openPeopleSheet,
+    name: settingsName,
+    phone: settingsPhone,
+    note: settingsNote,
+  })
+  sheetParts.scrim.hidden = true
+  sheetParts.panel.hidden = true
+  sheetParts = null
+  resetSheet()
+}
+
+function popSheet() {
+  removeCurrentSheet()
+  const layer = sheetStack.pop()
+  if (!layer) {
+    activeView = 'chat'
+    paintNav()
+    return
+  }
+  layer.scrim.hidden = false
+  layer.panel.hidden = false
+  sheetParts = { scrim: layer.scrim, panel: layer.panel }
+  sheetCleanup = layer.cleanup
+  sheetPreviousFocus = layer.previousFocus
+  activeView = layer.view
+  openPersonId = layer.person
+  openPeopleSheet = layer.people
+  settingsName = layer.name
+  settingsPhone = layer.phone
+  settingsNote = layer.note
+  paintNav()
+  layer.panel.querySelector<HTMLElement>('.close')?.focus({ preventScroll: true })
+}
+
+function closeSheet(restoreFocus = true, fromHistory = false, keepHistory = false) {
   const previous = sheetPreviousFocus
   sheetPreviousFocus = null
-  if (sheetParts) {
-    sheetParts.scrim.remove()
-    sheetParts.panel.remove()
-    sheetParts = null
-  }
-  document.getElementById('app')?.removeAttribute('inert')
+  removeCurrentSheet()
+  while (sheetStack.length) dropSheetLayer(sheetStack.pop()!)
+  setInert(false)
+  activeView = 'chat'
+  paintNav()
   if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true })
   if (!fromHistory && !keepHistory) dropOverlayHistory()
 }
@@ -5097,14 +5585,17 @@ function wireSheetDrag(handle: HTMLElement, panel: HTMLElement, scrim: HTMLEleme
   handle.addEventListener('pointercancel', finish)
 }
 
-function openSheet(render: (panel: HTMLElement) => void) {
-  const replacing = !!sheetParts
-  const prior = replacing
+function openSheet(render: (panel: HTMLElement) => void, { replace = false }: { replace?: boolean } = {}) {
+  const hadSheet = !!sheetParts
+  const prior = hadSheet
     ? sheetPreviousFocus
     : document.activeElement instanceof HTMLElement && document.activeElement !== document.body
       ? document.activeElement
       : null
-  closeSheet(false, false, true)
+  if (hadSheet) {
+    if (replace) removeCurrentSheet()
+    else hideCurrentSheet()
+  }
   sheetPreviousFocus = prior?.isConnected ? prior : null
 
   const scrim = el('div', { class: 'scrim', onclick: () => closeSheet() })
@@ -5118,6 +5609,7 @@ function openSheet(render: (panel: HTMLElement) => void) {
   document.body.append(scrim, panel)
   sheetParts = { scrim, panel }
   pushOverlayHistory()
+  paintNav()
   wireSheetDrag(handle, panel, scrim)
 
   const title = panel.querySelector('h2')
@@ -5147,13 +5639,14 @@ function openSheet(render: (panel: HTMLElement) => void) {
     }
   })
 
-  // The page behind the sheet is inert and the dialog owns the tab loop, so
-  // aria-modal is backed by real behaviour, and closing returns to the trigger.
-  document.getElementById('app')?.setAttribute('inert', '')
+  // The page and bottom bar behind the sheet are inert and the dialog owns the
+  // tab loop, so aria-modal is backed by real behaviour, and closing returns to
+  // the trigger.
+  setInert(true)
   panel.querySelector<HTMLElement>('.close')?.focus({ preventScroll: true })
 }
 
-function openPerson(m: Me) {
+function openPerson(m: Me, replace = false) {
   if (!m || m.id === S.me?.id) return
   const explicitState = m.state && m.state !== 'here' ? m.state : ''
   const state = explicitState ? STATE_WORD[explicitState] : presenceWord(m.id)
@@ -5261,7 +5754,7 @@ function openPerson(m: Me) {
         'Remove from orbit',
       ),
     )
-  })
+  }, { replace })
 }
 
 function openRemoveMember(m: Me) {
@@ -5299,7 +5792,7 @@ function openRemoveMember(m: Me) {
         { class: 'btn danger', type: 'button', style: { width: '100%', marginBottom: '8px' }, onclick: () => void go(true) },
         'Remove and delete their messages',
       ),
-      el('button', { class: 'btn small', type: 'button', onclick: () => openPerson(m) }, 'Cancel'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => popSheet() }, 'Cancel'),
     )
   })
 }
@@ -5309,7 +5802,7 @@ async function releaseReserved(r: Reserved) {
   try {
     await api(`/api/members/${r.id}/release`, { method: 'POST' })
     await reconcile()
-    if (document.querySelector('.sheet')) openPeople()
+    if (document.querySelector('.sheet')) openPeople(false, true)
     toast('Reserved seat released')
   } catch (e) {
     toast(errorText(e instanceof ApiError ? e.code : 'network'))
@@ -5368,7 +5861,7 @@ async function openRejoinLink(r: Reserved) {
         ),
       )
       panel.append(
-        el('button', { class: 'btn small', type: 'button', style: { width: '100%' }, onclick: () => openPeople() }, 'Back to people'),
+        el('button', { class: 'btn small', type: 'button', style: { width: '100%' }, onclick: () => popSheet() }, 'Back to people'),
       )
     })
   } catch (e) {
@@ -5376,9 +5869,10 @@ async function openRejoinLink(r: Reserved) {
   }
 }
 
-function openPeople(invite = false) {
+function openPeople(invite = false, replace = false) {
   if (!S.circle) return
   openSheet((panel) => {
+    activeView = 'people'
     openPeopleSheet = true
     const seats = S.members.length + S.reserved.length
     panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${seats} of ${S.config.capacity} seats filled · live presence updates instantly.`))
@@ -5483,6 +5977,7 @@ function openPeople(invite = false) {
               class: 'ask-btn',
               type: 'button',
               title: `Ask ${m.name} where they are`,
+              'aria-label': `Ask ${m.name} where they are`,
               onclick: () => {
                 closeSheet()
                 sendAsk(m)
@@ -5586,55 +6081,59 @@ function openPeople(invite = false) {
         'div',
         { class: 'codebox' },
         codeButton,
-        el('div', { class: 'cap' }, 'Tap the code to copy it, or send the link below.'),
+        el('div', { class: 'cap' }, 'Readable code for in-person joins. Tap to copy.'),
       ),
     )
 
-    const link = inviteLink(code)
+    const circleName = S.circle!.name
+    const inviteButton = (label: string, mode: 'once' | 'day', run: (link: string) => void | Promise<void>) => {
+      const btn = el('button', { class: 'btn', type: 'button' }, label) as HTMLButtonElement
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return
+        btn.disabled = true
+        try {
+          await run(await newInviteLink(mode))
+        } catch (e) {
+          toast(errorText(e instanceof ApiError ? e.code : 'network'))
+        } finally {
+          btn.disabled = false
+        }
+      })
+      return btn
+    }
+    const linkText = (link: string) => `${inviteAsk(circleName)}\n${link}`
+    const copyInvite = (link: string) => copyText(link, 'invite')
+    const shareInvite = async (link: string) => {
+      if (navigator.share) {
+        navigator.share({ title: 'Join my orbit', text: inviteAsk(circleName), url: link }).catch(() => {})
+      } else {
+        copyText(linkText(link), 'invite')
+      }
+    }
     panel.append(
+      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Invite links expire in 24 hours. A one-time link stops after one join.'),
       el(
         'div',
-        { class: 'row', style: { marginBottom: '8px' } },
-        el(
-          'button',
-          {
-            class: 'btn',
-            type: 'button',
-            onclick: () => copyText(link),
-          },
-          'Copy link',
-        ),
-        el(
-          'button',
-          {
-            class: 'btn',
-            type: 'button',
-            onclick: async () => {
-              if (navigator.share) {
-                navigator.share({ title: 'Join my orbit', text: inviteAsk(S.circle!.name, S.circle!.code), url: link }).catch(() => {})
-              } else {
-                copyText(inviteMessage(S.circle!.name, S.circle!.code), 'invite')
-              }
-            },
-          },
-          'Share',
-        ),
+        { class: 'row invite-more', style: { marginBottom: '8px' } },
+        inviteButton('Copy one-time link', 'once', copyInvite),
+        inviteButton('Copy 24-hour link', 'day', copyInvite),
       ),
     )
-    const inviteMore = el('div', { class: 'row invite-more' })
-    const smsHref = inviteSmsHref(S.circle!.name, code)
-    if (smsHref) {
-      inviteMore.append(el('a', { class: 'btn', href: smsHref }, 'Text invite'))
-    }
-    inviteMore.append(
-      el(
-        'a',
-        {
-          class: 'btn',
-          href: inviteMailtoHref(S.circle!.name, code),
-        },
-        'Email invite',
-      ),
+    const inviteMore = el(
+      'div',
+      { class: 'row invite-more' },
+      inviteButton('Share', 'once', shareInvite),
+      ...(platformKind() === 'desktop'
+        ? []
+        : [
+            inviteButton('Text invite', 'once', (link) => {
+              const href = inviteSmsHref(linkText(link))
+              if (href) location.href = href
+            }),
+          ]),
+      inviteButton('Email invite', 'once', (link) => {
+        location.href = inviteMailtoHref(circleName, linkText(link))
+      }),
     )
     panel.append(inviteMore)
     panel.append(
@@ -5662,11 +6161,12 @@ function openPeople(invite = false) {
     )
     }
     if (invite) panel.querySelector('.codebox')?.scrollIntoView({ block: 'center' })
-  })
+  }, { replace })
 }
 
 function openMoments() {
   openSheet((panel) => {
+    activeView = 'moments'
     panel.append(el('h2', {}, 'Shared moments'), el('p', { class: 'hint' }, 'Countdowns and plans everyone can see, at a glance.'))
 
     const list = el('div', {})
@@ -5758,6 +6258,7 @@ function openMoments() {
 function openPlay() {
   if (!S.circle) return
   openSheet((panel) => {
+    activeView = 'play'
     panel.append(
       el('h2', {}, 'A little orbit'),
       el('p', { class: 'hint' }, 'Tiny sparks, one dare, and a memory to bring back.'),
@@ -5891,7 +6392,7 @@ function openPlay() {
       spinBtn.disabled = true
       result.innerHTML = ''
       const target = S.members[Math.floor(Math.random() * S.members.length)]
-      const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       if (reduced) {
         finishSpin(target)
         return
@@ -6011,7 +6512,7 @@ function openPlay() {
 
 function isStandalone(): boolean {
   return (
-    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.matchMedia('(display-mode: standalone)').matches ||
     (navigator as any).standalone === true
   )
 }
@@ -6040,28 +6541,14 @@ function isInstalledApp(): boolean {
 }
 
 function copyText(text: string, kind: 'link' | 'code' | 'invite' | 'key' = 'link') {
-  const done =
-    kind === 'code'
-      ? 'Invite code copied'
-      : kind === 'invite'
-        ? 'Invite copied'
-        : kind === 'key'
-          ? 'Sign-in key copied'
-          : 'Link copied'
-  const fail =
-    kind === 'code'
-      ? 'Copy the code above.'
-      : kind === 'invite'
-        ? 'Copy the invite above.'
-        : kind === 'key'
-          ? 'Copy the key above.'
-          : 'Copy the link above.'
+  const words = { link: ['Link', 'link'], code: ['Invite code', 'code'], invite: ['Invite', 'invite'], key: ['Sign-in key', 'key'] }[kind]
+  const done = `${words[0]} copied`
+  const fail = `Copy the ${words[1]} above.`
   const fallback = () => {
     const active = document.activeElement as HTMLElement | null
     const ta = el('textarea', { value: text })
     ta.readOnly = true
-    ta.style.position = 'fixed'
-    ta.style.left = '-9999px'
+    ta.style.cssText = 'position:fixed;left:-9999px'
     document.body.append(ta)
     ta.select()
     let copied = false
@@ -6071,14 +6558,11 @@ function copyText(text: string, kind: 'link' | 'code' | 'invite' | 'key' = 'link
       copied = false
     }
     ta.remove()
-    if (active && active.isConnected && typeof active.focus === 'function') {
-      active.focus({ preventScroll: true })
-    }
+    if (active && active.isConnected) active.focus({ preventScroll: true })
     toast(copied ? done : fail)
   }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => toast(done), fallback)
-  } else fallback()
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast(done), fallback)
+  else fallback()
 }
 
 function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
@@ -6278,8 +6762,250 @@ function openInstall() {
   })
 }
 
+function openPrivacyNote() {
+  openSheet((panel) => {
+    panel.append(el('h2', {}, 'Privacy note'))
+    panel.append(el('p', { class: 'fine' }, 'Also at /privacy (no JavaScript) and docs/PRIVACY.md.'))
+    const body = el('div', {}, el('p', { class: 'fine' }, 'Loading note…'))
+    panel.append(body)
+    panel.append(
+      el(
+        'a',
+        { class: 'btn small', href: '/privacy', style: { marginTop: '8px', display: 'inline-block' } },
+        'Open the web page',
+      ),
+    )
+    // The full note is rendered from the same static page; keeping it out of
+    // the main bundle saves more than 2 kB gzip on every launch.
+    void fetch('/privacy')
+      .then((res) => {
+        if (!res.ok) throw new Error('privacy')
+        return res.text()
+      })
+      .then((html) => {
+        const sections = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('section')
+        if (!sections.length) throw new Error('privacy')
+        body.innerHTML = ''
+        sections.forEach((section) => {
+          const box = el('div', { class: 'field' }, el('label', {}, section.querySelector('h2')?.textContent || ''))
+          section.querySelectorAll(':scope > p, :scope > ul').forEach((node) => {
+            if (node.tagName === 'UL') {
+              const list = el('ul', { class: 'privacy-list' })
+              node.querySelectorAll('li').forEach((li) => list.append(el('li', {}, li.textContent || '')))
+              box.append(list)
+            } else box.append(el('p', { class: 'fine' }, node.textContent || ''))
+          })
+          body.append(box)
+        })
+      })
+      .catch(() => {
+        body.innerHTML = ''
+        body.append(
+          el(
+            'p',
+            { class: 'fine' },
+            'Could not load the note. Read /privacy for the full text, including the Lost key rule and an honest description for a small private circle.',
+          ),
+        )
+      })
+  })
+}
+
+type DeviceSession = {
+  id: string
+  label: string
+  client: string
+  createdAt: number
+  lastSeenAt: number
+  current: boolean
+}
+
+function openSelfCheck() {
+  openSheet((panel) => {
+    panel.append(
+      el('h2', {}, 'Self-check'),
+      el('p', { class: 'hint' }, 'Private checks on this device. No tokens or other members’ data are shown.'),
+    )
+    const summary = el('p', { class: 'hint' }, 'Running checks…')
+    const list = el('ul', { class: 'check-list' })
+    panel.append(summary, list)
+    void (async () => {
+      const workerOk = await fetch('/api/health', { cache: 'no-store' })
+        .then(async (res) => res.ok && !!(await res.json().catch(() => null))?.ok)
+        .catch(() => false)
+      const sessionAt = await api<{ sessions: DeviceSession[] }>('/api/sessions')
+        .then((res) => res.sessions?.find((s) => s.current)?.createdAt ?? null)
+        .catch(() => null)
+      const pushSupported =
+        'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+      const pushPermission: 'granted' | 'denied' | 'default' | 'unsupported' = pushSupported
+        ? Notification.permission
+        : 'unsupported'
+      let pushSubscribed = false
+      if (pushSupported && pushPermission === 'granted') {
+        try {
+          const reg = await navigator.serviceWorker.ready
+          pushSubscribed = !!(await reg.pushManager.getSubscription())
+        } catch {
+          /* subscription check is optional */
+        }
+      }
+      const lines = selfCheckLines({
+        version: S.config.version,
+        build: S.config.build,
+        workerOk: !!workerOk,
+        swActive: !!navigator.serviceWorker?.controller,
+        pushKey: !!S.config.pushKey,
+        pushSupported,
+        pushPermission,
+        pushSubscribed,
+        sessionAt,
+        now: Date.now(),
+      })
+      list.replaceChildren(
+        ...lines.map((line) =>
+          el(
+            'li',
+            { class: line.pass ? 'ok' : 'bad' },
+            el('b', {}, line.label),
+            el('span', { class: 'check-pill' }, line.pass ? 'Pass' : 'Fail'),
+            el('span', { class: 'check-detail' }, line.detail),
+          ),
+        ),
+      )
+      summary.textContent = lines.every((line) => line.pass)
+        ? 'All checks passed.'
+        : 'Some checks need attention.'
+    })()
+  })
+}
+
+function openDevices() {
+  openSheet((panel) => {
+    panel.append(
+      el('h2', {}, 'Signed-in devices'),
+      el('p', { class: 'hint' }, 'Every device signed in to your seat. Signing one out does not change your sign-in key.'),
+    )
+    const err = el('p', { class: 'err-line', role: 'alert' })
+    const list = el('div', {})
+    const actions = el('div', {})
+    panel.append(err, list, actions)
+    let sessions: DeviceSession[] = []
+    let editing = ''
+    const fail = (e: unknown) => {
+      err.textContent = errorText(e instanceof ApiError ? e.code : 'network')
+    }
+    function paint() {
+      list.innerHTML = ''
+      actions.innerHTML = ''
+      for (const s of sessions) list.append(deviceRow(s))
+      if (!sessions.length) list.append(el('p', { class: 'hint' }, 'Loading…'))
+      const others = sessions.filter((s) => !s.current)
+      if (!others.length) return
+      const all = el('button', { class: 'btn', type: 'button' }, 'Sign out other devices')
+      all.addEventListener('click', async () => {
+        if (!S.me?.hasKey) {
+          toast(KEY_NEED, 4200)
+          return
+        }
+        const n = others.length
+        if (!confirm(`Sign out all other devices (${n})? Only this device will stay signed in. Your sign-in key still works.`)) return
+        try {
+          const res = await api<{ signedOut: number }>('/api/sessions/signout-others', { method: 'POST', body: {} })
+          const count = res.signedOut || 0
+          toast(`Signed out ${count} ${count === 1 ? 'device' : 'devices'}. This device stays signed in.`, 3600)
+          await load()
+        } catch (e) {
+          fail(e)
+        }
+      })
+      actions.append(all)
+    }
+    async function load() {
+      try {
+        sessions = (await api<{ sessions: DeviceSession[] }>('/api/sessions')).sessions || []
+        err.textContent = ''
+        paint()
+      } catch (e) {
+        fail(e)
+      }
+    }
+    function deviceRow(s: DeviceSession) {
+      const box = el('div', { class: 'device-row' })
+      const client = `${s.client[0].toUpperCase()}${s.client.slice(1)}`
+      box.append(
+        el(
+          'div',
+          { class: 'device-main' },
+          el('b', {}, s.label, s.current ? el('span', { class: 'badge' }, 'This device') : null),
+          el('span', {}, `${client} · Signed in ${dayLabel(s.createdAt)} · ${seenText(s.lastSeenAt)}`),
+        ),
+      )
+      if (s.current && editing === s.id) {
+        const input = el('input', { type: 'text', value: s.label, maxlength: 40, 'aria-label': 'Device name' })
+        const save = el('button', { class: 'btn small primary', type: 'button' }, 'Save')
+        const cancel = el('button', { class: 'btn small', type: 'button' }, 'Cancel')
+        const done = async () => {
+          const raw = input.value
+          const label = raw.trim()
+          if (!label || label.length > 40 || /[\u0000-\u001f\u007f<>]/.test(raw)) {
+            err.textContent = errorText('invalid_label')
+            input.focus()
+            return
+          }
+          save.disabled = true
+          try {
+            await api(`/api/sessions/${s.id}`, { method: 'PATCH', body: { label } })
+            editing = ''
+            await load()
+          } catch (e) {
+            fail(e)
+            save.disabled = false
+          }
+        }
+        save.addEventListener('click', () => void done())
+        cancel.addEventListener('click', () => {
+          editing = ''
+          paint()
+        })
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault()
+            void done()
+          }
+        })
+        box.append(el('div', { class: 'device-edit' }, input, el('div', { class: 'phone-row' }, save, cancel)))
+      } else if (s.current) {
+        box.append(
+          el('button', { class: 'btn small', type: 'button', onclick: () => { editing = s.id; paint() } }, 'Rename'),
+        )
+      } else {
+        const out = el('button', { class: 'btn small', type: 'button' }, 'Sign out')
+        out.addEventListener('click', async () => {
+          if (!S.me?.hasKey) {
+            toast(KEY_NEED, 4200)
+            return
+          }
+          if (!confirm(`Sign out "${s.label}"? That device will need your sign-in key to come back.`)) return
+          try {
+            await api(`/api/sessions/${s.id}`, { method: 'DELETE' })
+            toast(`Signed out ${s.label}`)
+            await load()
+          } catch (e) {
+            fail(e)
+          }
+        })
+        box.append(out)
+      }
+      return box
+    }
+    void load()
+  })
+}
+
 function openSettings() {
   openSheet((panel) => {
+    activeView = 'settings'
     panel.append(el('h2', {}, 'Settings'))
     panel.append(el('p', { class: 'hint' }, S.circle?.name || 'Orbit'))
     if (S.circle) {
@@ -6293,7 +7019,7 @@ function openSettings() {
           class: 'settings-search',
           type: 'button',
           onclick: () => {
-            const returnTo = document.querySelector<HTMLElement>('.top .icon-btn[aria-label="Settings"]')
+            const returnTo = document.querySelector<HTMLElement>('.nav-btn[data-view="settings"]')
             closeSheet(false, false, true)
             openPalette(returnTo)
           },
@@ -6422,7 +7148,25 @@ function openSettings() {
       ),
     )
 
+    panel.append(
+      el(
+        'div',
+        { class: 'field' },
+        el('label', {}, 'Signed-in devices'),
+        el(
+          'div',
+          { class: 'phone-row' },
+          el('button', { class: 'btn small', type: 'button', onclick: () => openDevices() }, 'Manage devices'),
+          el('span', { class: 'phone-note' }, 'See where you are signed in, and sign out a lost or shared device.'),
+        ),
+      ),
+    )
+
     let hasKey = !!S.me?.hasKey
+    // The badge stays in Settings until a key exists, including after a key
+    // is made on another device while this sheet is open.
+    const keyBadge = el('span', { class: 'badge' }, 'No sign-in key')
+    keyBadge.hidden = hasKey
     const newKey = el(
       'button',
       { class: `btn small key-create ${hasKey ? '' : 'primary'}`, type: 'button' },
@@ -6436,6 +7180,7 @@ function openSettings() {
     const paintKey = () => {
       newKey.textContent = hasKey ? 'Create a new key' : 'Create a sign-in key'
       newKey.classList.toggle('primary', !hasKey)
+      keyBadge.hidden = hasKey
       keyNote.textContent = hasKey
         ? 'A key is saved. Use it on a new device.'
         : 'No key yet. Create one before you sign out.'
@@ -6476,7 +7221,7 @@ function openSettings() {
       el(
         'div',
         { class: 'field' },
-        el('label', {}, 'Sign-in key'),
+        el('div', { class: 'label-row' }, el('label', {}, 'Sign-in key'), keyBadge),
         el('div', { class: 'phone-row' }, newKey, keyNote),
       ),
     )
@@ -6601,38 +7346,87 @@ function openSettings() {
     })
     panel.append(el('div', { class: 'field' }, el('label', {}, 'Sound effects'), soundBtn))
 
-    // notifications
-    const notif = el('button', { class: 'btn', type: 'button' }, 'Turn on notifications')
-    notif.addEventListener('click', async () => {
-      if (!S.config.pushKey) {
-        toast('Push needs the VAPID_JWK secret set. See the notes.', 4200)
+    // notifications: permission is asked only from this switch
+    const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+    let pushOn = false
+    let pushBusy = false
+    let pushTouched = false
+    const pushInput = el('input', {
+      class: 'push-switch',
+      type: 'checkbox',
+      role: 'switch',
+      'aria-label': 'Notifications',
+    }) as HTMLInputElement
+    const pushNote = el('span', { class: 'phone-note' }, '')
+    const testBtn = el(
+      'button',
+      {
+        class: 'btn small',
+        type: 'button',
+        style: { width: '100%', marginBottom: '8px' },
+        hidden: true,
+        onclick: async () => {
+          try {
+            const res = await api<{ sent: number; results: string[] }>('/api/push/test', { method: 'POST' })
+            toast(res.sent ? `Test sent to ${res.sent} device(s)` : 'No device registered yet')
+          } catch (e) {
+            toast(errorText(e instanceof ApiError ? e.code : 'network'))
+          }
+        },
+      },
+      'Send a test notification',
+    )
+    const paintPush = (note: string, canToggle = true) => {
+      pushInput.checked = pushOn
+      pushInput.disabled = !canToggle || pushBusy
+      pushNote.textContent = note
+      testBtn.hidden = !pushOn || !S.config.pushKey
+    }
+    const pushOffNote = 'Off. Tap for alerts when Orbit is closed.'
+    if (!S.config.pushKey) paintPush('Push is not set up on this server yet.', false)
+    else if (!pushSupported) paintPush('This browser does not support notifications.', false)
+    else if (Notification.permission === 'denied') paintPush('Notifications are blocked in your browser settings.', false)
+    else {
+      paintPush(pushOffNote)
+      void navigator.serviceWorker.ready
+        .then((reg) => reg.pushManager.getSubscription())
+        .then((sub) => {
+          if (!pushInput.isConnected || pushBusy || pushTouched) return
+          if (sub && Notification.permission === 'granted') {
+            pushOn = true
+            paintPush('Notifications are on for this device.')
+          }
+        })
+        .catch(() => undefined)
+    }
+    pushInput.addEventListener('change', async () => {
+      if (pushBusy) return
+      pushTouched = true
+      if (offlineNow) {
+        pushInput.checked = pushOn
+        toast('You are offline. Try again when you reconnect.')
         return
       }
-      await enablePush()
-    })
-    panel.append(el('div', { style: { marginBottom: '8px' } }, notif))
-
-    if ((Notification as any)?.permission === 'granted' && S.config.pushKey) {
-      panel.append(
-        el(
-          'button',
-          {
-            class: 'btn small',
-            type: 'button',
-            style: { width: '100%', marginBottom: '8px' },
-            onclick: async () => {
-              try {
-                const res = await api<{ sent: number; results: string[] }>('/api/push/test', { method: 'POST' })
-                toast(res.sent ? `Test sent to ${res.sent} device(s)` : 'No device registered yet')
-              } catch (e) {
-                toast(errorText(e instanceof ApiError ? e.code : 'network'))
-              }
-            },
-          },
-          'Send a test notification',
-        ),
+      pushBusy = true
+      pushInput.disabled = true
+      const wantOn = pushInput.checked
+      const ok = wantOn ? await enablePush() : await disablePush()
+      pushBusy = false
+      if (ok) pushOn = wantOn
+      const blocked = pushSupported && Notification.permission === 'denied'
+      paintPush(
+        blocked
+          ? 'Notifications are blocked in your browser settings.'
+          : pushOn
+            ? 'Notifications are on for this device.'
+            : pushOffNote,
+        !blocked,
       )
-    }
+    })
+    panel.append(
+      el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote),
+      testBtn,
+    )
 
     const installed = isInstalledApp()
     const kind = platformKind()
@@ -6655,6 +7449,19 @@ function openSettings() {
       else openInstall()
     })
     panel.append(el('div', { style: { marginBottom: '8px' } }, getApp))
+    if (!installed) {
+      panel.append(
+        el(
+          'p',
+          { class: 'hint' },
+          kind === 'ios'
+            ? 'Add to home screen: in Safari, tap Share, then Add to Home Screen.'
+            : kind === 'android'
+              ? 'Add to home screen: in Chrome, open the menu and tap Install app or Add to Home screen.'
+              : 'Add to home screen: use the install icon in the address bar, or your browser menu.',
+        ),
+      )
+    }
 
     panel.append(
       el(
@@ -6662,6 +7469,83 @@ function openSettings() {
         { class: 'row', style: { marginTop: '14px' } },
         el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(false, false, true); openPeople() } }, 'Invite people'),
         el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openWidget() } }, 'Widget'),
+      ),
+    )
+
+    const selfCheckBtn = el(
+      'button',
+      { class: 'btn small', type: 'button', onclick: () => openSelfCheck() },
+      'Run self-check',
+    )
+    const clearLocalBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Clear local data') as HTMLButtonElement
+    clearLocalBtn.addEventListener('click', async () => {
+      if (
+        !confirm(
+          'Clear local data on this device? This removes the offline snapshot, drafts and cached app shell. You stay signed in.',
+        )
+      )
+        return
+      clearLocalBtn.disabled = true
+      try {
+        await clearLocalData()
+        toast('Local data cleared')
+      } finally {
+        clearLocalBtn.disabled = false
+      }
+    })
+    panel.append(
+      el(
+        'div',
+        { class: 'field' },
+        el('label', {}, 'This device'),
+        el('div', { class: 'phone-row' }, selfCheckBtn, clearLocalBtn),
+        el('span', { class: 'phone-note' }, 'Self-check runs private checks. Clear local data removes the snapshot, drafts and offline shell cache.'),
+      ),
+    )
+
+    const exportBtn = el('button', { class: 'btn small', type: 'button' }, 'Export my data')
+    exportBtn.addEventListener('click', async () => {
+      if (exportBtn.disabled || !S.token) return
+      exportBtn.disabled = true
+      exportBtn.textContent = 'Preparing export…'
+      try {
+        const res = await fetch('/api/export', {
+          headers: { authorization: `Bearer ${S.token}` },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        if (!res.ok) {
+          let code = `http_${res.status}`
+          try {
+            const data = await res.json()
+            if (data?.error) code = data.error
+          } catch {
+            /* not JSON */
+          }
+          throw new ApiError(code, res.status)
+        }
+        const blob = await res.blob()
+        const name = `orbit-${safeFilename(S.circle?.name || 'circle')}-${new Date().toISOString().slice(0, 10)}.zip`
+        if (await saveFile(name, blob)) toast('Export ready')
+      } catch (e) {
+        toast(errorText(e instanceof ApiError ? e.code : 'network'))
+      } finally {
+        exportBtn.disabled = false
+        exportBtn.textContent = 'Export my data'
+      }
+    })
+    panel.append(
+      el(
+        'div',
+        { class: 'field' },
+        el('label', {}, 'Your data'),
+        el(
+          'div',
+          { class: 'phone-row' },
+          exportBtn,
+          el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
+        ),
+        el('span', { class: 'phone-note' }, 'Export downloads a zip of your profile, messages, moments and original media.'),
       ),
     )
 
@@ -6674,7 +7558,7 @@ function openSettings() {
           style: { marginTop: '14px' },
           onclick: () => {
             if (!S.me?.hasKey) {
-              toast('Make a sign-in key first. You need it to come back.', 4200)
+              toast(KEY_NEED, 4200)
               return
             }
             if (!confirm('Sign out on this device? Your seat stays. You need your sign-in key to come back.')) return
@@ -6708,11 +7592,42 @@ function openSettings() {
       ),
     )
 
+    if (S.members.length <= 1) {
+      panel.append(
+        el(
+          'button',
+          {
+            class: 'btn danger',
+            type: 'button',
+            style: { marginTop: '10px' },
+            onclick: async () => {
+              if (
+                !confirm(
+                  `Delete "${S.circle?.name || 'this circle'}" for everyone? Every message, photo, moment and shared spot is erased. This cannot be undone.`,
+                )
+              )
+                return
+              try {
+                await api('/api/circle', { method: 'DELETE' })
+              } catch (e) {
+                toast(errorText(e instanceof ApiError ? e.code : 'network'))
+                return
+              }
+              closeSheet()
+              signOut()
+              toast('Circle deleted')
+            },
+          },
+          'Delete the circle',
+        ),
+      )
+    }
+
     panel.append(
       el(
         'p',
         { class: 'fine', style: { marginTop: '16px' } },
-        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · messages, photos and shared spots live only in your circle’s own database.`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · the server can read messages and media (no end-to-end encryption); it has no analytics, ads or trackers.`,
       ),
     )
   })
@@ -6780,6 +7695,8 @@ class Live {
   // Every socket attempt gets a generation: a ticket that lands after a
   // sign-out (or a newer attempt) must not open, reconnect, or patch state.
   private gen = 0
+  private syncing = 0
+  private ticket: Promise<{ websocketUrl: string; expiresAt: number }> | null = null
   private state: 'here' | 'idle' | 'away' = 'here'
   private wired = false
   ready = false
@@ -6814,15 +7731,50 @@ class Live {
       /* ignore */
     }
     this.ws = null
+    this.ticket = null
     this.ready = false
+  }
+
+  /** Tab wake / sleep return: resync or open a fresh socket once. */
+  wake(long = false) {
+    if (!this.active) {
+      this.start()
+      return
+    }
+    if (!long && this.ws && this.ws.readyState === 1 && this.ready) {
+      void this.resync()
+      return
+    }
+    this.retry = 0
+    clearTimeout(this.timer)
+    clearTimeout(this.session)
+    this.gen++
+    const old = this.ws
+    this.ws = null
+    this.ready = false
+    try {
+      old?.close()
+    } catch {
+      /* ignore */
+    }
+    void this.open()
   }
 
   private async open() {
     if (!this.active) return
     const gen = ++this.gen
     try {
-      const ticket = await api<{ websocketUrl: string; expiresAt: number }>('/api/rt/ticket', { method: 'POST' })
-      if (!this.active || gen !== this.gen) return
+      // Wake and online can overlap under a slow link; share one ticket request.
+      if (!this.ticket) {
+        const p = api<{ websocketUrl: string; expiresAt: number }>('/api/rt/ticket', { method: 'POST' })
+        this.ticket = p
+        const clear = () => {
+          if (this.ticket === p) this.ticket = null
+        }
+        void p.then(clear, clear)
+      }
+      const ticket = await this.ticket
+      if (!this.active || gen !== this.gen || !ticket) return
       const ws = new WebSocket(ticket.websocketUrl)
       this.ws = ws
       ws.onopen = () => {
@@ -7032,7 +7984,7 @@ class Live {
           refreshCards()
           paintWhere()
           void reconcile().then(() => {
-            if (openPeopleSheet) openPeople()
+            if (openPeopleSheet) openPeople(false, true)
           })
           // Removal rotates the realtime room. Reconnect to the new one and
           // resync anything sent during the short handover.
@@ -7106,9 +8058,9 @@ class Live {
         // open card cannot keep dialing or exporting a number they just changed.
         if (openPersonId === updated.id) {
           const fresh = S.members.find((m) => m.id === updated.id)
-          if (fresh) openPerson(fresh)
+          if (fresh) openPerson(fresh, true)
         } else if (openPeopleSheet && (phoneChanged || nameChanged || noteChanged)) {
-          openPeople()
+          openPeople(false, true)
         }
         if (phoneChanged) closeMenu()
         refreshOrbit()
@@ -7130,9 +8082,11 @@ class Live {
 
   private async resync() {
     const gen = this.gen
+    if (this.syncing === gen) return
     const real = S.messages.filter((m) => m.seq < 1e15)
     const last = real[real.length - 1]
     if (!last || !last.seq) return
+    this.syncing = gen
     try {
       const res = await api<{ messages: Msg[]; pinned: Msg | null }>(`/api/messages?after=${last.seq}`)
       if (gen !== this.gen) return
@@ -7143,6 +8097,8 @@ class Live {
       }
     } catch {
       /* next cycle */
+    } finally {
+      if (this.syncing === gen) this.syncing = 0
     }
   }
 
@@ -7319,14 +8275,17 @@ async function loadOlderPage() {
     // A sign-out or circle switch while the page was in flight must not put
     // the old circle's messages into the new transcript.
     if (token !== S.token) return
+    // The reader may have scrolled away while this page was in flight, so the
+    // anchor has to be whatever is on screen now, not what was on screen when
+    // the request started. Capture it before hiding the earlier button, since
+    // that button sits above the stream and its removal must not move the row.
+    const aboveStream = stageEl.scrollTop < streamTopOffset() - 1
+    const stick = nearBottom()
+    const anchor = stick || aboveStream ? null : captureStreamAnchor()
     if (res.messages.length < 40) S.hasMore = false
+    S.loadingOlder = false
+    updateOlderButton()
     if (res.messages.length) {
-      // The reader may have scrolled away while this page was in flight, so
-      // the anchor has to be whatever is on screen now, not what was on
-      // screen when the request started.
-      const aboveStream = stageEl.scrollTop < streamTopOffset() - 1
-      const stick = nearBottom()
-      const anchor = stick || aboveStream ? null : captureStreamAnchor()
       prependHistory(res.messages)
       syncStreamItems()
       const idx = anchor ? streamItems.findIndex((item) => item.key === anchor.key) : -1
@@ -7342,7 +8301,10 @@ async function loadOlderPage() {
         paintStreamWindow(range.start, range.end, { anchor })
       } else {
         layoutStreamPads()
+        restoreStreamAnchor(anchor)
       }
+    } else if (anchor) {
+      restoreStreamAnchor(anchor)
     }
   } catch {
     /* ignore */
@@ -7415,10 +8377,9 @@ function updateJumpLatest() {
   if (jumpBtnEl.hidden !== !away) jumpBtnEl.hidden = !away
   if (!away) return
   const label = jumpBtnEl.querySelector('.jl-text')
-  if (label) {
-    const text = S.awayNew > 0 ? `${S.awayNew} new message${S.awayNew === 1 ? '' : 's'}` : 'Jump to latest'
-    if (label.textContent !== text) label.textContent = text
-  }
+  const text = S.awayNew > 0 ? `${S.awayNew} new message${S.awayNew === 1 ? '' : 's'}` : 'Jump to latest'
+  if (label && label.textContent !== text) label.textContent = text
+  if (jumpBtnEl.getAttribute('aria-label') !== text) jumpBtnEl.setAttribute('aria-label', text)
   jumpBtnEl.classList.toggle('has-new', S.awayNew > 0)
 }
 
@@ -7515,12 +8476,18 @@ window.addEventListener('resize', () => {
 // who was scrolled into history keeps that place and the unread badge until
 // they choose to come back to the latest line.
 let resumeAtLatest = true
+let hiddenAt = 0
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    hiddenAt = Date.now()
+    writeDraftNow()
     resumeAtLatest = !stageEl || nearBottom()
     return
   }
+  const slept = hiddenAt > 0 && Date.now() - hiddenAt > 5000
+  hiddenAt = 0
   syncVisualViewport()
+  if (S.token && S.circle) live.wake(slept)
   if (!stageEl || resumeAtLatest) {
     S.unread = 0
     updateBadge()
@@ -7558,16 +8525,16 @@ function b64ToBytes(value: string): Uint8Array {
   return out
 }
 
-async function enablePush() {
+async function enablePush(): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     toast('Open the installed app to enable notifications.', 3200)
-    return
+    return false
   }
   try {
     const permission = await Notification.requestPermission()
     if (permission !== 'granted') {
       toast('Notifications are blocked in your browser settings.', 3200)
-      return
+      return false
     }
     const reg = await navigator.serviceWorker.ready
     const existing = await reg.pushManager.getSubscription()
@@ -7579,9 +8546,35 @@ async function enablePush() {
       }))
     await api('/api/push/subscribe', { body: sub.toJSON() })
     toast('Notifications on — even when Orbit is closed.')
+    return true
   } catch (e) {
     toast(e instanceof ApiError ? errorText(e.code) : 'Could not enable notifications.')
+    return false
   }
+}
+
+async function disablePush(): Promise<boolean> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false
+  try {
+    const reg = await navigator.serviceWorker.ready
+    const sub = await reg.pushManager.getSubscription()
+    if (!sub) return true
+    await api('/api/push/unsubscribe', { body: { endpoint: sub.endpoint } })
+    await sub.unsubscribe()
+    toast('Notifications off on this device.')
+    return true
+  } catch (e) {
+    toast(e instanceof ApiError ? errorText(e.code) : 'Could not turn notifications off.')
+    return false
+  }
+}
+
+function dropPush(): void {
+  if (!('serviceWorker' in navigator)) return
+  void navigator.serviceWorker.ready
+    .then((reg) => reg.pushManager.getSubscription())
+    .then((sub) => sub?.unsubscribe())
+    .catch(() => undefined)
 }
 
 async function registerSW() {
@@ -7590,7 +8583,11 @@ async function registerSW() {
     // updateViaCache: never let an HTTP-cached worker keep the app a deploy behind.
     // Whether to take over is the worker's call: it only skips waiting once the
     // whole shell cached, so this must never force it.
-    await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    if (reg.waiting && navigator.serviceWorker.controller) {
+      updatePending = true
+      if (updateEl) updateEl.hidden = false
+    }
   } catch {
     /* service workers are an enhancement */
   }
@@ -7613,10 +8610,15 @@ window.addEventListener('appinstalled', () => {
   toast('Orbit is installed — it is waiting on your home screen.', 3600)
 })
 
+window.addEventListener('offline', () => setOffline(true))
 window.addEventListener('online', () => {
+  setOffline(false)
   if (S.circle) {
-    live.stop()
-    live.start()
+    live.wake(true)
+    const follow = !stageEl || nearBottom()
+    void reconcile().then((ok) => {
+      if (ok && follow) scrollToBottom(true)
+    })
   }
 })
 
@@ -7641,6 +8643,17 @@ function queuePushSync() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', registerSW)
+  let controlled = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // The first claim only turns a fresh tab into a controlled one. A later
+    // change means a newer shell took over an open page, so reload is needed.
+    if (!controlled) {
+      controlled = true
+      return
+    }
+    updatePending = true
+    if (updateEl) updateEl.hidden = false
+  })
   navigator.serviceWorker.addEventListener('message', (ev) => {
     if (!ev.data) return
     if (ev.data.type === 'orbit:reply') focusReply()
@@ -7675,31 +8688,7 @@ document.addEventListener('visibilitychange', () => {
 
 setInterval(tickMomentLabels, 30_000)
 
-// Flex `gap` only reached Chrome 84, but `gap` as a property has parsed since
-// 57 for grid, so @supports cannot tell them apart. Measure it once instead and
-// let the stylesheet supply margins under .no-flexgap.
-;(function detectFlexGap() {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'display:flex;gap:12px;position:absolute;left:-9999px;top:0'
-  const a = document.createElement('i')
-  const b = document.createElement('i')
-  a.style.cssText = 'width:1px;height:1px;flex:0 0 auto'
-  b.style.cssText = 'width:1px;height:1px;flex:0 0 auto'
-  probe.append(a, b)
-  document.body.append(probe)
-  // Measure the offset, don't parse the shorthand: an engine that serialises
-  // gap as "12px 12px" would otherwise look gapped when it is not.
-  const supported = b.getBoundingClientRect().left - a.getBoundingClientRect().left >= 12
-  probe.remove()
-  if (!supported) document.documentElement.classList.add('no-flexgap')
-})()
-
-boot().then(() => {
-  const bootEl = $('#boot')
-  if (bootEl) {
-    bootEl.classList.add('gone')
-    setTimeout(() => bootEl.remove(), 500)
-  }
-})
+installErrorBoundary()
+boot().then(() => hideBoot())
 
 export {}
