@@ -817,6 +817,28 @@ function allowBySessionStmt(
   ).bind(prefix, resetAt, hash, cutoff, ...(guard ? [guard.value] : []), now, now, resetAt, now, max)
 }
 
+// One counter for the whole circle, so six members cannot each spend a full
+// personal quota at the same time. Counter rows are tiny and expire with the
+// window; circle delete sweeps the row.
+function allowByCircleStmt(
+  env: Env,
+  hash: string,
+  prefix: string,
+  max: number,
+  windowMs: number,
+  now = Date.now(),
+) {
+  const resetAt = now + windowMs
+  const cutoff = now - SESSION_TTL
+  return env.DB.prepare(
+    `INSERT INTO attempts (k, n, reset_at)
+     SELECT ? || m.circle_id, 1, ?
+     FROM sessions s JOIN members m ON m.id = s.member_id
+     WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL
+     ${ATTEMPT_UPSERT}`,
+  ).bind(prefix, resetAt, hash, cutoff, now, now, resetAt, now, max)
+}
+
 function limitedOutcome(
   env: Env,
   ctx: ExecutionContext,
@@ -1783,16 +1805,22 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const now = Date.now()
     const cutoff = now - SESSION_TTL
     const allowStmt = allowBySessionStmt(env, ref.hash, 'msg:', 120, 60_000, now)
+    const roomAllowStmt = allowByCircleStmt(env, ref.hash, 'roommsg:', 300, 60_000, now)
     if (invalid) {
-      const parts = await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), allowStmt])
+      const parts = await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), allowStmt, roomAllowStmt])
       const outcome = limitedOutcome(env, ctx, ref, parts, 1, 120)
       if (!outcome.ok) return outcome.response
+      const roomRow = resultRows<{ n: number }>(parts[2])[0]
+      if (!roomRow || roomRow.n > 300) return fail('rate_limited', 429)
       return fail(invalid)
     }
     const id = `m_${hex(rand(9))}`
     const binds: unknown[] = [id, kind, text || null, mediaKey, meta, clientId, now, ref.hash, cutoff]
-    const conditions = ["NOT EXISTS (SELECT 1 FROM attempts WHERE k = ? || m.id AND reset_at > ? AND n >= ?)"]
-    binds.push('msg:', now, 120)
+    const conditions = [
+      "NOT EXISTS (SELECT 1 FROM attempts WHERE k = ? || m.id AND reset_at > ? AND n >= ?)",
+      "NOT EXISTS (SELECT 1 FROM attempts WHERE k = ? || m.circle_id AND reset_at > ? AND n >= ?)",
+    ]
+    binds.push('msg:', now, 120, 'roommsg:', now, 300)
     if (clientId) {
       conditions.push('NOT EXISTS (SELECT 1 FROM messages WHERE circle_id = m.circle_id AND client_id = ?)')
       binds.push(clientId)
@@ -1816,7 +1844,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ).bind(...binds)
     let parts: D1Result[]
     try {
-      parts = await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), insert, allowStmt])
+      parts = await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), insert, allowStmt, roomAllowStmt])
     } catch (e) {
       if (clientId) {
         const existing = await env.DB.prepare(
@@ -1830,6 +1858,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
     const outcome = limitedOutcome(env, ctx, ref, parts, 2, 120)
     if (!outcome.ok) return outcome.response
+    const roomRow = resultRows<{ n: number }>(parts[3])[0]
+    if (!roomRow || roomRow.n > 300) return fail('rate_limited', 429)
     const { member, circle } = outcome.session
     let row: MessageRow | null = resultRows<MessageRow>(parts[1])[0] || null
     if (!row) {
@@ -2338,6 +2368,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           env.DB.prepare(
             "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
           ).bind(circle.id),
+          env.DB.prepare('DELETE FROM attempts WHERE k = ?').bind(`roommsg:${circle.id}`),
           env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),
@@ -2583,6 +2614,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       env.DB.prepare(
         "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
       ).bind(circle.id),
+      env.DB.prepare('DELETE FROM attempts WHERE k = ?').bind(`roommsg:${circle.id}`),
       env.DB.prepare('DELETE FROM sessions WHERE member_id IN (SELECT id FROM members WHERE circle_id = ?)').bind(circle.id),
       env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id),
       env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),

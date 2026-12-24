@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { shareFields } from '../src/client/reliability.ts'
 
 const BASE = 'http://127.0.0.1:8787'
 const J = (t, m) => (m ? `\x1b[32mok\x1b[0m   ${t}` : `\x1b[31mFAIL\x1b[0m ${t}`)
@@ -1108,6 +1109,150 @@ const m4rlKeep = await post('/api/signin', { key: m4rl.signInKey }).then((r) => 
 await post('/api/signin', { key: m4rl.signInKey })
 const rlSignoutOthers = await burstLimit(() => post('/api/sessions/signout-others', {}, m4rlKeep.token), 10, 200)
 check429('sign out other devices is rate limited (10/hour)', rlSignoutOthers, 10)
+
+// Security pass: server length/count limits, per-room 429, escaping, and token
+// handling. These run last so their extra circle does not disturb earlier counts.
+await resetLocalAttempts()
+const sec = await post('/api/circle', { name: 'Sec', circleName: 'Security Lab' }).then((r) => r.json())
+const secMate = await post('/api/join', { code: sec.circle.code, name: 'Sec Mate' }).then((r) => r.json())
+check('security lab circle and mate created', !!sec.token && !!secMate.token)
+
+// Session expiry: an old session is refused and removed; a fresh sign-in works.
+const oldSession = sec.token
+const agedSession = await localDb(
+  (db) => db.query('UPDATE sessions SET created_at = ? WHERE member_id = ?').run(Date.now() - 366 * 86400000, sec.me.id).changes > 0,
+)
+const agedMe = await get('/api/me', oldSession)
+check('expired session is rejected with 401', agedSession && agedMe.status === 401, [agedSession, agedMe.status])
+const freshSec = await post('/api/signin', { key: sec.signInKey }).then((r) => r.json())
+check('sign-in key still opens a fresh session after expiry', !!freshSec.token)
+sec.token = freshSec.token
+const freshMe = await get('/api/me', sec.token)
+check('fresh session works after old one expired', freshMe.status === 200, freshMe.status)
+
+const longText = 'x'.repeat(4500)
+const longSend = await post('/api/messages', { kind: 'text', body: longText }, sec.token)
+const longSendJson = await longSend.json()
+check(
+  'server truncates an overlong message to 4000',
+  longSend.status === 200 && longSendJson.message?.body?.length === 4000,
+  [longSend.status, longSendJson.message?.body?.length],
+)
+const longEdit = await patch(`/api/messages/${longSendJson.message.id}`, { body: 'y'.repeat(5000) }, sec.token)
+const longEditJson = await longEdit.json()
+check(
+  'server truncates an overlong edit to 4000',
+  longEdit.status === 200 && longEditJson.body?.length === 4000,
+  [longEdit.status, longEditJson.body?.length],
+)
+const evilText = '<img src=x onerror="window.__xss=1"> & <script>alert(1)</script>'
+const evilSend = await post('/api/messages', { kind: 'text', body: evilText }, sec.token).then((r) => r.json())
+check(
+  'server stores user message text as plain data, not markup',
+  evilSend.message?.body === evilText,
+  evilSend.message?.body,
+)
+const oneMsg = await get('/api/messages?limit=0', sec.token).then((r) => r.json())
+const hugePage = await get('/api/messages?limit=999', sec.token).then((r) => r.json())
+check(
+  'message page limit is clamped on the server (0 -> 1, max 200)',
+  oneMsg.messages?.length === 1 && hugePage.messages?.length <= 200,
+  [oneMsg.messages?.length, hugePage.messages?.length],
+)
+
+// Escaping: names and circle titles reject angle brackets; the client renders
+// user text through DOM text nodes, never innerHTML.
+const badJoin = await post('/api/join', { code: sec.circle.code, name: '<img src=x onerror=1>' })
+const badPatchName = await patch('/api/me', { name: '<b>Bad</b>' }, secMate.token)
+const badCircle = await post('/api/circle', { name: 'Bad', circleName: '<svg onload=alert(1)>' })
+check(
+  'server rejects angle brackets in display names and circle names',
+  badJoin.status === 400 && badPatchName.status === 400 && badCircle.status === 400,
+  [badJoin.status, badPatchName.status, badCircle.status],
+)
+const appSrc = readFileSync('src/client/app.ts', 'utf8')
+const miniSrc = readFileSync('src/client/mini.ts', 'utf8')
+const workerSrc = readFileSync('src/worker.ts', 'utf8')
+const htmlValues = [...appSrc.matchAll(/\bhtml:\s*([^,}\n]+)/g)].map((m) => m[1].trim())
+const htmlTrusted = (v) =>
+  /^ICON(\.|\[)/.test(v) ||
+  /^(EMPTY_ORBIT|soundLabel\(\))$/.test(v) ||
+  /^kind === 'ios' \? (ICON\.share|SHARE_ICON) : (ICON\.install|INSTALL_ICON)$/.test(v) ||
+  /^(SHARE_ICON|INSTALL_ICON|SEND_ICON)$/.test(v)
+check(
+  'client html: attributes only use static SVG constants',
+  htmlValues.length > 20 && htmlValues.every(htmlTrusted),
+  htmlValues.filter((v) => !htmlTrusted(v)),
+)
+const miniHtmlValues = [...miniSrc.matchAll(/\bhtml:\s*([^,}\n]+)/g)].map((m) => m[1].trim())
+check(
+  'mini html: attributes only use static SVG constants',
+  miniHtmlValues.every((v) => /^(SHARE_ICON|INSTALL_ICON|SEND_ICON|PULSE_ART\[.*\] \|\| '')$/.test(v)),
+  miniHtmlValues,
+)
+check(
+  'client renders shared titles and messages as DOM text, not HTML',
+  appSrc.includes("el('div', { class: 'share-source' }, source)") &&
+    appSrc.includes('copy.append(linkify(body))') &&
+    appSrc.includes('node.append(kid instanceof Node ? kid : String(kid))') &&
+    shareFields({ title: evilText, text: 'hello' }).source === evilText,
+)
+check(
+  'session token is not placed in URLs or the offline snapshot',
+  !appSrc.includes('#t=') &&
+    !miniSrc.includes('#t=') &&
+    !miniSrc.includes('location.hash') &&
+    appSrc.includes('postMessage({ type: \'orbit-handoff\', token }, origin)') &&
+    miniSrc.includes("ev.data?.type !== 'orbit-handoff'") &&
+    /function writeSnapshot\(\)[\s\S]*?v: 1[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc) &&
+    !/function writeSnapshot\(\)[\s\S]*?S\.token[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc),
+)
+check(
+  'Worker logs never print the session token or auth headers',
+  !/console\.(log|warn|error)\([^\n]*(token|authorization|cookie)/i.test(workerSrc) &&
+    !/(console\.[^\n]*req\.url)/i.test(workerSrc),
+)
+
+// Per-room limit: 300 messages/min across all members, separate from the
+// per-member 120/min limit and from other rooms.
+await resetLocalAttempts()
+const roomKey = `roommsg:${sec.circle.id}`
+check('room counter seeded at the cap', await seedAttempts(roomKey, 300, 60_000))
+const roomOwner = await post('/api/messages', { kind: 'text', body: 'over room cap' }, sec.token)
+const roomOwnerBody = await roomOwner.json()
+const roomMate = await post('/api/messages', { kind: 'text', body: 'over room cap mate' }, secMate.token)
+const roomMateBody = await roomMate.json()
+check(
+  'room message limit returns clear 429 for every member without a crash',
+  roomOwner.status === 429 &&
+    roomOwnerBody.error === 'rate_limited' &&
+    roomMate.status === 429 &&
+    roomMateBody.error === 'rate_limited',
+  [roomOwner.status, roomOwnerBody, roomMate.status, roomMateBody],
+)
+const otherRoom = await post('/api/messages', { kind: 'text', body: 'other room still works' }, owner.token)
+check(
+  'room limit does not block a different room',
+  otherRoom.status === 200,
+  otherRoom.status,
+)
+await clearAttempts('roommsg:')
+const roomAfter = await post('/api/messages', { kind: 'text', body: 'room clear works' }, sec.token)
+check('room works again after its window clears', roomAfter.status === 200, roomAfter.status)
+
+// Per-member limit still gives a clear 429 and does not store the message.
+await clearAttempts('roommsg:')
+check('member counter seeded at the cap', await seedAttempts(`msg:${sec.me.id}`, 120, 60_000))
+const memberLimited = await post('/api/messages', { kind: 'text', body: 'over member cap' }, sec.token)
+const memberLimitedBody = await memberLimited.json()
+check(
+  'per-member message limit returns rate_limited 429',
+  memberLimited.status === 429 && memberLimitedBody.error === 'rate_limited',
+  [memberLimited.status, memberLimitedBody],
+)
+await clearAttempts('msg:')
+const memberAfter = await post('/api/messages', { kind: 'text', body: 'member clear works' }, sec.token)
+check('member can send after its window clears', memberAfter.status === 200, memberAfter.status)
 
 await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)

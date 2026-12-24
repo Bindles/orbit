@@ -525,6 +525,39 @@ const run = async () => {
       workerCsp('/', 'text/html; charset=utf-8').includes("connect-src 'self'"),
     JSON.stringify({ js: workerCsp('/app.js', 'text/javascript'), html: workerCsp('/', 'text/html; charset=utf-8') }),
   )
+  const connectSrc = (homeCsp.match(/connect-src ([^;]+)/) || [])[1] || ''
+  ok(
+    'CSP connect-src lists only this origin and named WebSocket hosts, with no bare schemes',
+    connectSrc.includes("'self'") &&
+      connectSrc.includes('wss://orbit-1e0esj.freebuff.site') &&
+      connectSrc.includes('wss://orbit-1e0esj-preview.freebuff.site') &&
+      !/(^|\s)(https:|ws:|wss:|\*)(\s|$)/.test(connectSrc) &&
+      workerCsp('/', 'text/html').includes(connectSrc),
+    connectSrc,
+  )
+  const listingProbe = await Promise.all(
+    ['/docs/', '/icons/', '/assets/', '/.git/', '/api/does-not-exist'].map((p) => call(p, { origin: null })),
+  )
+  ok(
+    'static and API paths serve no directory listings',
+    listingProbe.every((r) => !/(index of|directory listing|parent directory)/i.test(r.text)) &&
+      listingProbe.every((r) => r.status === 401 || r.status === 404 || (r.status === 200 && r.text.includes('Orbit'))) &&
+      (listingProbe[4].status === 401 || listingProbe[4].status === 404) &&
+      ['unauthorized', 'not_found'].includes(listingProbe[4].data?.error),
+    JSON.stringify(listingProbe.map((r) => [r.status, r.text.slice(0, 60)])),
+  )
+  const missingApi = await call('/api/does-not-exist', { origin: null })
+  const missingAsset = await call('/no-such-file.js', { origin: null })
+  ok(
+    'unknown API and asset paths carry the baseline security headers',
+    baseHeaders(missingApi) &&
+      baseHeaders(missingAsset) &&
+      cspOf(missingApi).startsWith("default-src 'none'") &&
+      (missingAsset.status === 200
+        ? cspOf(missingAsset).startsWith("default-src 'self'")
+        : missingAsset.status === 404 && cspOf(missingAsset).startsWith("default-src 'none'")),
+    JSON.stringify({ api: [missingApi.status, cspOf(missingApi)], asset: [missingAsset.status, cspOf(missingAsset)] }),
+  )
 
   // config
   const cfg = await call('/api/config')
@@ -552,6 +585,15 @@ const run = async () => {
   const t1 = created.data.token
   const code = created.data.circle.code
   const circleId = created.data.circle.id
+  const bootCheck = await call('/api/boot?limit=999', { token: t1 })
+  ok(
+    'boot response carries no session token and clamps its page limit',
+    bootCheck.status === 200 &&
+      !bootCheck.text.includes(t1) &&
+      !JSON.stringify(bootCheck.data).includes('token') &&
+      bootCheck.data.messages.length <= 120,
+    String(bootCheck.status),
+  )
   const sessionCookie = String(created.headers.get('set-cookie') || '').split(';')[0]
   ok('create sets an HttpOnly session cookie', /^orbit_session=/.test(sessionCookie), sessionCookie.slice(0, 20))
   const cookieMe = await call('/api/me', { headers: { cookie: sessionCookie } })

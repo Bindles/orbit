@@ -5,9 +5,10 @@
 const PLAIN_CSP = "default-src 'none'; frame-ancestors 'self'"
 
 // Scripts come only from this origin, and the one inline boot style is
-// allowed by its build-time hash.
+// allowed by its build-time hash. connect-src lists only this origin and the
+// known same-site WebSocket hosts: no bare https:/ws:/wss: wildcards.
 export function appCsp(styleHash: string): string {
-  return `default-src 'self'; script-src 'self'; style-src 'self' 'sha256-${styleHash}'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https: ws: wss:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`
+  return `default-src 'self'; script-src 'self'; style-src 'self' 'sha256-${styleHash}'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://127.0.0.1:8787 ws://localhost:8787 wss://orbit-1e0esj.freebuff.site wss://orbit-1e0esj-preview.freebuff.site; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`
 }
 
 // A service worker is bound by the CSP of its script response. Give /sw.js

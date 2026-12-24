@@ -25,21 +25,7 @@ const PULSE_ART: Record<string, string> = {
 const SEND_ICON =
   '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.6 20.4 21 12 3.6 3.6l.1 6.6 11 1.8-11 1.8z"/></svg>'
 
-// A full-app launch can carry the session in the fragment when the browser
-// keeps separate storage for a Home Screen web app. Strip it from history at
-// once; it never reaches a server.
-const handoff = (() => {
-  try {
-    const value = new URLSearchParams(location.hash.slice(1)).get('t') || ''
-    if (!value) return ''
-    localStorage.setItem(TOKEN_KEY, value)
-    history.replaceState(null, '', location.pathname + location.search)
-    return value
-  } catch {
-    return ''
-  }
-})()
-let token = handoff || localStorage.getItem(TOKEN_KEY) || ''
+let token = localStorage.getItem(TOKEN_KEY) || ''
 const SNAP_KEY = 'orbit.snap.v1'
 const INSTALL_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10.5m0 0 3.6-3.6M12 13.5 8.4 9.9"/><path d="M5 16.5V19a1.6 1.6 0 0 0 1.6 1.6h10.8A1.6 1.6 0 0 0 19 19v-2.5"/></svg>'
@@ -512,25 +498,71 @@ if (snap) {
   messages = snap.messages
   layout()
 }
-if (token) void rememberSession()
-refresh()
-  .then(() => {
-    connect()
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) refresh().catch(() => undefined)
-    })
-    window.addEventListener('online', () => {
-      refresh().catch(() => undefined)
-    })
+
+let wired = false
+function wireRefresh() {
+  if (wired) return
+  wired = true
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refresh().catch(() => undefined)
   })
-  .catch(() => {
-    // No local token is fine when the installed mini carries the copied
-    // HttpOnly cookie; a real 401 is the only thing that reaches the gate.
-    if (unauthorized || (!token && !me)) {
-      gate()
-      return
-    }
-    offline = true
-    if (me && circle) layout()
-    else gate()
+  window.addEventListener('online', () => {
+    refresh().catch(() => undefined)
   })
+}
+
+function startAfterToken() {
+  const mine = token
+  if (token) void rememberSession()
+  refresh()
+    .then(() => {
+      if (mine !== token) return
+      connect()
+      wireRefresh()
+    })
+    .catch(() => {
+      if (mine !== token) return
+      // No local token is fine when the installed mini carries the copied
+      // HttpOnly cookie; a real 401 is the only thing that reaches the gate.
+      if (unauthorized || (!token && !me)) {
+        gate()
+        return
+      }
+      offline = true
+      if (me && circle) layout()
+      else gate()
+    })
+}
+
+// A full-app launch hands the session to this window over postMessage when the
+// browser keeps separate storage for a Home Screen web app. The token never
+// goes in a URL, history or referrer.
+function announceReady() {
+  try {
+    window.opener?.postMessage({ type: 'orbit-mini-ready' }, location.origin)
+  } catch {
+    /* no opener or closed window */
+  }
+}
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || ev.source !== window.opener) return
+  if (ev.data?.type !== 'orbit-handoff' || typeof ev.data.token !== 'string') return
+  const value = ev.data.token
+  if (!value || value.length > 512) return
+  const changed = value !== token
+  token = value
+  try {
+    localStorage.setItem(TOKEN_KEY, value)
+  } catch {
+    /* private mode: the in-memory token still works */
+  }
+  unauthorized = false
+  if (changed) {
+    stopLive()
+    startAfterToken()
+  }
+})
+announceReady()
+window.addEventListener('load', announceReady)
+
+startAfterToken()

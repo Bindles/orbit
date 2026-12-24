@@ -7664,30 +7664,57 @@ function openWidgetHelp(url: string) {
   })
 }
 
+function handoffWidgetToken(target: Window) {
+  if (!S.token) return
+  const origin = location.origin
+  const token = S.token
+  let settled = false
+  const stop = () => {
+    if (settled) return
+    settled = true
+    window.removeEventListener('message', onMessage)
+    window.clearTimeout(timer)
+  }
+  const onMessage = (ev: MessageEvent) => {
+    if (settled || ev.origin !== origin || ev.source !== target) return
+    if (ev.data?.type !== 'orbit-mini-ready') return
+    try {
+      target.postMessage({ type: 'orbit-handoff', token }, origin)
+    } catch {
+      /* the mini falls back to its own sign-in or shared storage */
+    }
+    stop()
+  }
+  const timer = window.setTimeout(stop, 15000)
+  window.addEventListener('message', onMessage)
+}
+
 function openWidget() {
   // Orbit Now is a separate, installable home-screen surface. Carry the
   // install intent until it has its own icon, and mark the source so a launch
   // inside the installed full app cannot be mistaken for an installed widget.
-  // The fragment hands the session across isolated web-app storage (iOS); the
-  // mini page strips it immediately.
+  // A new browser window gets the session over a same-origin handshake, never
+  // in the URL. Same-tab navigation keeps the token already on this device.
   const installed = isWidgetInstalled()
   const url = widgetUrl({ install: !installed, fromOrbit: true })
-  const handoff = S.token ? `${url}#t=${encodeURIComponent(S.token)}` : url
   if (!installed && isInstalledApp()) {
     // An installed PWA has no browser chrome, so its own install prompt cannot
     // fire. Open the widget page in a browser context and keep Orbit open.
     // WebView2 cannot leave its own window; give the user a copyable link there
     // instead of navigating the chrome-less app to a page it cannot install.
     if (isDesktopShell()) {
-      openWidgetHelp(handoff)
+      openWidgetHelp(url)
       return
     }
-    const opened = window.open(handoff, '_blank')
-    if (opened) return
-    openWidgetHelp(handoff)
+    const opened = window.open(url, '_blank')
+    if (opened) {
+      handoffWidgetToken(opened)
+      return
+    }
+    openWidgetHelp(url)
     return
   }
-  location.href = handoff
+  location.href = url
 }
 
 /* ------------------------------------------------------------------ */
