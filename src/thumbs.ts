@@ -235,6 +235,9 @@ const THUMB_VERSION = 2
 export const thumbKey = (key: string, width: ThumbWidth): string =>
   `t/v${THUMB_VERSION}/${key.slice(2)}-${width}.jpg`
 
+/** R2 prefix holding every thumbnail for one circle's media. */
+export const thumbCirclePrefix = (circleId: string): string => `t/v${THUMB_VERSION}/${circleId}/`
+
 /** Store every generated size under the media object's thumbnail keys. */
 export async function storeThumbs(
   files: R2Bucket,

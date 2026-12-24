@@ -3,7 +3,11 @@
 // realtime for live delivery, Web Push for the home screen.
 
 import { sendPush, vapidPublicKey, type PushSub } from './push'
-import { THUMB_WIDTHS, makeThumbnails, storeThumbs, thumbKey } from './thumbs'
+import { THUMB_WIDTHS, makeThumbnails, storeThumbs, thumbCirclePrefix, thumbKey } from './thumbs'
+import { migrate } from './migrations'
+import { privacyPage } from './privacy'
+import { appCsp, secure as secureResponse } from './security'
+import { zipResponse, type ZipEntry } from './zip'
 
 
 type Env = {
@@ -40,6 +44,17 @@ const PLACE_TTL = 30 * 60 * 1000
 // A removed member's seat stays reserved for 30 days so a one-time link can
 // bring the same person back without losing their place in the circle.
 const RESERVE_TTL = 30 * 86400000
+// Invite links always expire within a day. A one-time link also stops after
+// its first join; a 24-hour link can seat more than one person until then.
+const INVITE_TTL = 24 * 3600 * 1000
+// A removal wave is short. If a request dies before releasing its slot, the
+// timestamp lets tickets and later removals recover instead of blocking forever.
+const REMOVAL_WAVE_TTL = 60_000
+// A removal that lands just after its neighbour finished still shares that
+// wave's single room rotation instead of rotating a second time. Tickets only
+// wait while a request is in flight; a pending-0 wave is just this short join
+// window, and a later removal starts a fresh wave.
+const WAVE_JOIN_WINDOW = 50
 const MEDIA_TYPES = /^(image\/(jpeg|png|webp|gif|avif|heic)|audio\/(webm|mp4|x-m4a|mpeg|ogg|wav|aac))$/i
 
 /* ------------------------------------------------------------------ */
@@ -128,20 +143,106 @@ async function issueAuth(): Promise<IssuedAuth> {
   }
 }
 
+const SESSION_CLIENTS = new Set(['web', 'mini', 'desktop'])
+const DEVICE_LABEL_MAX = 40
+const LAST_SEEN_STEP = 3600_000
+
+// A short client-built device label. No control characters or angle brackets,
+// trimmed to 40 characters; anything else is ignored and the row has no label.
+function cleanDeviceLabel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const label = raw
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .trim()
+    .slice(0, DEVICE_LABEL_MAX)
+  return label || null
+}
+
+function cleanClient(raw: unknown): string {
+  return typeof raw === 'string' && SESSION_CLIENTS.has(raw) ? raw : 'web'
+}
+
+// A session id is an opaque public id, not a credential: 22 base64url
+// characters (migration-backfilled ids are 22 hex characters).
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/
+
+// A renamed label is rejected, not fixed up, when it is empty, too long or
+// holds control characters or angle brackets.
+function validSessionLabel(raw: unknown): string | null {
+  if (typeof raw !== 'string' || /[\u0000-\u001f\u007f<>]/.test(raw)) return null
+  const label = raw.trim()
+  if (!label || label.length > DEVICE_LABEL_MAX) return null
+  return label
+}
+
+type DeviceSessionRow = {
+  id: string
+  label: string | null
+  client: string | null
+  created_at: number
+  last_seen_at: number | null
+}
+
+const sessionOut = (row: DeviceSessionRow, currentId: string) => ({
+  id: row.id,
+  label: row.label || 'Device',
+  client: row.client || 'web',
+  createdAt: row.created_at,
+  lastSeenAt: row.last_seen_at ?? row.created_at,
+  current: row.id === currentId,
+})
+
+const bySessionOrder = (a: ReturnType<typeof sessionOut>, b: ReturnType<typeof sessionOut>): number =>
+  Number(b.current) - Number(a.current) || b.lastSeenAt - a.lastSeenAt
+
+// One owner for every session insert: create, join, sign-in and rejoin. Each
+// session gets an opaque public id (not a credential), the device label, the
+// client kind and a first last-seen time.
+function sessionInsert(
+  env: Env,
+  input: { tokenHash: string; memberId: string; now: number; label?: string | null; client?: string },
+  guard?: { sql: string; params: unknown[] },
+) {
+  return env.DB.prepare(
+    `INSERT INTO sessions (token_hash, member_id, created_at, id, label, client, last_seen_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?${guard ? ` WHERE ${guard.sql}` : ''}`,
+  ).bind(
+    input.tokenHash,
+    input.memberId,
+    input.now,
+    b64u(rand(16)),
+    input.label ?? null,
+    input.client ?? 'web',
+    input.now,
+    ...(guard ? guard.params : []),
+  )
+}
+
 // One owner for the member row and its first session, shared by create and join.
 function memberRows(
   env: Env,
-  input: { id: string; circleId: string; name: string; hue: number; now: number; auth: IssuedAuth },
+  input: {
+    id: string
+    circleId: string
+    name: string
+    hue: number
+    now: number
+    auth: IssuedAuth
+    label?: string | null
+    client?: string
+  },
 ) {
   return [
     env.DB.prepare(
       'INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq, recovery_hash) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
     ).bind(input.id, input.circleId, input.name, input.hue, input.auth.anchor, input.now, input.auth.keyHash),
-    env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)').bind(
-      input.auth.tokenHash,
-      input.id,
-      input.now,
-    ),
+    sessionInsert(env, {
+      tokenHash: input.auth.tokenHash,
+      memberId: input.id,
+      now: input.now,
+      label: input.label,
+      client: input.client,
+    }),
   ]
 }
 
@@ -160,14 +261,12 @@ function clientIp(req: Request): string {
 /* HTTP security                                                      */
 /* ------------------------------------------------------------------ */
 
-function secure(res: Response): Response {
-  const headers = new Headers(res.headers)
-  headers.set('x-content-type-options', 'nosniff')
-  headers.set('referrer-policy', 'same-origin')
-  headers.set('x-frame-options', 'SAMEORIGIN')
-  headers.set('permissions-policy', 'microphone=(self), camera=(self), geolocation=()')
-  return new Response(res.body, { status: res.status, headers })
-}
+// Every response — shell, scripts, styles, media and API — carries the same
+// baseline headers. APP_CSP also covers /sw.js so the service worker can
+// fetch the shell; see security.ts for the policy choice.
+const APP_CSP = appCsp(__CSP_STYLE_HASH__)
+const secure = (res: Response, req: Request, url = new URL(req.url)): Response =>
+  secureResponse(res, req, url, APP_CSP)
 
 function sameOrigin(req: Request, env: Env): boolean {
   const origin = req.headers.get('origin')
@@ -181,148 +280,24 @@ function sameOrigin(req: Request, env: Env): boolean {
 
 let booted: Promise<void> | null = null
 
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS circles (
-     id TEXT PRIMARY KEY,
-     code TEXT NOT NULL UNIQUE,
-     name TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     rt_room TEXT
-   )`,
-  `CREATE TABLE IF NOT EXISTS members (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     name TEXT NOT NULL,
-     hue INTEGER NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE,
-     created_at INTEGER NOT NULL,
-     last_read_seq INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE INDEX IF NOT EXISTS members_circle ON members(circle_id)`,
-  `CREATE TABLE IF NOT EXISTS messages (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     seq INTEGER NOT NULL,
-     member_id TEXT NOT NULL,
-     kind TEXT NOT NULL,
-     body TEXT,
-     media_key TEXT,
-     meta TEXT,
-     client_id TEXT,
-     created_at INTEGER NOT NULL,
-     edited_at INTEGER,
-     deleted INTEGER NOT NULL DEFAULT 0,
-     pinned INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE INDEX IF NOT EXISTS messages_circle_seq ON messages(circle_id, seq)`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS messages_client ON messages(circle_id, client_id)`,
-  `CREATE TABLE IF NOT EXISTS moments (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     title TEXT NOT NULL,
-     at INTEGER,
-     kind TEXT NOT NULL DEFAULT 'moment',
-     created_by TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     done INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE INDEX IF NOT EXISTS moments_circle ON moments(circle_id, at)`,
-  `CREATE TABLE IF NOT EXISTS subs (
-     endpoint TEXT PRIMARY KEY,
-     member_id TEXT NOT NULL,
-     circle_id TEXT NOT NULL,
-     data TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS subs_circle ON subs(circle_id)`,
-  `CREATE TABLE IF NOT EXISTS attempts (
-     k TEXT PRIMARY KEY,
-     n INTEGER NOT NULL,
-     reset_at INTEGER NOT NULL
-   )`,
-  // One row per signed-in device. The raw token is never stored.
-  `CREATE TABLE IF NOT EXISTS sessions (
-     token_hash TEXT PRIMARY KEY,
-     member_id TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS sessions_member ON sessions(member_id)`,
-]
-
-// Columns added after the first release. D1 has no ADD COLUMN IF NOT EXISTS, so
-// each one is applied once. The schema check derives its column list from this
-// table and the CREATE TABLE text, so the two cannot drift apart.
-const MEMBER_ALTERS = [
-  ['state', 'TEXT'],
-  ['state_at', 'INTEGER'],
-  ['place_lat', 'REAL'],
-  ['place_lng', 'REAL'],
-  ['place_acc', 'REAL'],
-  ['place_at', 'INTEGER'],
-  ['place_label', 'TEXT'],
-  ['phone', 'TEXT'],
-  ['note', 'TEXT'],
-  ['recovery_hash', 'TEXT'],
-  ['removed_at', 'INTEGER'],
-  ['removed_by', 'TEXT'],
-  ['rejoin_hash', 'TEXT'],
-] as const
-const CIRCLE_ALTERS = [['rt_room', 'TEXT']] as const
-const ALTERS = [
-  ...MEMBER_ALTERS.map(([column, type]) => ({
-    table: 'members',
-    column,
-    sql: `ALTER TABLE members ADD COLUMN ${column} ${type}`,
-  })),
-  ...CIRCLE_ALTERS.map(([column, type]) => ({
-    table: 'circles',
-    column,
-    sql: `ALTER TABLE circles ADD COLUMN ${column} ${type}`,
-  })),
-]
-const LATE_INDEXES = [
-  'CREATE UNIQUE INDEX IF NOT EXISTS members_recovery ON members(recovery_hash)',
-  'CREATE INDEX IF NOT EXISTS members_rejoin ON members(rejoin_hash)',
-]
-const SCHEMA_TABLES = Array.from(SCHEMA.join('\n').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g), (m) => m[1])
-const SCHEMA_INDEXES = Array.from(
-  [...SCHEMA, ...LATE_INDEXES].join('\n').matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)/g),
-  (m) => m[1],
-)
-const MEMBERS_SQL = SCHEMA.find((sql) => /^CREATE TABLE IF NOT EXISTS members\b/.test(sql)) || ''
-const MEMBER_COLUMNS = [
-  ...Array.from(MEMBERS_SQL.matchAll(/^\s+(\w+)\s+(?:TEXT|INTEGER|REAL)\b/gm), (m) => m[1]),
-  ...MEMBER_ALTERS.map(([column]) => column),
-]
-const CIRCLES_SQL = SCHEMA.find((sql) => /^CREATE TABLE IF NOT EXISTS circles\b/.test(sql)) || ''
-const CIRCLE_COLUMNS = [
-  ...Array.from(CIRCLES_SQL.matchAll(/^\s+(\w+)\s+(?:TEXT|INTEGER|REAL)\b/gm), (m) => m[1]),
-  ...CIRCLE_ALTERS.map(([column]) => column),
-]
-
-const sqlNames = (names: readonly string[]): string => names.map((name) => `'${name}'`).join(', ')
-const SCHEMA_CHECK_SQL = `SELECT
-  (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN (${sqlNames(SCHEMA_TABLES)})) AS tables,
-  (SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (${sqlNames(SCHEMA_INDEXES)})) AS indexes,
-  (SELECT group_concat(name, ',') FROM pragma_table_info('members')) AS member_columns,
-  (SELECT group_concat(name, ',') FROM pragma_table_info('circles')) AS circle_columns,
+// Schema changes live in src/migrations.ts. Boot reads schema_migrations and
+// runs only pending steps; it does not inspect tables and columns on a normal
+// cold start (only the one-time baseline step does, when adopting an old DB).
+const EXPIRY_CHECK_SQL = `SELECT
   (SELECT COUNT(*) FROM sessions WHERE created_at < ?) AS expired_sessions,
-  (SELECT COUNT(*) FROM members WHERE removed_at IS NOT NULL AND removed_at <= ?) AS expired_seats,
-  (SELECT COUNT(*) FROM members m WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.member_id = m.id)) AS legacy_sessions`
-const LEGACY_SESSION_SQL =
-  'INSERT OR IGNORE INTO sessions (token_hash, member_id, created_at) SELECT token_hash, id, created_at FROM members m WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.member_id = m.id)'
+  (SELECT COUNT(*) FROM members WHERE removed_at IS NOT NULL AND removed_at <= ?) AS expired_seats`
 
-// Old isolates ran a schema create batch, 13 failing ALTER statements and a
-// cleanup batch in sequence on the first request. One read-only check now
-// proves the schema is current; only a fresh or old database runs DDL.
+// Expired sessions and reserved seats are swept when present.
 function cleanupStatements(env: Env) {
+  const cutoff = Date.now() - SESSION_TTL
   return [
-    // Tokens issued before sessions existed still work: give each one a
-    // session row once. A signed-out or rotated legacy token is moved off
-    // members.token_hash, so this can never bring it back.
-    env.DB.prepare(LEGACY_SESSION_SQL),
-    env.DB.prepare('DELETE FROM sessions WHERE created_at < ?').bind(Date.now() - SESSION_TTL),
-    // Reserved seats expire after 30 days and the old row goes with them.
+    env.DB.prepare('DELETE FROM subs WHERE session_id IN (SELECT id FROM sessions WHERE created_at < ?)').bind(cutoff),
+    env.DB.prepare('DELETE FROM sessions WHERE created_at < ?').bind(cutoff),
+    // Reserved seats expire after 30 days and the old row goes with them,
+    // along with any rate-limit counters keyed by that member id.
+    env.DB.prepare(
+      "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE removed_at IS NOT NULL AND removed_at <= ?)",
+    ).bind(Date.now() - RESERVE_TTL),
     env.DB.prepare('DELETE FROM members WHERE removed_at IS NOT NULL AND removed_at <= ?').bind(Date.now() - RESERVE_TTL),
   ]
 }
@@ -330,42 +305,14 @@ function cleanupStatements(env: Env) {
 function boot(env: Env): Promise<void> {
   if (!booted) {
     booted = (async () => {
+      await migrate(env.DB)
       const now = Date.now()
-      const info = await env.DB.prepare(SCHEMA_CHECK_SQL)
+      const due = await env.DB.prepare(EXPIRY_CHECK_SQL)
         .bind(now - SESSION_TTL, now - RESERVE_TTL)
-        .first<{
-          tables: number
-          indexes: number
-          member_columns?: string | null
-          circle_columns?: string | null
-          expired_sessions?: number
-          expired_seats?: number
-          legacy_sessions?: number
-        }>()
-      const haveMembers = new Set(String(info?.member_columns || '').split(',').filter(Boolean))
-      const haveCircles = new Set(String(info?.circle_columns || '').split(',').filter(Boolean))
-      const complete =
-        Number(info?.tables) === SCHEMA_TABLES.length &&
-        Number(info?.indexes) === SCHEMA_INDEXES.length &&
-        MEMBER_COLUMNS.every((column) => haveMembers.has(column)) &&
-        CIRCLE_COLUMNS.every((column) => haveCircles.has(column))
-      if (complete) {
-        const needsCleanup =
-          Number(info?.expired_sessions) > 0 ||
-          Number(info?.expired_seats) > 0 ||
-          Number(info?.legacy_sessions) > 0
-        if (needsCleanup) await env.DB.batch(cleanupStatements(env))
-        return
+        .first<{ expired_sessions?: number; expired_seats?: number }>()
+      if (Number(due?.expired_sessions || 0) > 0 || Number(due?.expired_seats || 0) > 0) {
+        await env.DB.batch(cleanupStatements(env))
       }
-      await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)))
-      const missing = ALTERS.filter(({ table, column }) =>
-        !(table === 'members' ? haveMembers : haveCircles).has(column),
-      )
-      if (missing.length) await env.DB.batch(missing.map(({ sql }) => env.DB.prepare(sql)))
-      await env.DB.batch([
-        ...LATE_INDEXES.map((sql) => env.DB.prepare(sql)),
-        ...cleanupStatements(env),
-      ])
     })().catch((e) => {
       booted = null
       throw e
@@ -473,23 +420,38 @@ function hub(env: Env): DurableObjectStub {
   return env.REALTIME.get(env.REALTIME.idFromName('hub'))
 }
 
+const hubRequest = (env: Env, path: string, body: string): Promise<Response> =>
+  hub(env).fetch(
+    new Request(`https://realtime/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+    }),
+  )
+
 // A burst can empty the helper's short publish bucket; spread retries over a
 // short backoff so an event still reaches open sockets.
 async function hubPost(env: Env, path: string, body: string): Promise<Response> {
-  const send = () =>
-    hub(env).fetch(
-      new Request(`https://realtime/${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-      }),
-    )
-  let res = await send()
+  let res = await hubRequest(env, path, body)
   for (let attempt = 0; res.status === 429 && attempt < 4; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)))
-    res = await send()
+    res = await hubRequest(env, path, body)
   }
   return res
+}
+
+// Ticket minting shares the helper's bucket with publishes, so a rapid message
+// burst can leave it short of tokens for a moment. Poll quickly instead of
+// sitting out long publish backoffs, and keep trying until the route deadline
+// rather than failing a reconnect with 503 after one long wait.
+async function hubTicket(env: Env, body: string, deadline: number): Promise<Response> {
+  for (;;) {
+    const res = await hubRequest(env, 'ticket', body)
+    if (res.status !== 429) return res
+    const left = deadline - Date.now()
+    if (left <= 0) return res
+    await new Promise((resolve) => setTimeout(resolve, Math.min(60, Math.max(15, left))))
+  }
 }
 
 async function sendEvent(env: Env, room: string, event: string, data: unknown): Promise<void> {
@@ -568,6 +530,17 @@ type MemberRow = {
   removed_at?: number | null
   removed_by?: string | null
   rejoin_hash?: string | null
+}
+
+type InviteRow = {
+  token_hash: string
+  circle_id: string
+  created_by: string
+  created_at: number
+  expires_at: number
+  one_time: number
+  used_at: number | null
+  used_by: string | null
 }
 
 type MessageRow = {
@@ -701,21 +674,33 @@ function requestToken(req: Request): string {
   return cookieValue(req, 'orbit_session')
 }
 
-type CircleRow = { id: string; code: string; name: string; created_at: number; rt_room?: string | null }
+type CircleRow = {
+  id: string
+  code: string
+  name: string
+  created_at: number
+  rt_room?: string | null
+  rt_pending?: number
+  rt_wave_at?: number | null
+}
 type AuthRow = MemberRow & {
   session_at: number
+  session_id?: string | null
+  session_last_seen?: number | null
   circle_code: string
   circle_name: string
   circle_created_at: number
   circle_rt_room?: string | null
+  circle_rt_pending?: number | null
+  circle_rt_wave_at?: number | null
 }
-type Session = { member: MemberRow; circle: CircleRow }
+type Session = { member: MemberRow; circle: CircleRow; sessionId: string }
 type TokenRef = { token: string; hash: string }
 
 // Auth, circle lookup and rate-limit statements all live in one D1 batch per
 // request. Each query repeats the indexed token lookup instead of paying a
 // separate round trip to pass an id from one query to the next.
-const AUTH_SQL = `SELECT m.*, s.created_at AS session_at, c.code AS circle_code, c.name AS circle_name, c.created_at AS circle_created_at, c.rt_room AS circle_rt_room
+const AUTH_SQL = `SELECT m.*, s.created_at AS session_at, s.id AS session_id, s.last_seen_at AS session_last_seen, c.code AS circle_code, c.name AS circle_name, c.created_at AS circle_created_at, c.rt_room AS circle_rt_room, c.rt_pending AS circle_rt_pending, c.rt_wave_at AS circle_rt_wave_at
   FROM sessions s JOIN members m ON m.id = s.member_id JOIN circles c ON c.id = m.circle_id
   WHERE s.token_hash = ? AND m.removed_at IS NULL`
 const CIRCLE_BY_SESSION = `(SELECT m.circle_id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND m.removed_at IS NULL)`
@@ -769,14 +754,31 @@ async function readJsonLimited(req: Request): Promise<any> {
 function toSession(row: AuthRow): Session {
   return {
     member: row,
+    sessionId: row.session_id || '',
     circle: {
       id: row.circle_id,
       code: row.circle_code,
       name: row.circle_name,
       created_at: row.circle_created_at,
       rt_room: row.circle_rt_room ?? null,
+      rt_pending: Number(row.circle_rt_pending || 0),
+      rt_wave_at: row.circle_rt_wave_at ?? null,
     },
   }
+}
+
+// Record last seen at most once per hour per session, off the request path
+// where a batch already resolved auth. The guarded UPDATE writes nothing when
+// another request just touched the row.
+function touchSession(env: Env, ctx: ExecutionContext, ref: TokenRef, lastSeen: number | null | undefined): void {
+  const now = Date.now()
+  if (lastSeen && now - Number(lastSeen) < LAST_SEEN_STEP) return
+  ctx.waitUntil(
+    env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)')
+      .bind(now, ref.hash, now - LAST_SEEN_STEP)
+      .run()
+      .catch(() => undefined),
+  )
 }
 
 function resolveAuth(env: Env, ctx: ExecutionContext, ref: TokenRef, part: D1Result | undefined): Session | null {
@@ -784,13 +786,14 @@ function resolveAuth(env: Env, ctx: ExecutionContext, ref: TokenRef, part: D1Res
   if (!row) return null
   if (row.session_at < Date.now() - SESSION_TTL) {
     ctx.waitUntil(
-      env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?')
-        .bind(ref.hash)
-        .run()
-        .catch(() => undefined),
+      env.DB.batch([
+        env.DB.prepare('DELETE FROM subs WHERE session_id = ?').bind(row.session_id),
+        env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(ref.hash),
+      ]).catch(() => undefined),
     )
     return null
   }
+  touchSession(env, ctx, ref, row.session_last_seen)
   return toSession(row)
 }
 
@@ -834,7 +837,7 @@ async function startLimited(
   env: Env,
   ctx: ExecutionContext,
   limit: { prefix: string; max: number; windowMs: number },
-): Promise<{ ok: true; session: Session } | { ok: false; response: Response }> {
+): Promise<{ ok: true; session: Session; ref: TokenRef } | { ok: false; response: Response }> {
   const ref = await tokenRef(req)
   if (!ref) return { ok: false, response: fail('unauthorized', 401) }
   if (!sameOrigin(req, env)) return { ok: false, response: fail('origin_denied', 403) }
@@ -842,7 +845,8 @@ async function startLimited(
     env.DB.prepare(AUTH_SQL).bind(ref.hash),
     allowBySessionStmt(env, ref.hash, limit.prefix, limit.max, limit.windowMs),
   ])
-  return limitedOutcome(env, ctx, ref, parts, 1, limit.max)
+  const outcome = limitedOutcome(env, ctx, ref, parts, 1, limit.max)
+  return outcome.ok ? { ...outcome, ref } : outcome
 }
 
 async function auth(req: Request, env: Env): Promise<Session | null> {
@@ -851,10 +855,51 @@ async function auth(req: Request, env: Env): Promise<Session | null> {
   const row = await env.DB.prepare(AUTH_SQL).bind(ref.hash).first<AuthRow>()
   if (!row) return null
   if (row.session_at < Date.now() - SESSION_TTL) {
-    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(ref.hash).run()
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM subs WHERE session_id = ?').bind(row.session_id),
+      env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(ref.hash),
+    ])
     return null
   }
+  const now = Date.now()
+  if (!row.session_last_seen || now - Number(row.session_last_seen) >= LAST_SEEN_STEP) {
+    await env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)')
+      .bind(now, ref.hash, now - LAST_SEEN_STEP)
+      .run()
+  }
   return toSession(row)
+}
+
+type WaveStateRow = {
+  member_id: string
+  circle_id: string
+  rt_room?: string | null
+  rt_pending?: number | null
+  rt_wave_at?: number | null
+}
+
+function waveActive(circle: { rt_pending?: number | null; rt_wave_at?: number | null }, now = Date.now()): boolean {
+  return (
+    Number(circle.rt_pending || 0) > 0 &&
+    (circle.rt_wave_at == null || Number(circle.rt_wave_at) > now - REMOVAL_WAVE_TTL)
+  )
+}
+
+async function loadWaveState(env: Env, hash: string): Promise<WaveStateRow | null> {
+  return env.DB.prepare(
+    `SELECT m.id AS member_id, m.circle_id AS circle_id, c.rt_room AS rt_room, c.rt_pending AS rt_pending, c.rt_wave_at AS rt_wave_at
+     FROM sessions s JOIN members m ON m.id = s.member_id JOIN circles c ON c.id = m.circle_id
+     WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL`,
+  )
+    .bind(hash, Date.now() - SESSION_TTL)
+    .first<WaveStateRow>()
+}
+
+function applyWaveState(circle: CircleRow, row: WaveStateRow) {
+  circle.id = row.circle_id
+  circle.rt_room = row.rt_room ?? null
+  circle.rt_pending = Number(row.rt_pending || 0)
+  circle.rt_wave_at = row.rt_wave_at ?? null
 }
 
 function sessionCookie(req: Request, env: Env, token: string, maxAge: number): string {
@@ -932,16 +977,6 @@ function stripReactionsFromRows(rows: Array<{ id: string; seq: number; meta: str
   return stale
 }
 
-/** Drop one member's reactions from everyone else's messages in the circle. */
-async function stripMemberReactions(env: Env, circleId: string, memberId: string): Promise<StaleReaction[]> {
-  const rows = await env.DB.prepare(
-    'SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?',
-  )
-    .bind(circleId, memberId, `%${memberId}%`)
-    .all<{ id: string; seq: number; meta: string }>()
-  return stripReactionsFromRows(rows.results || [], memberId)
-}
-
 /* ------------------------------------------------------------------ */
 /* push fan-out                                                       */
 /* ------------------------------------------------------------------ */
@@ -966,10 +1001,12 @@ function pushCopy(msg: { kind: string; body: string | null; meta: Record<string,
 
 async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exceptMember: string, msg: any, author: string) {
   if (!env.VAPID_JWK) return
+  const cutoff = Date.now() - SESSION_TTL
   const rows = await env.DB.prepare(
-    'SELECT member_id, endpoint, data FROM subs WHERE circle_id = ? AND member_id != ?',
+    'SELECT s.member_id, s.endpoint, s.data FROM subs s LEFT JOIN sessions ses ON ses.id = s.session_id ' +
+      'WHERE s.circle_id = ? AND s.member_id != ? AND (s.session_id IS NULL OR (ses.id IS NOT NULL AND ses.created_at >= ?))',
   )
-    .bind(circleId, exceptMember)
+    .bind(circleId, exceptMember, cutoff)
     .all<{ member_id: string; endpoint: string; data: string }>()
   let subs = rows.results || []
   // Being asked or dared directly is not news to the other four people.
@@ -1065,6 +1102,43 @@ async function deleteMedia(env: Env, keys: Array<string | null | undefined>): Pr
   for (let i = 0; i < list.length; i += MEDIA_DELETE_CHUNK) {
     await env.FILES.delete(list.slice(i, i + MEDIA_DELETE_CHUNK))
   }
+}
+
+// Delete every object under a circle's media or thumbnail prefix, including
+// uploads that were never attached to a message. R2 has no delete-by-prefix:
+// list every page first, then delete in chunks.
+async function deleteMediaPrefix(env: Env, prefix: string): Promise<void> {
+  const keys: string[] = []
+  let cursor: string | undefined
+  for (;;) {
+    const listed = await env.FILES.list({ prefix, cursor, limit: 1000 })
+    for (const object of listed.objects || []) keys.push(object.key)
+    if (!listed.truncated || !listed.cursor) break
+    cursor = listed.cursor
+  }
+  for (let i = 0; i < keys.length; i += MEDIA_DELETE_CHUNK) {
+    await env.FILES.delete(keys.slice(i, i + MEDIA_DELETE_CHUNK))
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* export archive                                                     */
+/* ------------------------------------------------------------------ */
+
+const MEDIA_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/heic': 'heic',
+  'audio/webm': 'webm',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/aac': 'aac',
 }
 
 function publicConfig(env: Env) {
@@ -1193,6 +1267,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const memberId = `u_${hex(rand(9))}`
     const auth = await issueAuth()
     const now = Date.now()
+    const label = cleanDeviceLabel(body?.device)
+    const client = cleanClient(body?.client)
 
     await env.DB.batch([
       env.DB.prepare('INSERT INTO circles (id, code, name, created_at) VALUES (?, ?, ?, ?)').bind(
@@ -1201,7 +1277,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         circleName,
         now,
       ),
-      ...memberRows(env, { id: memberId, circleId, name, hue: HUES[0], now, auth }),
+      ...memberRows(env, { id: memberId, circleId, name, hue: HUES[0], now, auth, label, client }),
       env.DB.prepare(
         'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) VALUES (?, ?, 1, ?, ?, ?, ?)',
       ).bind(`s_${hex(rand(8))}`, circleId, memberId, 'system', `${name} started the orbit`, now),
@@ -1228,52 +1304,162 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
     const body = (await req.json().catch(() => null)) as any
     const name = cleanName(body?.name)
-    const code = normaliseCode(body?.code)
+    const rawInvite = typeof body?.invite === 'string' ? body.invite.trim() : ''
+    const usingInvite = rawInvite.length > 0
+    const code = usingInvite ? '' : normaliseCode(body?.code)
     if (!name) return fail('invalid_name')
-    if (code.length !== 7) return fail('invalid_code')
-
-    const circle = await env.DB.prepare('SELECT * FROM circles WHERE code = ?')
-      .bind(code)
-      .first<{ id: string; code: string; name: string; created_at: number; rt_room?: string | null }>()
-    if (!circle) return fail('invalid_code', 404)
+    if (usingInvite) {
+      if (rawInvite.length < 20 || rawInvite.length > 128) return fail('invalid_invite', 404)
+    } else if (code.length !== 7) {
+      return fail('invalid_code')
+    }
 
     const now = Date.now()
-    // Reserved seats count toward the six seats during their 30 days; after
-    // that the old row can go.
-    await env.DB.prepare('DELETE FROM members WHERE circle_id = ? AND removed_at IS NOT NULL AND removed_at <= ?')
-      .bind(circle.id, now - RESERVE_TTL)
-      .run()
-    const seatRows = await env.DB.prepare('SELECT id, name FROM members WHERE circle_id = ?')
-      .bind(circle.id)
-      .all<{ id: string; name: string }>()
-    const seated = seatRows.results || []
-    if (seated.length >= CAPACITY) return fail('circle_full', 409)
-    if (seated.some((m) => m.name.toLowerCase() === name.toLowerCase())) return fail('name_taken', 409)
+    const cutoff = now - RESERVE_TTL
+    let circle: { id: string; code: string; name: string; created_at: number } | null = null
+    let inviteHash = ''
+    let inviteOneTime = false
+    if (usingInvite) {
+      inviteHash = await sha256hex(`orbit-invite:${rawInvite}`)
+      const invite = await env.DB.prepare('SELECT * FROM invites WHERE token_hash = ?')
+        .bind(inviteHash)
+        .first<InviteRow>()
+      if (!invite || Number(invite.expires_at) <= now || (invite.one_time && invite.used_at)) {
+        return fail('invalid_invite', 404)
+      }
+      inviteOneTime = !!invite.one_time
+      circle = await env.DB.prepare('SELECT id, code, name, created_at FROM circles WHERE id = ?')
+        .bind(invite.circle_id)
+        .first<{ id: string; code: string; name: string; created_at: number }>()
+      if (!circle) return fail('invalid_invite', 404)
+    } else {
+      circle = await env.DB.prepare('SELECT id, code, name, created_at FROM circles WHERE code = ?')
+        .bind(code)
+        .first<{ id: string; code: string; name: string; created_at: number }>()
+      if (!circle) return fail('invalid_code', 404)
+    }
 
     const memberId = `u_${hex(rand(9))}`
     const auth = await issueAuth()
-    const hue = HUES[seated.length % HUES.length]
-
     const systemId = `s_${hex(rand(8))}`
-    await env.DB.batch([
-      ...memberRows(env, { id: memberId, circleId: circle.id, name, hue, now, auth }),
+    const circleId = circle.id
+    const label = cleanDeviceLabel(body?.device)
+    const client = cleanClient(body?.client)
+    // Expired seats go first in the same batch, so the guards below count only
+    // active members and still-valid reserved seats (reserved seats count
+    // toward the six seats during their 30 days).
+    const from = 'FROM members WHERE circle_id = ? AND (removed_at IS NULL OR removed_at > ?)'
+    const seatFree = `(SELECT COUNT(*) ${from}) < ?`
+    const nameFree =
+      'NOT EXISTS (SELECT 1 FROM members WHERE circle_id = ? AND lower(name) = lower(?) AND (removed_at IS NULL OR removed_at > ?))'
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare('DELETE FROM members WHERE circle_id = ? AND removed_at IS NOT NULL AND removed_at <= ?').bind(circleId, cutoff),
+    ]
+    // One guarded D1 batch owns the whole join: the one-time claim, the seat
+    // and name checks, the member row, its session and the system line commit
+    // together. A refused or racing join cannot burn a link or take a seventh
+    // seat. The claim carries the same seat/name guards, so a full circle or
+    // taken name leaves a one-time link unused for a later attempt.
+    if (usingInvite && inviteOneTime) {
+      statements.push(
+        env.DB.prepare(
+          `UPDATE invites SET used_at = ?, used_by = ?
+           WHERE token_hash = ? AND one_time = 1 AND used_at IS NULL AND expires_at > ?
+             AND ${seatFree} AND ${nameFree}`,
+        ).bind(now, memberId, inviteHash, now, circleId, cutoff, CAPACITY, circleId, name, cutoff),
+      )
+    }
+    const memberAt = statements.length
+    const memberGuard = usingInvite
+      ? inviteOneTime
+        ? 'AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ? AND used_at = ? AND used_by = ? AND expires_at > ?)'
+        : 'AND EXISTS (SELECT 1 FROM invites WHERE token_hash = ? AND one_time = 0 AND expires_at > ?)'
+      : ''
+    statements.push(
       env.DB.prepare(
-        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ?',
-      ).bind(systemId, circle.id, memberId, 'system', `${name} joined the orbit`, now, circle.id),
-    ])
+        `INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq, recovery_hash)
+         SELECT ?, ?, ?,
+           CASE (SELECT COUNT(*) ${from})
+             WHEN 0 THEN ${HUES[0]} WHEN 1 THEN ${HUES[1]} WHEN 2 THEN ${HUES[2]}
+             WHEN 3 THEN ${HUES[3]} WHEN 4 THEN ${HUES[4]} ELSE ${HUES[5]} END,
+           ?, ?, 0, ?
+         WHERE EXISTS (SELECT 1 FROM circles WHERE id = ?) AND ${seatFree} AND ${nameFree} ${memberGuard}`,
+      ).bind(
+        memberId,
+        circleId,
+        name,
+        circleId,
+        cutoff,
+        auth.anchor,
+        now,
+        auth.keyHash,
+        circleId,
+        circleId,
+        cutoff,
+        CAPACITY,
+        circleId,
+        name,
+        cutoff,
+        ...(usingInvite ? (inviteOneTime ? [inviteHash, now, memberId, now] : [inviteHash, now]) : []),
+      ),
+    )
+    const msgAt = statements.length
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at)
+         SELECT ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE circle_id = ?), ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM members WHERE id = ?) RETURNING *`,
+      ).bind(systemId, circleId, circleId, memberId, 'system', `${name} joined the orbit`, now, memberId),
+    )
+    statements.push(
+      sessionInsert(env, { tokenHash: auth.tokenHash, memberId, now, label, client }, {
+        sql: 'EXISTS (SELECT 1 FROM members WHERE id = ?)',
+        params: [memberId],
+      }),
+    )
+    const activeAt = statements.length
+    statements.push(
+      env.DB.prepare('SELECT * FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC').bind(circleId),
+    )
+    const reservedAt = statements.length
+    statements.push(env.DB.prepare(RESERVED_SQL).bind(circleId, cutoff))
 
-    const fresh = await loadMembers(env, circle.id)
-    const member = fresh.find((m) => m.id === memberId)!
-    // Publish the real row so every join has its own id and sequence; a shared
-    // placeholder id would make each new join overwrite the previous one.
-    const joined = await env.DB.prepare('SELECT * FROM messages WHERE id = ?')
-      .bind(systemId)
-      .first<MessageRow>()
+    const parts = await env.DB.batch(statements)
+    if ((parts[memberAt].meta?.changes || 0) !== 1) {
+      // Explain why nothing was written without letting a bad invite probe
+      // whether a circle code exists. A link still unused after a refusal was
+      // blocked by a full circle or a taken name, not by the link itself.
+      if (usingInvite) {
+        const freshInvite = await env.DB.prepare('SELECT * FROM invites WHERE token_hash = ?')
+          .bind(inviteHash)
+          .first<InviteRow>()
+        if (!freshInvite || Number(freshInvite.expires_at) <= now) return fail('invalid_invite', 404)
+        if (inviteOneTime && freshInvite.used_at != null && freshInvite.used_by !== memberId) {
+          return fail('invalid_invite', 404)
+        }
+      }
+      const freshCircle = await env.DB.prepare('SELECT id FROM circles WHERE id = ?').bind(circleId).first()
+      if (!freshCircle) return fail(usingInvite ? 'invalid_invite' : 'invalid_code', 404)
+      const seated = await env.DB.prepare(`SELECT COUNT(*) AS n ${from}`).bind(circleId, cutoff).first<{ n: number }>()
+      if (Number(seated?.n || 0) >= CAPACITY) return fail('circle_full', 409)
+      const taken = await env.DB.prepare(
+        'SELECT 1 AS ok FROM members WHERE circle_id = ? AND lower(name) = lower(?) AND (removed_at IS NULL OR removed_at > ?) LIMIT 1',
+      )
+        .bind(circleId, name, cutoff)
+        .first()
+      if (taken) return fail('name_taken', 409)
+      if (usingInvite) return fail('invalid_invite', 404)
+      throw new Error('join insert returned no row')
+    }
+    const active = resultRows<MemberRow>(parts[activeAt])
+    const member = active.find((m) => m.id === memberId)
+    if (!member) throw new Error('join member missing after insert')
+    const joined = resultRows<MessageRow>(parts[msgAt])[0] || null
     const joinEvents: Array<{ event: string; data: unknown }> = [
       { event: 'member', data: { action: 'join', member: memberEvent(member) } },
     ]
     if (joined) joinEvents.push({ event: 'msg', data: { message: await messageOut(env, origin, joined) } })
-    publishAll(env, ctx, circle.id, joinEvents)
+    publishAll(env, ctx, circleId, joinEvents)
 
     return withCookie(
       json({
@@ -1281,8 +1467,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         signInKey: auth.signInKey,
         me: selfOut(member),
         circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
-        members: withPlaces(member, fresh),
-        reserved: await loadReserved(env, circle.id),
+        members: withPlaces(member, active),
+        reserved: reservedOut(resultRows<ReservedRow>(parts[reservedAt])),
       }),
       sessionCookie(req, env, auth.token, 31536000),
     )
@@ -1305,9 +1491,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
     const token = b64u(rand(32))
     const now = Date.now()
-    await env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)')
-      .bind(await sha256hex(token), found.id, now)
-      .run()
+    await sessionInsert(env, {
+      tokenHash: await sha256hex(token),
+      memberId: found.id,
+      now,
+      label: cleanDeviceLabel(body?.device),
+      client: cleanClient(body?.client),
+    }).run()
     const everyone = await loadMembers(env, joinedCircle.id)
 
     return withCookie(
@@ -1331,44 +1521,53 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const body = (await req.json().catch(() => null)) as any
     const raw = typeof body?.token === 'string' ? body.token.trim() : ''
     if (raw.length < 20 || raw.length > 128) return fail('invalid_rejoin', 404)
-    const found = await env.DB.prepare('SELECT * FROM members WHERE rejoin_hash = ?')
-      .bind(await sha256hex(`orbit-rejoin:${raw}`))
-      .first<MemberRow>()
+    const rejoinHash = await sha256hex(`orbit-rejoin:${raw}`)
     const now = Date.now()
-    if (!found || !found.removed_at || found.removed_at <= now - RESERVE_TTL) {
-      if (found && found.removed_at && found.removed_at <= now - RESERVE_TTL) {
-        await env.DB.prepare('DELETE FROM members WHERE id = ? AND removed_at IS NOT NULL AND removed_at <= ?')
-          .bind(found.id, now - RESERVE_TTL)
-          .run()
-      }
-      return fail('invalid_rejoin', 404)
-    }
-    const joinedCircle = await loadCircle(env, found.circle_id)
-    if (!joinedCircle) return fail('invalid_rejoin', 404)
-    // Consume the link before any other write: exactly one request can win.
-    const claim = await env.DB.prepare(
-      'UPDATE members SET rejoin_hash = NULL WHERE id = ? AND rejoin_hash = ? AND removed_at IS NOT NULL AND removed_at > ?',
-    )
-      .bind(found.id, await sha256hex(`orbit-rejoin:${raw}`), now - RESERVE_TTL)
-      .run()
-    if ((claim.meta?.changes || 0) !== 1) return fail('invalid_rejoin', 404)
+    const cutoff = now - RESERVE_TTL
+    // Lookup, expired-seat cleanup and the one-time link claim share one D1
+    // batch. The UPDATE guard keeps an expired or missing circle from consuming
+    // a link that must still fail, and exactly one racing request can win.
+    const first = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM members WHERE rejoin_hash = ?').bind(rejoinHash),
+      env.DB.prepare('SELECT c.* FROM circles c JOIN members m ON m.circle_id = c.id WHERE m.rejoin_hash = ?').bind(rejoinHash),
+      env.DB.prepare('DELETE FROM members WHERE rejoin_hash = ? AND removed_at IS NOT NULL AND removed_at <= ?').bind(rejoinHash, cutoff),
+      env.DB.prepare(
+        `UPDATE members SET rejoin_hash = NULL
+         WHERE rejoin_hash = ? AND removed_at IS NOT NULL AND removed_at > ?
+           AND EXISTS (SELECT 1 FROM circles c WHERE c.id = members.circle_id)`,
+      ).bind(rejoinHash, cutoff),
+    ])
+    const found = resultRows<MemberRow>(first[0])[0]
+    const joinedCircle = resultRows<{
+      id: string
+      code: string
+      name: string
+      created_at: number
+      rt_room?: string | null
+    }>(first[1])[0]
+    if (!found || !found.removed_at || found.removed_at <= cutoff || !joinedCircle) return fail('invalid_rejoin', 404)
+    if ((first[3].meta?.changes || 0) !== 1) return fail('invalid_rejoin', 404)
     const fresh = await issueAuth()
     const systemId = `s_${hex(rand(8))}`
-    await env.DB.batch([
+    const label = cleanDeviceLabel(body?.device)
+    const client = cleanClient(body?.client)
+    // Restore the seat, add the session and write the system line in one
+    // batch, then read the active list and reserved seats from its last two
+    // statements. The RETURNING row removes the extra system-message SELECT.
+    const write = await env.DB.batch([
       env.DB.prepare(
         'UPDATE members SET removed_at = NULL, removed_by = NULL, rejoin_hash = NULL, recovery_hash = ?, token_hash = ? WHERE id = ? AND removed_at IS NOT NULL',
       ).bind(fresh.keyHash, fresh.anchor, found.id),
-      env.DB.prepare('INSERT INTO sessions (token_hash, member_id, created_at) VALUES (?, ?, ?)').bind(
-        fresh.tokenHash,
-        found.id,
-        now,
-      ),
+      sessionInsert(env, { tokenHash: fresh.tokenHash, memberId: found.id, now, label, client }),
       env.DB.prepare(
-        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ?',
+        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ? RETURNING *',
       ).bind(systemId, joinedCircle.id, found.id, 'system', `${found.name} is back in the orbit`, now, joinedCircle.id),
+      env.DB.prepare('SELECT * FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC').bind(joinedCircle.id),
+      env.DB.prepare(RESERVED_SQL).bind(joinedCircle.id, cutoff),
     ])
-    const updated = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(found.id).first<MemberRow>()
-    if (!updated || updated.removed_at) {
+    const active = resultRows<MemberRow>(write[3])
+    const updated = active.find((m) => m.id === found.id) || null
+    if ((write[0].meta?.changes || 0) !== 1 || !updated) {
       // A release or circle delete raced the claim: undo the session and line.
       await env.DB.batch([
         env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(fresh.tokenHash),
@@ -1376,8 +1575,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ])
       return fail('invalid_rejoin', 404)
     }
-    const active = await loadMembers(env, joinedCircle.id)
-    const joined = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(systemId).first<MessageRow>()
+    const joined = resultRows<MessageRow>(write[2])[0] || null
     const joinEvents: Array<{ event: string; data: unknown }> = [
       { event: 'member', data: { action: 'join', member: memberEvent(updated) } },
     ]
@@ -1395,7 +1593,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           createdAt: joinedCircle.created_at,
         },
         members: withPlaces(updated, active),
-        reserved: await loadReserved(env, joinedCircle.id),
+        reserved: reservedOut(resultRows<ReservedRow>(write[4])),
       }),
       sessionCookie(req, env, fresh.token, 31536000),
     )
@@ -1950,20 +2148,44 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (path === '/api/rt/ticket' && method === 'POST') {
     const started = await startLimited(req, env, ctx, { prefix: 'rt:', max: 40, windowMs: 60_000 })
     if (!started.ok) return started.response
-    const { member, circle } = started.session
+    const { session, ref } = started
+    const deadline = Date.now() + 5000
     try {
-      const body = JSON.stringify({
-        room: roomFor(circle),
-        userId: member.id,
-        origin,
-        publish: true,
-        presence: true,
-        ttlSeconds: 300,
-      })
-      const res = await hubPost(env, 'ticket', body)
-      if (!res.ok) return fail('realtime_unavailable', 503)
-      const ticket = (await res.json()) as { websocketUrl: string; expiresAt: number }
-      return json(ticket)
+      for (;;) {
+        const now = Date.now()
+        if (now > deadline) return fail('realtime_unavailable', 503)
+        if (waveActive(session.circle, now)) {
+          await new Promise((resolve) => setTimeout(resolve, 40))
+          const fresh = await loadWaveState(env, ref.hash)
+          if (!fresh) return fail('unauthorized', 401)
+          applyWaveState(session.circle, fresh)
+          continue
+        }
+        const ticketRoom = session.circle.rt_room ?? null
+        const body = JSON.stringify({
+          room: roomFor(session.circle),
+          userId: session.member.id,
+          origin,
+          publish: true,
+          presence: true,
+          ttlSeconds: 300,
+        })
+        const res = await hubTicket(env, body, deadline)
+        if (!res.ok) return fail('realtime_unavailable', 503)
+        const ticket = (await res.json()) as { websocketUrl: string; expiresAt: number }
+        // A removal can start while the hub mints the ticket. Never return a
+        // ticket for a room that a removal wave is rotating away from; discard
+        // it and retry against the stable room.
+        const check = await env.DB.prepare('SELECT rt_room, rt_pending, rt_wave_at FROM circles WHERE id = ?')
+          .bind(session.circle.id)
+          .first<{ rt_room?: string | null; rt_pending?: number | null; rt_wave_at?: number | null }>()
+        if (check && !waveActive(check) && (check.rt_room ?? null) === ticketRoom) {
+          return json(ticket)
+        }
+        const fresh = await loadWaveState(env, ref.hash)
+        if (!fresh) return fail('unauthorized', 401)
+        applyWaveState(session.circle, fresh)
+      }
     } catch {
       return fail('realtime_unavailable', 503)
     }
@@ -2039,11 +2261,25 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const staleReactions = last
       ? []
       : stripReactionsFromRows(resultRows<{ id: string; seq: number; meta: string }>(parts[4]), member.id)
+    // Member-keyed rate-limit rows go with the member (and with every member
+    // when the whole circle is erased).
+    const attemptIds = last
+      ? (await env.DB.prepare('SELECT id FROM members WHERE circle_id = ?').bind(circle.id).all<{ id: string }>()).results?.map(
+          (row) => row.id,
+        ) || []
+      : [member.id]
     const statements = [
       last
         ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)
         : env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
       env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
+      ...(attemptIds.length
+        ? [
+            env.DB.prepare(
+              `DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (${attemptIds.map(() => '?').join(', ')})`,
+            ).bind(...attemptIds),
+          ]
+        : []),
       last
         ? env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id)
         : env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(member.id),
@@ -2060,7 +2296,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         : env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
       ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
       ...(last
-        ? [env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id)]
+        ? [
+            env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),
+            env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id),
+          ]
         : [
             // Two members leaving at the same moment can both see a count above
             // one. The sweep runs in the same batch after this member row is
@@ -2072,7 +2311,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     ]
     // Remove media before the rows: a failed R2 delete leaves the member in
     // place so the leave request can be retried. Missing keys are a no-op.
-    await deleteMedia(env, mediaKeys)
+    // The last member takes every object under the circle's prefixes with it,
+    // including uploads that were never attached to a message.
+    if (last) {
+      await deleteMediaPrefix(env, `m/${circle.id}/`)
+      await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
+    } else {
+      await deleteMedia(env, mediaKeys)
+    }
     const results = await env.DB.batch(statements)
     let circleGone = last
     if (!last) {
@@ -2086,7 +2332,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           .bind(circle.id)
           .all<{ media_key: string }>()
         await deleteMedia(env, (leftovers.results || []).map((r) => r.media_key))
+        await deleteMediaPrefix(env, `m/${circle.id}/`)
+        await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
         await env.DB.batch([
+          env.DB.prepare(
+            "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
+          ).bind(circle.id),
+          env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),
           env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id),
@@ -2116,6 +2368,232 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   const mutate = method !== 'GET' && method !== 'HEAD'
   if (mutate && !sameOrigin(req, env)) return fail('origin_denied', 403)
 
+  // Device sessions (M4). Every route acts on the signed-in member's own
+  // sessions only. A session id is not a credential and grants no access;
+  // unknown and other-member ids both return 404.
+  if (path === '/api/sessions' && method === 'GET') {
+    const rows = await env.DB.prepare('SELECT id, label, client, created_at, last_seen_at FROM sessions WHERE member_id = ?')
+      .bind(member.id)
+      .all<DeviceSessionRow>()
+    const sessions = (rows.results || []).map((row) => sessionOut(row, session.sessionId))
+    sessions.sort(bySessionOrder)
+    return json({ sessions })
+  }
+
+  if (path === '/api/sessions/signout-others') {
+    if (method !== 'POST') return fail('method_not_allowed', 405)
+    if (!(await allow(env, `session-end-others:${member.id}`, 10, 3600_000))) return fail('rate_limited', 429)
+    const tokenHash = await sha256hex(requestToken(req))
+    const anchor = await sha256hex(b64u(rand(32)))
+    // Subs of the ended sessions go first: once the session rows are gone
+    // there is no way to tell which subscriptions they owned. The current
+    // session, its subs and the sign-in key hash stay untouched.
+    const parts = await env.DB.batch([
+      env.DB.prepare(
+        'DELETE FROM subs WHERE member_id = ? AND session_id IN (SELECT id FROM sessions WHERE member_id = ? AND token_hash != ?)',
+      ).bind(member.id, member.id, tokenHash),
+      env.DB.prepare(
+        'UPDATE members SET token_hash = ? WHERE id = ? AND token_hash IN (SELECT token_hash FROM sessions WHERE member_id = ? AND token_hash != ?)',
+      ).bind(anchor, member.id, member.id, tokenHash),
+      env.DB.prepare('DELETE FROM sessions WHERE member_id = ? AND token_hash != ?').bind(member.id, tokenHash),
+    ])
+    return json({ ok: true, signedOut: Number(parts[2]?.meta?.changes || 0) })
+  }
+
+  const sessionPathId = path.startsWith('/api/sessions/') ? path.slice('/api/sessions/'.length) : ''
+  if (sessionPathId && !sessionPathId.includes('/')) {
+    if (method !== 'PATCH' && method !== 'DELETE') return fail('method_not_allowed', 405)
+    const limitKey = method === 'PATCH' ? 'session-rename' : 'session-end'
+    // The limit is spent before validation or any write, so a denied call
+    // changes no session, subscription or sign-in key.
+    if (!(await allow(env, `${limitKey}:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    const body = method === 'PATCH' ? ((await req.json().catch(() => null)) as any) : null
+    const label = method === 'PATCH' ? validSessionLabel(body?.label) : null
+    if (method === 'PATCH' && label === null) return fail('invalid_label')
+    if (!SESSION_ID_RE.test(sessionPathId)) return fail('not_found', 404)
+    const target = await env.DB.prepare(
+      'SELECT id, token_hash, label, client, created_at, last_seen_at FROM sessions WHERE id = ? AND member_id = ?',
+    )
+      .bind(sessionPathId, member.id)
+      .first<DeviceSessionRow & { token_hash: string }>()
+    if (!target) return fail('not_found', 404)
+    if (method === 'PATCH') {
+      await env.DB.prepare('UPDATE sessions SET label = ? WHERE id = ? AND member_id = ?')
+        .bind(label, sessionPathId, member.id)
+        .run()
+      return json({ ok: true, session: sessionOut({ ...target, label }, session.sessionId) })
+    }
+    // DELETE: remove the session and its push subscriptions; rotate the
+    // legacy anchor if it still holds this session's token, as sign-out does.
+    const res = json({ ok: true })
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM subs WHERE member_id = ? AND session_id = ?').bind(member.id, sessionPathId),
+      env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND token_hash = ?').bind(
+        await sha256hex(b64u(rand(32))),
+        member.id,
+        target.token_hash,
+      ),
+      env.DB.prepare('DELETE FROM sessions WHERE id = ? AND member_id = ?').bind(sessionPathId, member.id),
+    ])
+    return target.id === session.sessionId ? withCookie(res, sessionCookie(req, env, '', 0)) : res
+  }
+
+  // Export everything this member can see as a plain zip: JSON plus the
+  // original media files, not only signed links that expire.
+  if (path === '/api/export' && method === 'GET') {
+    if (!(await allow(env, `export:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    const now = Date.now()
+    const parts = await env.DB.batch([
+      env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? AND deleted = 0 ORDER BY seq ASC').bind(circle.id),
+      env.DB.prepare('SELECT * FROM moments WHERE circle_id = ? ORDER BY created_at ASC').bind(circle.id),
+      env.DB.prepare('SELECT id, name, hue, created_at, removed_at FROM members WHERE circle_id = ? ORDER BY created_at ASC').bind(
+        circle.id,
+      ),
+      env.DB.prepare('SELECT id, label, client, created_at, last_seen_at FROM sessions WHERE member_id = ?').bind(member.id),
+    ])
+    const rows = resultRows<MessageRow>(parts[0])
+    const momentRows = resultRows<any>(parts[1])
+    const memberRows = resultRows<{ id: string; name: string; hue: number; created_at: number; removed_at: number | null }>(
+      parts[2],
+    )
+    const sessionRows = resultRows<DeviceSessionRow>(parts[3])
+      .map((row) => sessionOut(row, session.sessionId))
+      .sort(bySessionOrder)
+    // head() gives each media object's content type without downloading it, so
+    // the file gets a real extension and the zip can stream the bytes in one
+    // pass when it reaches that entry.
+    const mediaFiles = new Map<string, { file: string; type: string; key: string }>()
+    await Promise.all(
+      rows
+        .filter((row) => row.media_key)
+        .map(async (row) => {
+          const key = row.media_key as string
+          try {
+            const object = await env.FILES.head(key)
+            if (!object) return
+            const type = (object.httpMetadata?.contentType || 'application/octet-stream').toLowerCase()
+            const ext = MEDIA_EXT[type] || 'bin'
+            mediaFiles.set(row.id, {
+              file: `media/${String(row.seq).padStart(5, '0')}-${row.id}.${ext}`,
+              type,
+              key,
+            })
+          } catch {
+            /* a missing object is simply left out of the archive */
+          }
+        }),
+    )
+    const exportedMessages = rows.map((row) => {
+      let meta: Record<string, unknown> = {}
+      try {
+        meta = row.meta ? JSON.parse(row.meta) : {}
+      } catch {
+        meta = {}
+      }
+      const media = mediaFiles.get(row.id)
+      return {
+        id: row.id,
+        seq: row.seq,
+        memberId: row.member_id,
+        kind: row.kind,
+        body: row.body,
+        meta,
+        createdAt: row.created_at,
+        editedAt: row.edited_at,
+        pinned: !!row.pinned,
+        media: media ? { file: media.file, contentType: media.type } : null,
+      }
+    })
+    const archive = {
+      exportedAt: new Date(now).toISOString(),
+      version: __APP_VERSION__,
+      build: __BUILD_HASH__,
+      profile: {
+        id: member.id,
+        name: member.name,
+        hue: member.hue,
+        joinedAt: member.created_at,
+        phone: member.phone || null,
+        note: member.note || null,
+        state: member.state || null,
+        hasKey: !!member.recovery_hash,
+      },
+      circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+      members: memberRows.map((m) => ({
+        id: m.id,
+        name: m.name,
+        hue: m.hue,
+        joinedAt: m.created_at,
+        removedAt: m.removed_at ?? null,
+      })),
+      moments: momentRows.map((m) => ({
+        id: m.id,
+        title: m.title,
+        at: m.at ?? null,
+        kind: m.kind,
+        createdBy: m.created_by,
+        createdAt: m.created_at,
+        done: !!m.done,
+      })),
+      sessions: sessionRows,
+      messages: exportedMessages,
+    }
+    const readme = [
+      'Orbit export',
+      '',
+      'export.json holds your profile, the circle, its members, moments and messages.',
+      'media/ holds the original photos and voice notes attached to those messages.',
+      'Keep this zip private: anyone with it can read your circle history.',
+      '',
+    ].join('\n')
+    const today = new Date(now).toISOString().slice(0, 10)
+    const safe = circle.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'circle'
+    const entries: ZipEntry[] = [
+      { name: 'README.txt', open: async () => enc.encode(readme) },
+      { name: 'export.json', open: async () => enc.encode(JSON.stringify(archive, null, 2)) },
+      ...[...mediaFiles.values()].map((media) => ({
+        name: media.file,
+        // Stream the original straight into the zip; the writer computes the
+        // CRC as bytes pass and never holds a whole file in memory.
+        open: async () => {
+          try {
+            const object = await env.FILES.get(media.key)
+            return object ? object.body : null
+          } catch {
+            return null
+          }
+        },
+      })),
+    ]
+    return zipResponse(`orbit-${safe}-${today}.zip`, entries)
+  }
+
+  // The last active member can erase the circle in one step after a confirm.
+  if (path === '/api/circle' && method === 'DELETE') {
+    if (!(await allow(env, `deletecircle:${member.id}`, 3, 3600_000))) return fail('rate_limited', 429)
+    const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ? AND removed_at IS NULL')
+      .bind(circle.id)
+      .first<{ n: number }>()
+    if (Number(active?.n || 0) > 1) return fail('not_last_member', 409)
+    // Erase every object under the circle's prefixes: originals, thumbnails
+    // and uploads that were never attached to a message.
+    await deleteMediaPrefix(env, `m/${circle.id}/`)
+    await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
+    await env.DB.batch([
+      env.DB.prepare(
+        "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
+      ).bind(circle.id),
+      env.DB.prepare('DELETE FROM sessions WHERE member_id IN (SELECT id FROM members WHERE circle_id = ?)').bind(circle.id),
+      env.DB.prepare('DELETE FROM subs WHERE circle_id = ?').bind(circle.id),
+      env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),
+      env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id),
+      env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id),
+      env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id),
+      env.DB.prepare('DELETE FROM circles WHERE id = ?').bind(circle.id),
+    ])
+    return json({ ok: true })
+  }
+
   // The installed mini can lose localStorage while Safari's cookie jar survives
   // Add to Home Screen. Keep this cookie HttpOnly; the API accepts either the
   // bearer token (full app) or this copied cookie (home-screen surface).
@@ -2132,9 +2610,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       return withCookie(json({ ok: true }), sessionCookie(req, env, token, 31536000))
     }
     if (method === 'DELETE') {
+      if (!(await allow(env, `signout:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
       // Signing out now revokes the token on the server, not only in this tab.
       const tokenHash = await sha256hex(requestToken(req))
       await env.DB.batch([
+        env.DB.prepare(
+          'DELETE FROM subs WHERE member_id = ? AND session_id IN (SELECT id FROM sessions WHERE token_hash = ?)',
+        ).bind(member.id, tokenHash),
         env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash),
         env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND token_hash = ?').bind(
           await sha256hex(b64u(rand(32))),
@@ -2158,6 +2640,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const signInKey = newSignInKey()
     const tokenHash = await sha256hex(requestToken(req))
     await env.DB.batch([
+      env.DB.prepare(
+        'DELETE FROM subs WHERE member_id = ? AND session_id IN (SELECT id FROM sessions WHERE member_id = ? AND token_hash != ?)',
+      ).bind(member.id, member.id, tokenHash),
       env.DB.prepare('UPDATE members SET recovery_hash = ?, token_hash = ? WHERE id = ?').bind(
         await signInKeyHash(signInKey),
         await sha256hex(b64u(rand(32))),
@@ -2180,96 +2665,224 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     return json({ code })
   }
 
+  // Invite links: one-time or reusable for 24 hours. Tokens are stored hashed
+  // and only work while the circle has a free seat.
+  if (path === '/api/invites' && method === 'POST') {
+    if (!(await allow(env, `invitelink:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const body = (await req.json().catch(() => null)) as any
+    const oneTime = body?.mode !== 'day'
+    const now = Date.now()
+    const seats = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM members WHERE circle_id = ? AND (removed_at IS NULL OR removed_at > ?)',
+    )
+      .bind(circle.id, now - RESERVE_TTL)
+      .first<{ n: number }>()
+    if (Number(seats?.n || 0) >= CAPACITY) return fail('circle_full', 409)
+    const token = b64u(rand(24))
+    const expiresAt = now + INVITE_TTL
+    const tokenHash = await sha256hex(`orbit-invite:${token}`)
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM invites WHERE circle_id = ? AND expires_at <= ?').bind(circle.id, now),
+      env.DB.prepare(
+        'INSERT INTO invites (token_hash, circle_id, created_by, created_at, expires_at, one_time) VALUES (?, ?, ?, ?, ?, ?)',
+      ).bind(tokenHash, circle.id, member.id, now, expiresAt, oneTime ? 1 : 0),
+    ])
+    return json({ token, path: `/?invite=${encodeURIComponent(token)}`, expiresAt, mode: oneTime ? 'once' : 'day' })
+  }
+
   const memberAction = path.match(/^\/api\/members\/([A-Za-z0-9_]+)\/(remove|rejoin-link|release)$/)
   if (memberAction && method === 'POST') {
     const targetId = memberAction[1]
     const action = memberAction[2]
-    const target = await env.DB.prepare('SELECT * FROM members WHERE id = ? AND circle_id = ?')
-      .bind(targetId, circle.id)
-      .first<MemberRow>()
-    if (!target) return fail('not_found', 404)
+    let target: MemberRow | null = null
+    let allowRow: { n: number } | null = null
+    if (action === 'remove') {
+      const ref = await tokenRef(req)
+      if (!ref) return fail('unauthorized', 401)
+      // Target lookup and the rate attempt share one D1 batch. The attempt is
+      // guarded by the target existing in the actor's circle so a missing
+      // target does not spend quota; a removed target still reports 404 after
+      // the limit check, as before.
+      const pre = await env.DB.batch([
+        env.DB.prepare('SELECT * FROM members WHERE id = ? AND circle_id = ?').bind(targetId, circle.id),
+        allowBySessionStmt(env, ref.hash, 'remove:', 10, 3600_000, Date.now(), {
+          sql: 'EXISTS (SELECT 1 FROM members t WHERE t.id = ? AND t.circle_id = m.circle_id)',
+          value: targetId,
+        }),
+      ])
+      target = resultRows<MemberRow>(pre[0])[0] || null
+      if (!target) return fail('not_found', 404)
+      allowRow = resultRows<{ n: number }>(pre[1])[0] || null
+    } else {
+      target =
+        (await env.DB.prepare('SELECT * FROM members WHERE id = ? AND circle_id = ?')
+          .bind(targetId, circle.id)
+          .first<MemberRow>()) || null
+      if (!target) return fail('not_found', 404)
+    }
 
     if (action === 'remove') {
-      if (!(await allow(env, `remove:${member.id}`, 10, 3600_000))) return fail('rate_limited', 429)
+      if (!allowRow || allowRow.n > 10) return fail('rate_limited', 429)
       if (target.id === member.id) return fail('cannot_remove_self')
       if (target.removed_at) return fail('not_found', 404)
       const body = (await req.json().catch(() => null)) as any
       const deleteContent = body?.deleteContent === true
       const now = Date.now()
-      // Remove media before the rows so a failed R2 delete can be retried.
-      const mediaRows = deleteContent
-        ? await env.DB.prepare(
-            'SELECT media_key FROM messages WHERE circle_id = ? AND member_id = ? AND media_key IS NOT NULL',
-          )
-            .bind(circle.id, target.id)
-            .all<{ media_key: string }>()
-        : { results: [] as Array<{ media_key: string }> }
-      const staleReactions = await stripMemberReactions(env, circle.id, target.id)
-      const systemId = `s_${hex(rand(8))}`
-      const systemBody = deleteContent
-        ? `${target.name} was removed and their messages were deleted`
-        : `${target.name} was removed from the orbit`
-      // Media goes first so a failed R2 delete leaves the member removable again.
-      await deleteMedia(env, (mediaRows.results || []).map((r) => r.media_key))
-      // Claim the row atomically: two removers cannot both win.
-      const claim = await env.DB.prepare(
-        `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL,
-           token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL,
-           place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
-         WHERE id = ? AND circle_id = ? AND removed_at IS NULL`,
+      // Join the circle's removal wave before touching R2 or rows. While a wave
+      // is in flight, new realtime tickets wait for its final room. The first
+      // removal records the room clients occupy in rt_base and starts
+      // rt_wave_at; its batch rotates rt_room once, and later removals in the
+      // same wave share that room instead of writing an intermediate one. A
+      // request that lands inside WAVE_JOIN_WINDOW after the last one released
+      // also joins that wave instead of rotating again. A stale wave past
+      // REMOVAL_WAVE_TTL is replaced so a dead request cannot block tickets
+      // forever.
+      const waveCutoff = now - REMOVAL_WAVE_TTL
+      const joinCutoff = now - WAVE_JOIN_WINDOW
+      const liveWave = '(rt_pending > 0 AND (rt_wave_at IS NULL OR rt_wave_at > ?))'
+      const joinWave = '(rt_wave_at IS NOT NULL AND rt_wave_at > ? AND rt_base IS NOT NULL)'
+      const registered = await env.DB.prepare(
+        `UPDATE circles
+         SET rt_pending = CASE
+               WHEN ${liveWave} THEN rt_pending + 1
+               ELSE 1 END,
+             rt_base = CASE
+               WHEN ${liveWave} OR ${joinWave} THEN rt_base
+               ELSE rt_room END,
+             rt_wave_at = CASE
+               WHEN ${liveWave} OR ${joinWave} THEN rt_wave_at
+               ELSE ? END
+         WHERE id = ?
+         RETURNING rt_room, rt_base, rt_pending, rt_wave_at`,
       )
-        .bind(now, member.id, await sha256hex(b64u(rand(32))), target.id, circle.id)
-        .run()
-      if ((claim.meta?.changes || 0) !== 1) return fail('not_found', 404)
-      const oldRoom = roomFor(circle)
-      const nextRoom = hex(rand(12))
-      const statements = [
-        // Every removal moves the remaining members to a fresh room. The
-        // removed socket and any unused ticket stay in the old room and get
-        // no future broadcasts, without waiting for the ticket to expire.
-        env.DB.prepare('UPDATE circles SET rt_room = ? WHERE id = ?').bind(nextRoom, circle.id),
-        env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(target.id),
-        env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(target.id),
-        // An ask aimed at a removed member would wait forever, so it always goes.
-        env.DB.prepare("DELETE FROM messages WHERE circle_id = ? AND kind = 'ask' AND meta LIKE ?").bind(
-          circle.id,
-          `%"to":"${target.id}"%`,
-        ),
-        ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
-        env.DB.prepare(
-          'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ?',
-        ).bind(systemId, circle.id, member.id, 'system', systemBody, now, circle.id),
-      ]
-      if (deleteContent) {
-        statements.push(
-          env.DB.prepare('DELETE FROM messages WHERE circle_id = ? AND member_id = ?').bind(circle.id, target.id),
-          env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, target.id),
+        .bind(waveCutoff, waveCutoff, joinCutoff, waveCutoff, joinCutoff, now, circle.id)
+        .first<{ rt_room?: string | null; rt_base?: string | null; rt_pending?: number; rt_wave_at?: number | null }>()
+      if (!registered) return fail('not_found', 404)
+      const oldRoomRaw = registered.rt_base ?? null
+      const roomAtRegister = registered.rt_room ?? null
+      const waveAt = registered.rt_wave_at ?? null
+      const oldRoom = roomFor({ id: circle.id, rt_room: oldRoomRaw })
+      try {
+        // Let requests that arrived together join this wave before the first
+        // removal rotates and closes it.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        // Remove media before the rows so a failed R2 delete can be retried.
+        const mediaRows = deleteContent
+          ? (
+              await env.DB.prepare(
+                'SELECT media_key FROM messages WHERE circle_id = ? AND member_id = ? AND media_key IS NOT NULL',
+              )
+                .bind(circle.id, target.id)
+                .all<{ media_key: string }>()
+            ).results || []
+          : []
+        const systemId = `s_${hex(rand(8))}`
+        const systemBody = deleteContent
+          ? `${target.name} was removed and their messages were deleted`
+          : `${target.name} was removed from the orbit`
+        // Media goes first so a failed R2 delete leaves the member removable again.
+        await deleteMedia(env, mediaRows.map((r) => r.media_key))
+        // Strip-reaction scan and the atomic claim share one D1 batch: the
+        // SELECT sees the old reactions, the UPDATE returns the removed row
+        // (or no row if another remover won).
+        const claimHash = await sha256hex(b64u(rand(32)))
+        const claimParts = await env.DB.batch([
+          env.DB.prepare('SELECT id, seq, meta FROM messages WHERE circle_id = ? AND member_id != ? AND meta LIKE ?').bind(
+            circle.id,
+            target.id,
+            `%${target.id}%`,
+          ),
+          env.DB.prepare(
+            `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL,
+               token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL,
+               place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
+             WHERE id = ? AND circle_id = ? AND removed_at IS NULL
+             RETURNING *`,
+          ).bind(now, member.id, claimHash, target.id, circle.id),
+        ])
+        const staleReactions = stripReactionsFromRows(
+          resultRows<{ id: string; seq: number; meta: string }>(claimParts[0]),
+          target.id,
         )
+        const removedRow = resultRows<MemberRow>(claimParts[1])[0] || null
+        if (!removedRow) return fail('not_found', 404)
+        const nextRoom = hex(rand(12))
+        const statements = [
+          // Rotate the room once per wave, in the same batch as the removal.
+          // The first successful removal changes rt_room away from rt_base;
+          // concurrent removals then fail this guard and keep the same final
+          // room instead of overwriting it with an intermediate one. Every
+          // removal still cuts its target's old room access at once because
+          // the wave's first rotation already moved the circle off rt_base.
+          env.DB.prepare(
+            'UPDATE circles SET rt_room = ? WHERE id = ? AND rt_pending > 0 AND rt_wave_at IS ? AND rt_room IS ?',
+          ).bind(nextRoom, circle.id, waveAt, oldRoomRaw),
+          env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(target.id),
+          env.DB.prepare('DELETE FROM subs WHERE member_id = ?').bind(target.id),
+          // An ask aimed at a removed member would wait forever, so it always goes.
+          env.DB.prepare("DELETE FROM messages WHERE circle_id = ? AND kind = 'ask' AND meta LIKE ?").bind(
+            circle.id,
+            `%"to":"${target.id}"%`,
+          ),
+          ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+          env.DB.prepare(
+            'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ? RETURNING *',
+          ).bind(systemId, circle.id, member.id, 'system', systemBody, now, circle.id),
+        ]
+        const systemAt = statements.length - 1
+        if (deleteContent) {
+          statements.push(
+            env.DB.prepare('DELETE FROM messages WHERE circle_id = ? AND member_id = ?').bind(circle.id, target.id),
+            env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, target.id),
+          )
+        }
+        const batchParts = await env.DB.batch(statements)
+        const systemRow = resultRows<MessageRow>(batchParts[systemAt])[0] || null
+        const removeEvents: Array<{ event: string; data: unknown }> = [
+          {
+            event: 'member',
+            data: { action: 'remove', member: memberEvent(removedRow), deleteContent },
+          },
+        ]
+        if (systemRow) removeEvents.push({ event: 'msg', data: { message: await messageOut(env, origin, systemRow) } })
+        for (const row of staleReactions) {
+          removeEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
+        }
+        publishRoom(env, ctx, oldRoom, removeEvents)
+        // A removal that joined after the wave had already rotated publishes
+        // to the pre-wave room above and to the final room, so clients that
+        // reconnected during the join window still see the event live.
+        if (roomAtRegister !== null && roomAtRegister !== oldRoomRaw) {
+          publishRoom(env, ctx, roomFor({ id: circle.id, rt_room: roomAtRegister }), removeEvents)
+        }
+        return json({
+          ok: true,
+          reserved: {
+            id: target.id,
+            name: target.name,
+            hue: target.hue,
+            removedAt: now,
+            expiresAt: now + RESERVE_TTL,
+          },
+        })
+      } finally {
+        // Leave the wave only after the batch and event publish are queued.
+        // Keep rt_base and rt_wave_at for the short join window; the wave
+        // timestamp keeps an expired request from touching a newer wave.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await env.DB.prepare(
+              'UPDATE circles SET rt_pending = rt_pending - 1 WHERE id = ? AND rt_pending > 0 AND rt_wave_at IS ?',
+            )
+              .bind(circle.id, waveAt)
+              .run()
+            break
+          } catch {
+            if (attempt === 2) break
+            await new Promise((resolve) => setTimeout(resolve, 25))
+          }
+        }
       }
-      await env.DB.batch(statements)
-      const removedRow = await env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(target.id).first<MemberRow>()
-      const systemRow = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(systemId).first<MessageRow>()
-      const removeEvents: Array<{ event: string; data: unknown }> = [
-        {
-          event: 'member',
-          data: { action: 'remove', member: memberEvent(removedRow || target), deleteContent },
-        },
-      ]
-      if (systemRow) removeEvents.push({ event: 'msg', data: { message: await messageOut(env, origin, systemRow) } })
-      for (const row of staleReactions) {
-        removeEvents.push({ event: 'msg.meta', data: { id: row.id, meta: JSON.parse(row.meta), seq: row.seq } })
-      }
-      publishRoom(env, ctx, oldRoom, removeEvents)
-      return json({
-        ok: true,
-        reserved: {
-          id: target.id,
-          name: target.name,
-          hue: target.hue,
-          removedAt: now,
-          expiresAt: now + RESERVE_TTL,
-        },
-      })
     }
 
     if (!target.removed_at || target.removed_at <= Date.now() - RESERVE_TTL) return fail('not_found', 404)
@@ -2290,12 +2903,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (!(await allow(env, `release:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
-    const dropped = await env.DB.prepare(
-      'DELETE FROM members WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
-    )
-      .bind(target.id, circle.id, Date.now() - RESERVE_TTL)
-      .run()
-    if ((dropped.meta?.changes || 0) !== 1) return fail('not_found', 404)
+    const dropped = await env.DB.batch([
+      env.DB.prepare(
+        'DELETE FROM members WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
+      ).bind(target.id, circle.id, Date.now() - RESERVE_TTL),
+      env.DB.prepare("DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) = ?").bind(target.id),
+    ])
+    if ((dropped[0]?.meta?.changes || 0) !== 1) return fail('not_found', 404)
     publish(env, ctx, circle.id, 'member', { action: 'release', member: { id: target.id, name: target.name } })
     return json({ ok: true })
   }
@@ -2402,8 +3016,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/tone' && method === 'POST') {
-    if (!env.OPENAI_API_KEY) return fail('ai_not_configured', 503)
     if (!(await allow(env, `tone:${member.id}`, 40, 3600_000))) return fail('rate_limited', 429)
+    if (!env.OPENAI_API_KEY) return fail('ai_not_configured', 503)
     const body = (await req.json().catch(() => null)) as any
     const text = String(body?.text || '').trim().slice(0, 600)
     const tone = String(body?.tone || 'sweeter').slice(0, 20)
@@ -2455,10 +3069,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!endpoint.startsWith('https://') || !p256dh || !auth_key) return fail('invalid_subscription')
     const data = JSON.stringify({ endpoint, keys: { p256dh, auth: auth_key } })
     await env.DB.prepare(
-      'INSERT INTO subs (endpoint, member_id, circle_id, data, created_at) VALUES (?, ?, ?, ?, ?) ' +
-        'ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, circle_id = excluded.circle_id, data = excluded.data',
+      'INSERT INTO subs (endpoint, member_id, circle_id, data, created_at, session_id) VALUES (?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, circle_id = excluded.circle_id, data = excluded.data, session_id = excluded.session_id',
     )
-      .bind(endpoint, member.id, circle.id, data, Date.now())
+      .bind(endpoint, member.id, circle.id, data, Date.now(), session.sessionId || null)
       .run()
     return json({ ok: true })
   }
@@ -2478,8 +3092,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (path === '/api/push/test' && method === 'POST') {
     if (!(await allow(env, `pushtest:${member.id}`, 12, 600_000))) return fail('rate_limited', 429)
     if (!env.VAPID_JWK) return fail('push_not_configured', 503)
-    const rows = await env.DB.prepare('SELECT endpoint, data FROM subs WHERE member_id = ?')
-      .bind(member.id)
+    const cutoff = Date.now() - SESSION_TTL
+    const rows = await env.DB.prepare(
+      'SELECT s.endpoint, s.data FROM subs s LEFT JOIN sessions ses ON ses.id = s.session_id ' +
+        'WHERE s.member_id = ? AND (s.session_id IS NULL OR (ses.id IS NOT NULL AND ses.created_at >= ?))',
+    )
+      .bind(member.id, cutoff)
       .all<{ endpoint: string; data: string }>()
     const subs = rows.results || []
     const results: string[] = []
@@ -2561,8 +3179,8 @@ export default {
     }
 
     if (url.pathname.startsWith('/api/')) {
-      if (method === 'OPTIONS') return new Response(null, { status: 204 })
-      if (!env.APP_SECRET) return secure(fail('not_configured', 503))
+      if (method === 'OPTIONS') return secure(new Response(null, { status: 204 }), req, url)
+      if (!env.APP_SECRET) return secure(fail('not_configured', 503), req, url)
       try {
         // Health, config and signed media never touch D1: a probe should not
         // pay for schema setup on a cold isolate.
@@ -2572,18 +3190,34 @@ export default {
           !url.pathname.startsWith('/api/m/') &&
           !url.pathname.startsWith('/api/t/')
         if (needsDb) await boot(env)
-        return secure(await api(req, env, ctx, url))
+        return secure(await api(req, env, ctx, url), req, url)
       } catch (e) {
         console.error('orbit api error', url.pathname, e)
-        return secure(fail('server_error', 500))
+        return secure(fail('server_error', 500), req, url)
       }
+    }
+
+    // A share-target hit reaches the Worker when no service worker controls
+    // the page. The payload stays client-side; return to the app with a plain
+    // error instead of an asset 404.
+    if (url.pathname === '/share' && (method === 'GET' || method === 'POST')) {
+      const target = method === 'POST' ? '/?share_error=1' : '/'
+      return secure(Response.redirect(new URL(target, url).toString(), 303), req, url)
+    }
+
+    // The privacy note is a static page built from docs/PRIVACY.md: no script
+    // and no session needed, so it also works with JavaScript off.
+    if (method === 'GET' && (url.pathname === '/privacy' || url.pathname === '/privacy.html')) {
+      const page = await privacyPage(env.ASSETS, req, url)
+      if (page) return secure(page, req, url)
     }
 
     // Serve the built shell; fall back to the app for client routes.
     const asset = await env.ASSETS.fetch(req)
-    if (asset.status === 404 && method === 'GET' && !url.pathname.includes('.')) {
-      return env.ASSETS.fetch(new Request(new URL('/', url).toString(), req))
-    }
-    return asset
+    const res =
+      asset.status === 404 && method === 'GET' && !url.pathname.includes('.')
+        ? await env.ASSETS.fetch(new Request(new URL('/', url).toString(), req))
+        : asset
+    return secure(res, req, url)
   },
 }
