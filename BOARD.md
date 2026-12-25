@@ -50,13 +50,6 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - done-when: D1 export and an independent R2 object copy are scheduled. Restoring D1 and media to preview is tested. If an independent media copy is not possible, record the accepted media RPO in writing. RPO (most data we can lose) and RTO (time to restore) are written down.
 - next: Export D1, restore it on preview, decide where R2 copies live, and write RPO/RTO in `docs/OPERATIONS.md`.
 
-### U2 — Offline text outbox
-- milestone: M2
-- priority: P1
-- size: M
-- done-when: A pending text survives reload. It retries with the same `clientId` on reconnect. No duplicates. A failed send has a clear state and Retry.
-- next: Store pending sends per circle and flush them after reconnect.
-
 ### U3 — Moments and asks control
 - milestone: M2
 - priority: P1
@@ -160,6 +153,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### U2 — Offline text outbox
+- milestone: M2
+- priority: P1
+- size: M
+- done-when: A pending text survives reload. It retries with the same `clientId` on reconnect. No duplicates. A failed send has a clear state and Retry.
+- note: Done in local build `9c076cbb94` (not deployed). Text sent offline stays pending in the chat and the offline snapshot; reload restores it with the same clientId and reconnect flushes once (online event plus a retry timer). Failed sends show the error line and Retry; Worker dedupe blocks copies. 237 feature checks, proof and 18 e2e flows pass.
 
 ### U1 — Failed upload retry
 - milestone: M2

@@ -238,8 +238,8 @@ test('reload in airplane mode with the cached chat', async ({ page, context, cir
   await page.locator('.composer textarea').fill('Draft while offline')
   const send = page.locator('.composer .cbtn.send')
   await expect(send).toBeVisible()
-  await expect(send).toBeDisabled()
-  await expect(send).toHaveAttribute('aria-label', 'Offline — sending is off')
+  await expect(send).toBeEnabled()
+  await expect(send).toHaveAttribute('aria-label', 'Send')
 
   await context.setOffline(false)
   await expect(offlineLine).toBeHidden()
@@ -625,4 +625,82 @@ test('failed photo upload keeps file and caption for offline retry', async ({ pa
   await expect(bubble.locator('img')).toHaveAttribute('src', /\/api\/t\/m\//)
   const history = await request('GET', '/api/messages?limit=50', { token: circle.owner.token })
   expect(history.data.messages.some((m) => m.kind === 'photo' && m.body === caption)).toBe(true)
+})
+
+test('offline text survives reload and sends once on reconnect', async ({ page, context, circle }) => {
+  // Fail the first POST in the page so WebKit service-worker routing cannot hide it.
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input)
+      const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase()
+      if (method === 'POST' && url.includes('/api/messages') && !sessionStorage.getItem('orbit.test.failMsg')) {
+        sessionStorage.setItem('orbit.test.failMsg', '1')
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'server_error' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
+      return realFetch(input, init)
+    }
+  })
+  await enterRoom(page, circle)
+
+  // A failed send has a clear state and Retry; Retry sends it once.
+  const failText = `Fail once ${Date.now()}`
+  await page.locator('.composer textarea').fill(failText)
+  await page.locator('.composer .cbtn.send').click()
+  const sendError = page.locator('.send-error')
+  await expect(sendError).toBeVisible()
+  await expect(sendError.getByRole('button', { name: 'Retry' })).toBeVisible()
+  await expect(page.locator('.composer textarea')).toHaveValue(failText)
+  const retried = page.waitForResponse((res) => res.url() === BASE + '/api/messages' && res.request().method() === 'POST')
+  await sendError.getByRole('button', { name: 'Retry' }).click()
+  expect((await retried).status()).toBe(200)
+  await expect(sendError).toBeHidden()
+  const failedRow = messageRow(page, failText)
+  await expect(failedRow.locator('.bubble')).toContainText(failText)
+  await expect(failedRow.locator('.meta-line')).not.toContainText('sending…')
+  await expect(page.locator('.composer textarea')).toHaveValue('')
+
+  // Offline send waits in the transcript, survives reload and sends once.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('orbit.snap.v1') || '')).toContain(failText)
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker?.controller), { timeout: 15_000 }).toBe(true)
+  await context.setOffline(true)
+  await expect(page.locator('.offline-line')).toBeVisible()
+  const queued = `Queue me ${Date.now()}`
+  await page.locator('.composer textarea').fill(queued)
+  const send = page.locator('.composer .cbtn.send')
+  await expect(send).toBeEnabled()
+  await send.click()
+  const pending = page.locator('.msg.own').filter({ hasText: queued }).last()
+  await expect(pending.locator('.meta-line')).toContainText('sending…')
+  const key = await pending.getAttribute('data-key')
+  expect(key).toBeTruthy()
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('orbit.snap.v1') || '')).toContain(queued)
+
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.locator('.stage')).toBeVisible({ timeout: 15_000 })
+  const restored = page.locator('.msg.own').filter({ hasText: queued }).last()
+  await expect(restored.locator('.bubble')).toContainText(queued)
+  await expect(restored.locator('.meta-line')).toContainText('sending…')
+  await expect(restored).toHaveAttribute('data-key', key)
+
+  const posted = page.waitForResponse((res) => res.url() === BASE + '/api/messages' && res.request().method() === 'POST')
+  await context.setOffline(false)
+  expect((await posted).status()).toBe(200)
+  const sentRow = page.locator('.msg.own').filter({ hasText: queued }).last()
+  await expect(sentRow.locator('.meta-line')).not.toContainText('sending…')
+  const history = await request('GET', '/api/messages?limit=50', { token: circle.owner.token })
+  const sent = history.data.messages.filter((m) => m.kind === 'text' && m.body === queued)
+  expect(sent).toHaveLength(1)
+  expect(sent[0].clientId).toBe(key)
+  // The same clientId returns the same row, never a duplicate.
+  const again = await request('POST', '/api/messages', { token: circle.owner.token, body: { kind: 'text', body: queued, clientId: key } })
+  expect(again.status).toBe(200)
+  expect(again.data.message.id).toBe(sent[0].id)
+  const after = await request('GET', '/api/messages?limit=50', { token: circle.owner.token })
+  expect(after.data.messages.filter((m) => m.kind === 'text' && m.body === queued)).toHaveLength(1)
 })

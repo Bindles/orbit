@@ -1271,8 +1271,8 @@ check(
     !miniSrc.includes('location.hash') &&
     appSrc.includes('postMessage({ type: \'orbit-handoff\', token }, origin)') &&
     miniSrc.includes("ev.data?.type !== 'orbit-handoff'") &&
-    /function writeSnapshot\(\)[\s\S]*?v: 1[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc) &&
-    !/function writeSnapshot\(\)[\s\S]*?S\.token[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc),
+    /function writeSnapshot\([^)]*\)[\s\S]*?v: 1[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc) &&
+    !/function writeSnapshot\([^)]*\)[\s\S]*?S\.token[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc),
 )
 check(
   'Worker logs never print the session token or auth headers',
@@ -1631,9 +1631,21 @@ check(
     appSrc.includes('m.retry = async () => {') &&
     appSrc.includes('function failMedia(m: Msg)') &&
     appSrc.includes("if (offlineNow) return toast('Offline. Try later.')") &&
-    appSrc.includes('messages: S.messages.filter((m) => !m.pending && !m.failed).slice(-SNAP_MESSAGES)') &&
+    appSrc.includes("messages: S.messages.filter((m) => (m.kind === 'text' || !m.pending) && !m.failed).slice(-SNAP_MESSAGES)") &&
     appSrc.includes('m.pending || m.failed ||'),
   'captions ride with photo and voice, failed bubbles keep Retry, stay out of snapshots and survive reconcile',
+)
+
+check(
+  'pending text survives reload and retries once with the same clientId',
+  appSrc.includes("(m.kind === 'text' || !m.pending) && !m.failed") &&
+    appSrc.includes('async function flushOutbox()') &&
+    appSrc.includes("S.messages.filter((x) => x.pending && x.kind === 'text')") &&
+    appSrc.includes("if (m.kind === 'text' && code === 'network')") &&
+    appSrc.includes('if (!offlineNow) await flush(m)') &&
+    appSrc.includes('sendBtn.disabled = offlineNow && S.editing !== null') &&
+    appSrc.includes('void flushOutbox()'),
+  'text sends offline, pending stays in the snapshot, reconnect flushes with the same clientId; uploads still excluded',
 )
 
 await resetLocalAttempts()

@@ -3,6 +3,16 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.13] — 2026-12-25
+
+Offline text outbox (U2), local build `9c076cbb94`; not deployed.
+
+- **Offline text send**: the composer sends text while offline. The pending bubble stays in the chat and in the offline snapshot; after a reload it returns with the same `clientId` and flushes once when the browser is online (the `online` event, or a 2.5 s retry timer when that event is missing). The Worker returns the same row for a repeated `clientId`, so retries never make duplicates.
+- **Failed send**: a send error shows the error line with **Retry** and puts the text back in the composer; Retry re-sends with the same `clientId` and keeps the draft until it sends.
+- **Size**: pending text rides in the offline snapshot instead of a second store, `flushOutbox` drains pending texts, and small copy trims keep every cap: app gzip 49,659 B / 51,200 B (1,541 B under; 5 B above the 1,536 B proof floor), client total 76,516 B (284 B under 76,800 B), Worker 29,360 B (1,360 B under 30,720 B).
+- **Tests**: `test/features.mjs` adds 1 check (237); a new e2e flow covers a failed send with Retry, offline send, reload while offline, reconnect, the same `clientId` and the duplicate check (18 flows).
+- **Checks (local)**: typecheck and build pass; 21 migration, 237 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 19/19 and M7 17/17 checks (462 total); proof 6/6; 18/18 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (44 cards).
+
 ## [1.3.12] — 2026-12-25
 
 Failed upload retry (U1), local build `66e5e74c3b`; not deployed.

@@ -202,7 +202,7 @@ const LS = {
   desktopShell: 'orbit.desktop-shell',
   keyNudge: 'orbit.key.nudge',
 }
-const KEY_NEED = 'Make a sign-in key first to come back.'
+const KEY_NEED = 'Make a sign-in key first.'
 const toneOn = () => localStorage.getItem(LS.tone) === 'on'
 const previewOn = () => localStorage.getItem(LS.preview) === 'on'
 const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'
@@ -798,7 +798,7 @@ function errorText(code: string): string {
     ai_unavailable: 'Tone assist is busy.',
     edit_window_closed: 'Edit window is 15 minutes.',
     forbidden: 'That is not your message.',
-    not_admin: 'Only the circle owner can do that.',
+    not_admin: 'Only the owner can do that.',
     invalid_atmo: 'Pick a colour scheme.',
     push_not_configured: 'Push not set up.',
     origin_denied: 'Blocked. Try reload.',
@@ -1401,7 +1401,7 @@ function onFixError(err: GeolocationPositionError) {
 async function setSharing(on: boolean) {
   if (on) {
     if (!navigator.geolocation) {
-      toast('Phone cannot share location.')
+      toast('Cannot share location.')
       return
     }
     S.sharing = true
@@ -1601,10 +1601,10 @@ function readSnapshot(): Snapshot | null {
 }
 
 let snapTimer = 0
-function writeSnapshot() {
+function writeSnapshot(now = false) {
   if (!S.me || !S.circle) return
   clearTimeout(snapTimer)
-  snapTimer = window.setTimeout(() => {
+  const put = () => {
     // The account can sign out during the debounce: do not write a husk.
     if (!S.me || !S.circle) return
     try {
@@ -1615,7 +1615,8 @@ function writeSnapshot() {
         circle: S.circle!,
         members: S.members,
         reserved: S.reserved,
-        messages: S.messages.filter((m) => !m.pending && !m.failed).slice(-SNAP_MESSAGES),
+        // Pending texts survive reload; pending uploads keep blob rows out.
+        messages: S.messages.filter((m) => (m.kind === 'text' || !m.pending) && !m.failed).slice(-SNAP_MESSAGES),
         pinned: S.pinned,
         moments: S.moments,
         counts: S.counts || { messages: 0, photos: 0 },
@@ -1629,7 +1630,9 @@ function writeSnapshot() {
     } catch {
       /* a full disk is not worth breaking a message over */
     }
-  }, 400)
+  }
+  if (now) put()
+  else snapTimer = window.setTimeout(put, 400)
 }
 
 function clearSnapshot() {
@@ -1763,6 +1766,7 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   }
   if (fresh) resumeConfirmedSpot()
   if (fresh) void reportCheckup()
+  setTimeout(flushOutbox, 0)
   // Older members joined before keys existed. Offer one once per device; the
   // Settings row stays the permanent way to make or replace it.
   if (fresh && S.me && !S.me.hasKey && !keyNudgeScheduled) {
@@ -1967,7 +1971,7 @@ function renderRejoinGate(token: string) {
         }
       },
     },
-    el('p', { class: 'hint' }, 'Restores seat and key.'),
+    el('p', { class: 'hint' }, 'Restores seat.'),
     submit,
     err,
   )
@@ -2228,7 +2232,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'lede' },
-        'Chat, locate, checkup. Private.',
+        'Private chat and more.',
       ),
       seg,
       form,
@@ -2236,7 +2240,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'fine' },
-        'No passwords. One key.',
+        'No passwords.',
       ),
       el('a', { class: 'gate-alt', href: '/privacy' }, 'Privacy note'),
     ),
@@ -2446,9 +2450,9 @@ function renderHome() {
     el('button', {
       class: 'icon-btn cmd-btn',
       type: 'button',
-      'aria-label': 'Search or jump',
+      'aria-label': 'Search',
       'aria-keyshortcuts': 'Control+K Meta+K',
-      title: 'Search or jump (Ctrl K)',
+      title: 'Search (Ctrl K)',
       html: ICON.search,
       onclick: () => openPalette(),
     }),
@@ -2729,7 +2733,7 @@ function scheduleLaunch() {
   launchDone = true
   if (shareError) {
     setTimeout(() => {
-      toast('Could not read that share.', 3400)
+      toast('Could not read share.', 3400)
       const url = new URL(location.href)
       url.searchParams.delete('share_error')
       history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
@@ -2978,7 +2982,7 @@ function refreshCards() {
       el(
         'div',
         { class: 'welcome-card' },
-        emptyState('Your orbit is open', 'Send a signal or words.'),
+        emptyState('Your orbit is open', 'Send a signal.'),
       ),
     )
   }
@@ -3771,7 +3775,7 @@ function rebuildStream(firstPaint = false, firstStageHeight = 0) {
     resetStreamWindow()
     streamHost = streamEl
     streamEl.innerHTML = ''
-    streamEl.append(emptyState('Nothing here yet', 'Send a signal or words.'))
+    streamEl.append(emptyState('Nothing here yet', 'Send a signal.'))
     settleStream()
     return
   }
@@ -4318,6 +4322,7 @@ async function flush(m: Msg, restoreDraft = true, quiet = false): Promise<boolea
       noteSpark(res.message)
       countConfirmed(res.message)
     }
+    if (m.kind === 'text') writeSnapshot(true)
     clearSendError()
     queueRead()
     scrollToBottom(true)
@@ -4333,8 +4338,14 @@ async function flush(m: Msg, restoreDraft = true, quiet = false): Promise<boolea
       noteSpark(S.messages[i])
       countConfirmed(S.messages[i])
       if (m.kind === 'spark') refreshCards()
+      if (m.kind === 'text') writeSnapshot(true)
       clearSendError()
       return true
+    }
+    if (m.kind === 'text' && code === 'network') {
+      m.pending = true
+      retryOutboxSoon()
+      return false
     }
     Sound.play('error')
     if (i >= 0) {
@@ -4353,6 +4364,7 @@ async function flush(m: Msg, restoreDraft = true, quiet = false): Promise<boolea
       scheduleDraft()
       textareaEl.focus({ preventScroll: true })
     }
+    if (m.kind === 'text') writeSnapshot(true)
     if (quiet) {
       toast(errorText(code))
       return false
@@ -4381,10 +4393,7 @@ function autoGrow() {
   textareaEl.style.height = `${Math.min(textareaEl.scrollHeight, 132)}px`
   const has = textareaEl.value.trim().length > 0 || S.editing !== null
   sendBtn.hidden = !has
-  sendBtn.disabled = offlineNow
-  const label = offlineNow ? 'Offline — sending is off' : 'Send'
-  sendBtn.title = label
-  sendBtn.setAttribute('aria-label', label)
+  sendBtn.disabled = offlineNow && S.editing !== null
   micBtn.hidden = has
   micBtn.disabled = offlineNow
   if (toneBtn) toneBtn.hidden = !(toneOn() && S.config.ai && !offlineNow && textareaEl.value.trim().length > 2 && !S.editing)
@@ -4403,10 +4412,10 @@ function onType() {
 }
 
 async function sendText() {
-  if (offlineNow) return
   const text = textareaEl.value.trim()
   if (!text || !S.me) return
   if (S.editing) {
+    if (offlineNow) return
     const editing = S.editing
     const heldDraft = readDraft()
     S.editing = null
@@ -4443,8 +4452,34 @@ async function sendText() {
   Sound.play('send')
   pulseOrbit()
   const m = optimistic('text', text, {})
-  await flush(m)
+  writeSnapshot(true)
+  if (!offlineNow) await flush(m)
+  else retryOutboxSoon()
   textareaEl.focus({ preventScroll: true })
+}
+
+let outboxBusy = false
+let outboxTimer = 0
+const online = () => navigator.onLine !== false
+function retryOutboxSoon() {
+  outboxTimer = window.setTimeout(() => void flushOutbox(), 2500)
+}
+async function flushOutbox(): Promise<void> {
+  clearTimeout(outboxTimer)
+  const pending = S.messages.filter((x) => x.pending && x.kind === 'text')
+  if (outboxBusy || !pending.length || !S.token || !S.me) return
+  if (!online()) {
+    retryOutboxSoon()
+    return
+  }
+  const token = S.token
+  outboxBusy = true
+  for (const m of pending) {
+    if (S.token !== token || !S.me || !online()) break
+    if (!(await flush(m))) break
+  }
+  outboxBusy = false
+  if (S.messages.some((x) => x.pending && x.kind === 'text')) retryOutboxSoon()
 }
 
 async function sendSpark(spark: Spark, target?: Me, successText = 'Spark sent'): Promise<void> {
@@ -4897,7 +4932,7 @@ async function openShared(id: string) {
       pendingFiles = result.filesLeft
       if (!pendingBody && !pendingFiles.length) {
         closeSheet()
-        toast(files.length === 1 ? 'Shared with your orbit' : 'Shared to your orbit')
+        toast('Shared to your orbit')
         return
       }
       const left = pendingFiles.length + (pendingBody ? 1 : 0)
@@ -5404,7 +5439,7 @@ function paintPalette(query: string) {
   if (!paletteItems.length) {
     paletteInputEl?.removeAttribute('aria-activedescendant')
     list.append(
-      el('div', { class: 'palette-empty' }, el('b', {}, q ? 'Nothing matches yet' : 'Start typing'), el('span', {}, q ? 'No match. Try again.' : 'Search or jump.')),
+      el('div', { class: 'palette-empty' }, el('b', {}, q ? 'Nothing matches yet' : 'Start typing'), el('span', {}, q ? 'No match.' : 'Search.')),
     )
   }
   paletteInputEl?.setAttribute('aria-expanded', paletteItems.length ? 'true' : 'false')
@@ -6038,7 +6073,7 @@ function openRemoveMember(m: Me) {
       el(
         'p',
         { class: 'hint' },
-        'Access ends. Seat held 30 days.',
+        'Seat held 30 days.',
       ),
     )
     let busy = false
@@ -7071,7 +7106,7 @@ function openPrivacyNote() {
           el(
             'p',
             { class: 'fine' },
-            'Could not load. See /privacy: Lost key rule; honest description for a small private circle.',
+            'See /privacy: Lost key rule; honest description for a small private circle.',
           ),
         )
       })
@@ -7842,7 +7877,7 @@ function openSettings() {
     const paintTone = () => {
       tonePref.checked = toneOn() && S.config.ai
       tonePref.disabled = !S.config.ai
-      toneNote.textContent = !S.config.ai ? 'Not set up here.' : toneOn() ? 'On. Selected text goes outside.' : 'Off. Button hidden.'
+      toneNote.textContent = !S.config.ai ? 'Not set up here.' : toneOn() ? 'On. Text goes outside.' : 'Off. Button hidden.'
     }
     paintTone()
     tonePref.addEventListener('change', () => {
@@ -7941,7 +7976,7 @@ function openSettings() {
           'p',
           { class: 'hint' },
           kind === 'ios'
-            ? 'Safari: Share → Add to Home Screen.'
+            ? 'Safari: Share → Home Screen.'
             : kind === 'android'
               ? 'Chrome: menu → Install.'
               :         'Use the address bar.',
@@ -8053,7 +8088,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Zip export; delete removes it.'),
+        el('span', { class: 'phone-note' }, 'Export zip; delete wipes.'),
       ),
     )
     panel.append(
@@ -8141,7 +8176,7 @@ function openSettings() {
       el(
         'p',
         { class: 'fine mt16' },
-        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · ${'server can read messages; no ads or trackers.'}`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · server can read messages.`,
       ),
     )
   })
@@ -9072,7 +9107,7 @@ function b64ToBytes(value: string): Uint8Array {
 
 async function enablePush(): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    toast('Use the app for alerts.', 3200)
+    toast('Use app for alerts.', 3200)
     return false
   }
   try {
@@ -9090,10 +9125,10 @@ async function enablePush(): Promise<boolean> {
         applicationServerKey: b64ToBytes(S.config.pushKey!) as BufferSource,
       }))
     await api('/api/push/subscribe', { body: pushBody(sub.toJSON()) })
-    toast('Alerts on when closed.')
+    toast('Alerts are on.')
     return true
   } catch (e) {
-    toast(e instanceof ApiError ? errorText(e.code) : 'Could not turn alerts on.')
+    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update alerts.')
     return false
   }
 }
@@ -9120,7 +9155,7 @@ async function disablePush(): Promise<boolean> {
     toast('Alerts off here.')
     return true
   } catch (e) {
-    toast(e instanceof ApiError ? errorText(e.code) : 'Could not turn alerts off.')
+    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update alerts.')
     return false
   }
 }
@@ -9175,6 +9210,7 @@ window.addEventListener('online', () => {
   setOffline(false)
   if (S.circle) {
     live.wake(true)
+    void flushOutbox()
     const follow = !stageEl || nearBottom()
     void reconcile().then((ok) => {
       if (ok && follow) scrollToBottom(true)

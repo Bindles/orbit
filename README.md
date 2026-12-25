@@ -91,7 +91,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 461 checks
+bun run check              # typecheck, build, server, reset, 462 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -105,7 +105,7 @@ bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 21 schema-migration checks (no server needed)
 bun run test               # migrations + 429 checks against the local server
-bun run test:e2e           # build, server, reset, 17 flows in Chromium, Firefox and WebKit
+bun run test:e2e           # build, server, reset, 18 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
@@ -131,7 +131,7 @@ database.
   row, a fresh database has every table, column and index, step 4 adds the circle
   admin column and keeps existing circles, and step 5 adds the member device
   column and keeps existing members.
-- `test/features.mjs` — 236 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring,
+- `test/features.mjs` — 237 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring, offline text outbox wiring,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
@@ -514,6 +514,12 @@ reciprocal and show only while your own sharing is on; spots older than 30
 minutes are hidden, each member has one latest spot (no trail), and the newest
 comes first. When sharing is off, the sheet offers **Share my spot**. Your own
 card can save a **Spot label** of up to 40 characters.
+
+**Offline text.** Text typed while offline stays in the chat as a pending bubble
+and in the offline snapshot. A reload brings it back with the same `clientId`
+and it sends once when the connection returns; the server returns the existing
+row for a repeated `clientId`, so there are no duplicates. A failed send shows
+the error line with **Retry** and puts the text back in the composer.
 
 **Failed uploads.** A photo or voice note that fails to upload stays in the chat
 as a bubble with its file preview or audio, any caption typed in the composer,

@@ -3,20 +3,20 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `66e5e74c3b` (version `0.9.0`), branch `main`, committed and
+Latest local build `9c076cbb94` (version `0.9.0`), branch `main`, committed and
 pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
 Both environments are published and run build `32a06ac0f2` (deployed 24 December
-2026). Build `66e5e74c3b` is on `main` only; the deploy waits on the account that
+2026). Build `9c076cbb94` is on `main` only; the deploy waits on the account that
 owns the Orbit site in Sites.
 
 ## Done
 
 - Milestones M1 to M6 are built, tested and in the repo.
-- M6: browser end-to-end tests (17 flows green in Chromium, Firefox and WebKit),
+- M6: browser end-to-end tests (18 flows green in Chromium, Firefox and WebKit),
   cold launch speed work, and a trim pass.
 - M7 started: T28 unified toasts. One toast style, short text (48 characters at
   most), at most two shown, placed above the composer and the keyboard. 5 unit
@@ -64,6 +64,12 @@ owns the Orbit site in Sites.
   Try later.**; Retry online uploads and confirms the message. Failed rows stay
   out of the offline snapshot and ride through a reconcile. 1 new API/source
   check (236) and a new browser flow cover it.
+- U2 offline text outbox: text sent offline stays as a pending bubble and in
+  the offline snapshot; a reload restores it with the same `clientId` and it
+  sends once when the connection returns (the `online` event or a 2.5 s retry
+  timer). A failed send shows the error line with **Retry** and puts the text
+  back in the composer; Worker dedupe returns the existing row for the same
+  `clientId`. 1 new check (237) and a new browser flow cover it.
 - V1 Windows shell decision: desktop window title and shortcut description now
   say **Orbit Preview** (`72a5fcc`); `test/m6.mjs` covers both labels. Build
   unchanged.
@@ -90,17 +96,17 @@ owns the Orbit site in Sites.
 
 ## Numbers on this build
 
-- App gzip: **49,615 B / 51,200 B** (1,585 B under the cap). Proof needs a
-  1,536 B margin, so 49 B spare.
-- Client total **76,474 B gzip** (326 B under the 76,800 B cap); Worker
-  **29,362 B gzip** (1,358 B under the 30,720 B cap).
+- App gzip: **49,659 B / 51,200 B** (1,541 B under the cap). Proof needs a
+  1,536 B margin, so 5 B spare.
+- Client total **76,516 B gzip** (284 B under the 76,800 B cap); Worker
+  **29,360 B gzip** (1,360 B under the 30,720 B cap).
 - Cold launch on the phone profile (`docs/PERF.md`), last measured on build
   `b6d03c390e`: first paint 140 ms; first room open 375.2 ms; usable room
-  375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. U1 is not
+  375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. U1 and U2 are not
   re-measured on the phone profile.
-- Checks: typecheck and build pass; 21 migration, 236 feature, 153 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 5/5, M6 19/19, M7 17/17 (461 total); proof 6/6; board
-  check (44 cards); e2e 17/17 flows in Chromium, Firefox and WebKit.
+- Checks: typecheck and build pass; 21 migration, 237 feature, 153 smoke, M5.1
+  8/8, M5.2 2/2, M5.3 5/5, M6 19/19, M7 17/17 (462 total); proof 6/6; board
+  check (44 cards); e2e 18/18 flows in Chromium, Firefox and WebKit.
 
 ## Waits on you
 
@@ -116,22 +122,22 @@ owns the Orbit site in Sites.
 4. **Deploy to preview and production.** The Orbit Freebuff site
    (`5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62`) is not in the Freebuff account this
    session can reach (Sites reports `environment_not_found`). Deploy build
-   `66e5e74c3b` from the account that owns the Orbit site, preview first.
+   `9c076cbb94` from the account that owns the Orbit site, preview first.
 
 ## Open and known limits
 
 - The server can read messages and media; there is no end-to-end encryption.
-- Offline text Send is off and no queued text outbox exists yet; failed media retries in memory until reload.
+- Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- Proof margin has 49 B spare: the next app change needs matching trims or a
+- Proof margin has 5 B spare: the next app change needs matching trims or a
   budget decision.
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 
 ## Next
 
-- M7 cards T28 to T32 and U1 failed upload retry are done (local build
-  `66e5e74c3b`, not deployed). The M7 real-phone pass waits on the preview
-  deploy.
+- M7 cards T28 to T32, U1 failed upload retry and U2 offline text outbox are
+  done (local build `9c076cbb94`, not deployed). The M7 real-phone pass waits
+  on the preview deploy.
 - The phone test and Nick's "initiate" answer still wait on Nick.
