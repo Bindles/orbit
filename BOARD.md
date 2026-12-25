@@ -104,7 +104,8 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - priority: P1
 - size: S
 - done-when: README states push actions and limits per platform, the browser baseline and the Windows shell status. No claim outruns a tested device.
-- next: README now says iOS shows no Reply/Open action buttons; finish the per-platform push limits and browser baseline, and state the Windows shell status with V1.
+- next: README and Settings now say iPhone shows no Reply/Open buttons and tapping opens Orbit, and that Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). Finish the per-platform push limits and browser baseline, and state the Windows shell status with V1.
+- note: Settings notification copy is per platform and `test/m6.mjs` adds 1 check (16) pairing it with the service worker actions; the settings e2e flow checks the note.
 
 ### V1 — Windows shell decision
 - milestone: M3

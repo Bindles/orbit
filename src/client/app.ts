@@ -7500,6 +7500,14 @@ function openSettings() {
       testBtn.hidden = !pushOn || !S.config.pushKey
     }
     const pushOffNote = 'Off. Tap for alerts.'
+    // iPhone web push has no action buttons; Android and desktop alerts do.
+    const pushActionsNote = el(
+      'span',
+      { class: 'phone-note' },
+      platformKind() === 'ios'
+        ? 'iPhone alerts open Orbit. No Reply button.'
+        : 'Android and desktop alerts have Reply and Open buttons.',
+    )
     if (!S.config.pushKey) paintPush('Push is not set up here.', false)
     else if (!pushSupported) paintPush('No notifications here.', false)
     else if (Notification.permission === 'denied') paintPush('Notifications are blocked.', false)
@@ -7591,7 +7599,7 @@ function openSettings() {
     })
     privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Push previews'), previewPref), previewNote)
     panel.append(
-      el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote),
+      el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote, pushActionsNote),
       testBtn,
       privacy,
     )

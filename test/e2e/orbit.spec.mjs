@@ -120,6 +120,7 @@ test('open the settings sheets', async ({ page, circle }) => {
   await openView(page, 'settings')
   await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
   await expect(visibleSheet(page).getByRole('switch', { name: 'Notifications' })).toBeVisible()
+  await expect(visibleSheet(page).getByText('Android and desktop alerts have Reply and Open buttons.')).toBeVisible()
   await expect(visibleSheet(page).getByRole('switch', { name: 'Tone assist' })).toBeVisible()
   await expect(visibleSheet(page).getByRole('switch', { name: 'Push previews' })).toBeVisible()
 

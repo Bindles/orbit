@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed).
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed).
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -289,8 +289,10 @@ Not ready for 1.0:
   matrix is recorded.
 - The Windows shell has no installer, signing or update path. It can open a
   local server when one is running.
-- README now says iOS web push does not show action buttons; the in-app push
-  copy and tests still need the same per-platform wording.
+- In-app push copy and tests now match README: Settings says iPhone alerts
+  open Orbit with no Reply button, and Android and desktop alerts have Reply
+  and Open buttons (build `d9c12c20ca`). U8 still needs the remaining
+  per-platform push limits and browser baseline wording.
 
 ## Principles
 
@@ -730,6 +732,18 @@ runs, 4x CPU): first paint 140 ms (was 136), first room open 375.2 ms (was
 372.1), usable room 375.6 ms (was 372.9), send 63.4 ms (was 67.3), back 23.4
 ms (was 25.4); changes are within run noise. Next: T29 notifications routing
 and controls.
+
+Push action wording (25 December 2026, local build `d9c12c20ca`, not
+deployed): Settings → Notifications tells iPhone members that alerts open
+Orbit with no Reply button, and Android and desktop members that alerts have
+Reply and Open buttons. `test/m6.mjs` adds 1 check (16) that pairs the two
+notes with the service worker actions, and the settings e2e flow checks the
+note on screen. Typecheck, build, 19 migration, 209 feature, 153 smoke, M5.1
+8/8, M5.2 2/2, M5.3 5/5, M6 16/16, M7 5/5 (417 total), proof 6/6, board check
+and 12/12 e2e flows in Chromium, Firefox and WebKit pass. App gzip 49,486 B /
+51,200 B (1,714 B under; 178 B above the 1.5 kB proof floor), client total
+74.5 kB, Worker 29.8 kB. GitHub Actions still cannot start jobs because of
+GitHub account billing; the deploy still waits on access to the Orbit site.
 
 ## 1.0 release gate
 

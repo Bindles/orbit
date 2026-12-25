@@ -371,6 +371,21 @@ check(
   'tone and push preview switches ask first; copy names outside provider, push service and no text when off',
 )
 
+// Notification wording matches what the browser can show: iPhone alerts open
+// Orbit with no Reply button; Android and desktop alerts carry both actions.
+const pushCopyPlatform =
+  squashedApp.includes(
+    "platformKind() === 'ios' ? 'iPhone alerts open Orbit. No Reply button.' : 'Android and desktop alerts have Reply and Open buttons.'",
+  ) &&
+  swSource.includes("{ action: 'reply', title: 'Reply' }") &&
+  swSource.includes("{ action: 'open', title: 'Open Orbit' }") &&
+  swSource.includes("event.action === 'reply' ? '/?reply=1' : base")
+check(
+  'notification copy names Reply and Open buttons only where alerts can show them',
+  pushCopyPlatform,
+  'iPhone note, Android/desktop note and the service worker actions line up',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++

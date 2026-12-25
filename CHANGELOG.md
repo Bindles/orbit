@@ -3,6 +3,14 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.6] — 2026-12-25
+
+Notification button wording per platform, local build `d9c12c20ca`; not deployed.
+
+- **Notification wording matches the alert**: Settings → **Notifications** says `iPhone alerts open Orbit. No Reply button.` on iPhone and `Android and desktop alerts have Reply and Open buttons.` on Android and desktop. This matches the README and the service worker's **Reply** and **Open Orbit** actions.
+- **Tests**: `test/m6.mjs` adds 1 check (16 total) that pairs the two notes with the service worker actions, and the settings browser flow checks the note is visible.
+- **Checks (local)**: typecheck and build pass; 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 16/16 and M7 5/5 checks (417 total); proof 6/6; 12/12 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes. App gzip 49,486 B / 51,200 B (1,714 B under; 178 B above the 1.5 kB proof floor); client total 74.5 kB; Worker 29.8 kB.
+
 ## [1.3.5] — 2026-12-25
 
 M7 toasts, local build `b6d03c390e`; not deployed.

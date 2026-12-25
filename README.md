@@ -90,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 416 checks
+bun run check              # typecheck, build, server, reset, 417 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -103,7 +103,7 @@ with `bun run local`:
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 12 schema-migration checks (no server needed)
-bun run test               # migrations + 397 checks against the local server
+bun run test               # migrations + 398 checks against the local server
 bun run test:e2e           # build, server, reset, 12 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
@@ -162,7 +162,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 15 and 5 checks (35 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 16 and 5 checks (36 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -285,7 +285,9 @@ falls back quietly where one is missing.
   actions (Android Chrome and desktop browsers), push notifications carry
   **Reply** and **Open Orbit** actions. Reply focuses the composer directly,
   even from a cold launch. iOS web push does not show action buttons; tapping
-  the notification opens Orbit. Opening an ordinary or ask notification focuses
+  the notification opens Orbit. Settings states the same rule for this device:
+  iPhone alerts open Orbit with no Reply button; Android and desktop alerts
+  have Reply and Open buttons. Opening an ordinary or ask notification focuses
   the room without reloading, so the scroll position and a half-written draft
   survive; an ask also lights the where-are-you control in place.
 - **Native photo actions.** The photo viewer has **Share** (the system share
