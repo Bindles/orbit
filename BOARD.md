@@ -130,14 +130,6 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Doing
 
-### R2 — One check command and CI
-- milestone: M0
-- priority: P0
-- size: M
-- done-when: `bun run check` starts the local server, resets limits, runs typecheck, build and all tests. CI runs it on every change.
-- next: Push the repository to GitHub and confirm `.github/workflows/check.yml` passes.
-- note: `bun run check` works locally (12 migration, 160 feature, 148 smoke checks, 320 total, on local build `f8cbf423df`); no remote exists yet, so CI has not run.
-
 ### R6 — Release and rollback checklist
 - milestone: M0
 - priority: P0
@@ -197,6 +189,14 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### R2 — One check command and CI
+- milestone: M0
+- priority: P0
+- size: M
+- done-when: `bun run check` starts the local server, resets limits, runs typecheck, build and all tests. CI runs it on every change.
+- next: Done: CI ran `bun run check` on GitHub Actions and passed in run `51735578325` on `29486ae`.
+- note: `bun run check` runs typecheck, build, a local server, rate-limit reset and all suites. The fresh-database `test:reset` failure in run `51735182683` is fixed in `29486ae`; the next run on `29486ae` passed all steps.
 
 ### T28 — Unified toasts
 - milestone: M7

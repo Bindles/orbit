@@ -3,8 +3,8 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `d9c12c20ca` (version `0.9.0`), branch `main`, committed and
-pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
+Latest local build `d9c12c20ca` (version `0.9.0`, commit `29486ae`), branch `main`,
+committed and pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
@@ -29,6 +29,11 @@ owns the Orbit site in Sites.
   family and friends: chat, locate, initiate, checkup).
 - Docs sync: `docs/SPEC.md`, README, STATUS, PERF, DEPLOY, PHONE_TEST, SECURITY,
   PRIVACY and the older milestone papers now point at `docs/SPEC.md`.
+- CI is green: the `Check` workflow runs `bun run check` on push to `main`.
+  Run `51735578325` on `29486ae` passed all steps on a GitHub runner. Earlier
+  runs on `76a5bb9` and `071f03d` did not start because of GitHub account
+  billing; run `51735182683` on `2fce4bd` exposed `test:reset` failing on a
+  fresh database, fixed in `29486ae` by booting the Worker once before reset.
 
 ## Numbers on this build
 
@@ -54,12 +59,7 @@ owns the Orbit site in Sites.
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate, quiet hours) each have a default,
    so work can start without them.
-4. **GitHub Actions billing.** The repo is public now, but runs on `main` still
-   did not start: run `51721263769` for `071f03d` and run `51655801204` for
-   `76a5bb9` failed with "recent account payments have failed or your spending
-   limit needs to be increased." Fix the payment or spending limit in GitHub
-   Settings → Billing & plans, then re-run the latest Check workflow.
-5. **Deploy to preview and production.** The Orbit Freebuff site
+4. **Deploy to preview and production.** The Orbit Freebuff site
    (`5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62`) is not in the Freebuff account this
    session can reach (Sites reports `environment_not_found`). Deploy build
    `d9c12c20ca` from the account that owns the Orbit site, preview first.
@@ -72,9 +72,6 @@ owns the Orbit site in Sites.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
 - Proof margin has 178 B spare: the next app change needs matching trims or a
   budget decision.
-- GitHub Actions CI is still red: runs on `main` after the repo became public
-  (for example `51721263769` on `071f03d`) did not start because of GitHub
-  account billing. The workflow itself is in place.
 
 ## Next
 
