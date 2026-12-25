@@ -418,6 +418,60 @@ check(
   'window title and shortcut description say Orbit Preview',
 )
 
+// U6 deploy-to-deploy: activating a new worker deletes old shell caches while
+// keeping the current shell and share cache, and the app shows the update line.
+const u6Listeners = {}
+const u6Deleted = []
+const u6Keys = ['orbit-__V__', 'orbit-oldbuild', 'orbit-share-v1']
+const u6Caches = {
+  match: async () => undefined,
+  keys: async () => u6Keys.slice(),
+  open: async () => ({
+    add: async () => undefined,
+    keys: async () => Array.from({ length: 20 }, (_, i) => `/k${i}`),
+    match: async () => undefined,
+    put: async () => undefined,
+  }),
+  delete: async (name) => {
+    u6Deleted.push(name)
+    return true
+  },
+}
+const u6Self = {
+  addEventListener: (type, fn) => {
+    u6Listeners[type] = fn
+  },
+  location: { origin: 'https://orbit.test' },
+  clients: { claim: async () => undefined, matchAll: async () => [] },
+  skipWaiting: async () => undefined,
+  registration: {},
+}
+new Function('self', 'caches', 'URL', 'Request', 'Response', 'Headers', 'fetch', swSource)(
+  u6Self,
+  u6Caches,
+  URL,
+  Request,
+  Response,
+  Headers,
+  offlineFetch,
+)
+let u6Activate = null
+u6Listeners.activate({ waitUntil: (promise) => (u6Activate = promise) })
+await u6Activate
+const deployCleanup =
+  u6Deleted.includes('orbit-oldbuild') &&
+  !u6Deleted.includes('orbit-__V__') &&
+  !u6Deleted.includes('orbit-share-v1') &&
+  swSource.includes("const VERSION = 'orbit-__V__'") &&
+  squashedApp.includes("el('span', {}, 'Update available.')") &&
+  squashedApp.includes("onclick: () => location.reload() }, 'Reload'") &&
+  squashedApp.includes("navigator.serviceWorker.addEventListener('controllerchange'")
+check(
+  'a new deploy deletes old shell caches and shows Update available with Reload',
+  deployCleanup,
+  `deleted: ${u6Deleted.join(', ') || 'none'}; new shell and share cache kept`,
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++

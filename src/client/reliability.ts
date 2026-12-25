@@ -51,7 +51,7 @@ export function selfCheckLines(i: SelfCheckInput): CheckLine[] {
     pushDetail = 'Not supported'
   } else if (!i.pushKey) {
     pushPass = false
-    pushDetail = 'Not set up on this server'
+    pushDetail = 'Not set up'
   } else if (i.pushPermission === 'denied') {
     pushPass = false
     pushDetail = 'Blocked'

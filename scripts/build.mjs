@@ -176,7 +176,26 @@ function buildMiniSprite(source) {
     symbols += symbol('mi-' + id, m[1])
     next = next.replace(m[0], () => `const ${name} = MINI_ICON('mi-${id}')`)
   }
-  sprite.mini = `<svg width="0" height="0" aria-hidden="true">${symbols}</svg>`
+  const pulseBlock = next.match(/const PULSES = \[[\s\S]*?\n\]\n/)
+  if (!pulseBlock) throw new Error('mini pulses could not be lifted')
+  const pulses = [...pulseBlock[0].matchAll(/\{ emoji: '([^']*)', label: '([^']*)' \}/g)].map(([, emoji, label]) => ({ emoji, label }))
+  const themeBlock = next.match(/const THEMES: Record<string, \{ a: string; g: string \}> = \{[\s\S]*?\n\}\n/)
+  if (!themeBlock) throw new Error('mini themes could not be lifted')
+  const themes = Object.fromEntries(
+    [...themeBlock[0].matchAll(/^\s{2}([a-z]+): \{ a: '([^']+)', g: '([^']+)' \},$/gm)].map(([, k, a, g]) => [k, { a, g }]),
+  )
+  if (pulses.length !== 6 || Object.keys(themes).length !== 6) throw new Error('mini look tables could not be lifted')
+  const lookTemplate = `<template id="mini-look">${JSON.stringify({ pulses, themes }).replace(/</g, '\\u003c')}</template>`
+  next = next
+    .replace(pulseBlock[0], `const MINI_LOOK: { pulses: Array<{ emoji: string; label: string }>; themes: Record<string, { a: string; g: string }> } = JSON.parse(\n  document.getElementById('mini-look')?.content?.textContent || '{"pulses":[],"themes":{}}',\n)\nconst PULSES = MINI_LOOK.pulses\n`)
+    .replace(themeBlock[0], 'const THEMES: Record<string, { a: string; g: string }> = MINI_LOOK.themes\n')
+  const txtBlock = next.match(/const MT = \{[\s\S]*?\n\}\n/)
+  if (!txtBlock) throw new Error('mini copy could not be lifted')
+  const txt = Object.fromEntries([...txtBlock[0].matchAll(/^\s{2}([a-z0-9]+): '([^']+)',$/gm)].map(([, k, v]) => [k, v]))
+  if (Object.keys(txt).length < 15) throw new Error('mini copy table is too small')
+  const txtTemplate = `<template id="mini-txt">${JSON.stringify(txt).replace(/</g, '\\u003c')}</template>`
+  next = next.replace(txtBlock[0], "const MT: Record<string, string> = JSON.parse(document.getElementById('mini-txt')?.content?.textContent || '{}')\n")
+  sprite.mini = `<svg width="0" height="0" aria-hidden="true">${symbols}</svg>${lookTemplate}${txtTemplate}`
   return next
 }
 

@@ -1620,6 +1620,22 @@ const ddLimited = await post('/api/me/delete-data', {}, ddMember.token)
 check('delete my data is rate limited (3/hour)', ddLimited.status === 429, ddLimited.status)
 await clearAttempts('wipe:')
 
+check(
+  'failed photo and voice uploads keep caption, blob and Retry in memory',
+  appSrc.includes("void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob), takeCaption())") &&
+    appSrc.includes("void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob), takeCaption())") &&
+    appSrc.includes("body: { kind: m.kind, body: m.body, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta }") &&
+    appSrc.includes("if (m.body) bubble.append(el('div', { class: 'cap' }, linkify(m.body)))") &&
+    appSrc.includes("if (m.failed) bubble.append(el('button', { class: 'send-retry'") &&
+    appSrc.includes("m.pending ? 'sending…' : m.failed ? 'Upload failed'") &&
+    appSrc.includes('m.retry = async () => {') &&
+    appSrc.includes('function failMedia(m: Msg)') &&
+    appSrc.includes("if (offlineNow) return toast('Offline. Try later.')") &&
+    appSrc.includes('messages: S.messages.filter((m) => !m.pending && !m.failed).slice(-SNAP_MESSAGES)') &&
+    appSrc.includes('m.pending || m.failed ||'),
+  'captions ride with photo and voice, failed bubbles keep Retry, stay out of snapshots and survive reconcile',
+)
+
 await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

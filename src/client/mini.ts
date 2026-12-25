@@ -2,6 +2,30 @@
 
 import { TOKEN_KEY, isWidgetInstalled, markWidgetInstalled, platformKind } from './widget'
 
+const MT = {
+  home: 'Keep it on your home screen',
+  sheet: 'Add from Safari’s share sheet.',
+  beside: 'One screen beside the full app.',
+  share: 'My circle, one screen away.',
+  ios: 'Safari: Share → Add to Home Screen.',
+  android: 'Chrome menu → Install app.',
+  desktop: 'Use your browser’s install button.',
+  none: 'No signals yet.',
+  quick: 'Quick message…',
+  offline: 'Offline — showing the last update. ',
+  glance: 'A glance, not the whole room. ',
+  gate1: 'Sign in to Orbit on this device first.',
+  gate2: 'Open Orbit, then tap its Widget link once.',
+  deleted: 'message deleted',
+  photo: 'Photo',
+  voice: 'Voice note',
+  signal: 'Signal',
+  you: 'You',
+  someone: 'Someone',
+  again: 'Install again',
+  open: 'Open Orbit',
+}
+
 type Me = { id: string; name: string; hue: number; lastReadSeq: number }
 type Msg = { id: string; memberId: string; kind: string; body: string | null; meta: any; deleted: boolean; createdAt: number }
 type Circle = { id: string; name: string; code: string }
@@ -142,10 +166,10 @@ async function rememberSession() {
 }
 
 function summary(m: Msg): string {
-  if (m.deleted) return 'message deleted'
-  if (m.kind === 'photo') return 'Photo'
-  if (m.kind === 'voice') return 'Voice note'
-  if (m.kind === 'pulse') return m.meta?.label || 'Signal'
+  if (m.deleted) return MT.deleted
+  if (m.kind === 'photo') return MT.photo
+  if (m.kind === 'voice') return MT.voice
+  if (m.kind === 'pulse') return m.meta?.label || MT.signal
   return m.body || ''
 }
 
@@ -169,8 +193,8 @@ function installRow(): HTMLElement {
   mark.innerHTML = kind === 'ios' ? SHARE_ICON : INSTALL_ICON
   const copy = el('div', 'widget-install-copy')
   copy.append(
-    el('b', '', 'Keep it on your home screen'),
-    el('span', '', kind === 'ios' ? 'Add from Safari’s share sheet.' : 'One screen beside the full app.'),
+    el('b', '', MT.home),
+    el('span', '', kind === 'ios' ? MT.sheet : MT.beside),
   )
   const add = el('button', 'widget-install-btn', 'Add') as HTMLButtonElement
   add.type = 'button'
@@ -198,7 +222,7 @@ async function installWidget(row: HTMLElement, kind: 'ios' | 'android' | 'deskto
     }
   } else if (kind === 'ios' && typeof navigator.share === 'function') {
     try {
-      await navigator.share({ title: 'Orbit Now', text: 'My circle, one screen away.', url: location.origin + '/mini' })
+      await navigator.share({ title: 'Orbit Now', text: MT.share, url: location.origin + '/mini' })
       return
     } catch (e) {
       if ((e as any)?.name === 'AbortError') return
@@ -212,11 +236,7 @@ async function installWidget(row: HTMLElement, kind: 'ios' | 'android' | 'deskto
   const tip = el(
     'div',
     'widget-install-tip',
-    kind === 'ios'
-      ? 'Safari: Share → Add to Home Screen.'
-      : kind === 'android'
-        ? 'Chrome menu → Install app.'
-        : 'Use your browser’s install button.',
+    kind === 'ios' ? MT.ios : kind === 'android' ? MT.android : MT.desktop,
   )
   row.append(tip)
 }
@@ -255,11 +275,11 @@ function layout() {
 
   const peek = el('div', 'peek')
   const tail = messages.slice(-3)
-  if (tail.length === 0) peek.append(el('div', 'line dim', 'No signals yet.'))
+  if (tail.length === 0) peek.append(el('div', 'line dim', MT.none))
   for (const m of tail) {
     const line = el('div', 'line')
     const who = members.find((x) => x.id === m.memberId)
-    line.append(el('b', '', m.memberId === me!.id ? 'You' : who?.name || 'Someone'))
+    line.append(el('b', '', m.memberId === me!.id ? MT.you : who?.name || MT.someone))
     line.append(el('span', '', summary(m)))
     peek.append(line)
   }
@@ -288,7 +308,7 @@ function layout() {
   const form = document.createElement('form')
   const input = document.createElement('input')
   input.type = 'text'
-  input.placeholder = 'Quick message…'
+  input.placeholder = MT.quick
   input.setAttribute('aria-label', 'Quick message')
   input.autocomplete = 'off'
   const send = el('button') as HTMLButtonElement
@@ -310,12 +330,12 @@ function layout() {
   })
 
   const note = el('div', 'note')
-  note.append(document.createTextNode(offline ? 'Offline — showing the last update. ' : 'A glance, not the whole room. '))
-  const full = el('a', '', 'Open Orbit') as HTMLAnchorElement
+  note.append(document.createTextNode(offline ? MT.offline : MT.glance))
+  const full = el('a', '', MT.open) as HTMLAnchorElement
   full.href = '/'
   note.append(full)
   if (installed) {
-    const again = el('button', 'note-link', 'Install again') as HTMLButtonElement
+    const again = el('button', 'note-link', MT.again) as HTMLButtonElement
     again.type = 'button'
     again.addEventListener('click', () => {
       installed = false
@@ -456,10 +476,10 @@ function gate() {
   root.innerHTML = ''
   const box = el('div', 'peek')
   box.append(
-    el('div', 'line', 'Sign in to Orbit on this device first.'),
-    el('div', 'line dim', 'Open Orbit, then tap its Widget link once.'),
+    el('div', 'line', MT.gate1),
+    el('div', 'line dim', MT.gate2),
   )
-  const link = el('a', 'note', 'Open Orbit') as HTMLAnchorElement
+  const link = el('a', 'note', MT.open) as HTMLAnchorElement
   link.href = '/'
   root.append(box, link)
   // Installation does not need a session: let a signed-out device add the

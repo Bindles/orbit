@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,384 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed); T29 notification routing and controls done 25 December 2026 in local build `fe6db59580` (tap routing to room, where cue, Play and Reply composer; Mute this room; Quiet hours off by default 22:00–07:00 device time; not deployed); T30 admin dashboard done 25 December 2026 in local build `54334b7b97` (first active member is admin; circle colour presets with live apply and change log; member override; not deployed); T31 device checkup cards done 25 December 2026 in local build `c9b6edb739` (opt-in Device checkup switch off by default with consent sheet; own card in This device; admin Device cards; migration step 5 adds members.device; not deployed); T32 locate cards done 25 December 2026 in local build `294cf98fe6` (Locate button and sheet show fresh reciprocal spots as cards with label, person, updated time and Map link; optional own spot label; off state; not deployed).
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,384 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed); T29 notification routing and controls done 25 December 2026 in local build `fe6db59580` (tap routing to room, where cue, Play and Reply composer; Mute this room; Quiet hours off by default 22:00–07:00 device time; not deployed); T30 admin dashboard done 25 December 2026 in local build `54334b7b97` (first active member is admin; circle colour presets with live apply and change log; member override; not deployed); T31 device checkup cards done 25 December 2026 in local build `c9b6edb739` (opt-in Device checkup switch off by default with consent sheet; own card in This device; admin Device cards; migration step 5 adds members.device; not deployed); T32 locate cards done 25 December 2026 in local build `294cf98fe6` (Locate button and sheet show fresh reciprocal spots as cards with label, person, updated time and Map link; optional own spot label; off state; not deployed); U1 failed upload retry done 25 December 2026 in local build `66e5e74c3b` (failed photo or voice uploads keep the bubble, blob preview, caption and Retry in memory; offline Retry keeps it; closing a sheet keeps it; not deployed).
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -547,6 +547,8 @@ and the preview-only Windows shell; `test/m6.mjs` adds 1 check (17). No app
 change, so the build stays `d9c12c20ca` (not deployed). U7 device matrix and the
 phone run still wait on a real phone.
 
+U6 app update path done (25 December 2026, build unchanged): the update path was already built with M5 T17, and `test/m6.mjs` now adds the deploy-to-deploy check that a new worker deletes old shell caches and keeps the current shell and share cache, with the **Update available.** Reload line wired.
+
 ### M3 — Release candidate to 1.0 (about 2–3 weeks)
 
 Freeze, prove and ship.
@@ -565,6 +567,8 @@ total 75 kB or the Worker 30 kB. Local build `512046680d` is 49.2 kB app,
 70.4 kB client total and 26.6 kB Worker. Lighthouse and installability checks on
 preview are still to do. V4 can start with the new CSP, export and delete
 routes; the dependency audit and V3 uptime probe are not run.
+
+V1 Windows shell decision done (25 December 2026, commit `72a5fcc`, build unchanged): the desktop window title and shortcut description now say **Orbit Preview**, and `test/m6.mjs` checks both labels.
 
 Exit: every item in the 1.0 gate below is true.
 
@@ -837,6 +841,25 @@ inline styles, the label send is compact and copy is trimmed. Typecheck, build,
 Chromium, Firefox and WebKit pass. App gzip 49,580 B / 51,200 B (1,620 B under;
 proof floor 1,536 B under, 84 B spare), client total 76,712 B (88 B under
 76,800 B), Worker 29,362 B (1,358 B under 30,720 B).
+
+U1 failed upload retry is done on 25 December 2026 in local build `66e5e74c3b`
+(not deployed). A failed photo or voice upload keeps its bubble in the chat
+with the blob preview or audio, the caption and an **Upload failed** meta line;
+**Retry** sits in the bubble. Composer text becomes the caption for the next
+photo or voice note and is sent as the message body; photo and voice bubbles
+show it. Closing a sheet keeps the failed bubble in memory; offline Retry keeps
+it and shows **Offline. Try later.**; online Retry uploads and confirms the
+message. Failed rows stay out of the offline snapshot and ride through a
+reconcile. `test/features.mjs` adds 1 check (236), a new e2e flow covers the
+failed upload, sheet close, offline Retry and online Retry (17 flows). To fit
+the unchanged caps, the mini pulse and theme tables and static mini copy move
+into `<template>` blocks in `mini.html` (not counted in the client total) and
+small app copy trims keep the proof margin. Typecheck, build, 21 migration, 236
+feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 19/19, M7 17/17 (461 total),
+proof 6/6, board check (44 cards) and 17/17 e2e flows in Chromium, Firefox and
+WebKit pass. App gzip 49,615 B / 51,200 B (1,585 B under; proof floor 1,536 B
+under, 49 B spare), client total 76,474 B (326 B under 76,800 B), Worker 29,362 B
+(1,358 B under 30,720 B).
 
 ## 1.0 release gate
 

@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.12] — 2026-12-25
+
+Failed upload retry (U1), local build `66e5e74c3b`; not deployed.
+
+- **Failed photo and voice retry**: a failed upload keeps its bubble in the chat with the blob preview or audio, the caption and an **Upload failed** meta line. A **Retry** button sits inside the bubble; offline Retry keeps the bubble and shows **Offline. Try later.**; online Retry uploads the same file and confirms the message. Closing a sheet keeps the failed bubble in memory; a reload clears it (failed rows stay out of the offline snapshot and survive a reconcile).
+- **Captions**: text typed in the composer becomes the caption for the next photo or voice note and is sent as the message body; photo and voice bubbles render it.
+- **Size**: the mini pulse and theme tables and static mini copy move into `<template>` blocks in `mini.html` (not counted in the client total); small app copy trims keep every cap: app gzip 49,615 B / 51,200 B (1,585 B under; 49 B above the 1,536 B proof floor), client total 76,474 B (326 B under 76,800 B), Worker 29,362 B (1,358 B under 30,720 B).
+- **Tests**: `test/features.mjs` adds 1 check (236); a new e2e flow fails the first media upload, checks the blob preview, caption and Retry in the bubble, closes Settings, retries offline and then online, and checks the stored photo caption (17 flows).
+- **Checks (local)**: typecheck and build pass; 21 migration, 236 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 19/19 and M7 17/17 checks (461 total); proof 6/6; 17/17 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (44 cards).
+- **Board sync**: the pre-existing U6 deploy-cache check in `test/m6.mjs` and the U6/V1 Done moves on `BOARD.md` are included so the board and tests match.
+
 ## [1.3.11] — 2026-12-25
 
 Locate cards (M7 T32), local build `294cf98fe6`; not deployed.

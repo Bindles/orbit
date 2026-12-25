@@ -50,13 +50,6 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - done-when: D1 export and an independent R2 object copy are scheduled. Restoring D1 and media to preview is tested. If an independent media copy is not possible, record the accepted media RPO in writing. RPO (most data we can lose) and RTO (time to restore) are written down.
 - next: Export D1, restore it on preview, decide where R2 copies live, and write RPO/RTO in `docs/OPERATIONS.md`.
 
-### U1 — Failed upload retry
-- milestone: M2
-- priority: P1
-- size: M
-- done-when: A failed photo or voice upload keeps the bubble, the file and the caption with a Retry button. It survives closing the sheet. Tested offline.
-- next: Keep the failed upload in memory and render Retry in the bubble.
-
 ### U2 — Offline text outbox
 - milestone: M2
 - priority: P1
@@ -85,26 +78,12 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - done-when: Every Settings control has a label. Core flows meet WCAG 2.2 AA for contrast, keyboard, focus, 200% zoom, target size and reduced motion. An axe check runs in CI. 320 px width works.
 - next: Audit Settings labels and contrast, then add the axe check to `bun run check`.
 
-### U6 — App update path
-- milestone: M2
-- priority: P1
-- size: S
-- done-when: A new deploy shows "Update available" in the app. Old caches are deleted. A deploy-to-deploy test passes.
-- next: Show an update button when the service worker reports a waiting version.
-
 ### U7 — Device matrix
 - milestone: M2
 - priority: P0
 - size: M
 - done-when: Test and record: iOS installed PWA (16.4+), Android Chrome with share target, Windows Chrome and Edge, macOS Safari. Cover install, push, offline launch, reconnect and the 320 px layout.
 - next: Run the flows on each named device and record the results in docs.
-
-### V1 — Windows shell decision
-- milestone: M3
-- priority: P1
-- size: S or L
-- done-when: Default: label the shell "preview" for 1.0. If it must ship, add a signed installer, update path and remove localhost auto-open from the release build.
-- next: README now labels the shell preview only; label it preview in the app for 1.0.
 
 ### V3 — Health and alerts
 - milestone: M3
@@ -181,6 +160,27 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### U1 — Failed upload retry
+- milestone: M2
+- priority: P1
+- size: M
+- done-when: A failed photo or voice upload keeps the bubble, the file and the caption with a Retry button. It survives closing the sheet. Tested offline.
+- note: Done in local build `66e5e74c3b` (not deployed). Failed photo and voice bubbles keep the blob preview, caption and a Retry button in memory; closing a sheet keeps them; offline Retry keeps the bubble; online Retry uploads and confirms. 236 feature checks, proof and 17 e2e flows pass.
+
+### U6 — App update path
+- milestone: M2
+- priority: P1
+- size: S
+- done-when: A new deploy shows "Update available" in the app. Old caches are deleted. A deploy-to-deploy test passes.
+- note: Done in local check; `test/m6.mjs` checks deploy-to-deploy old cache cleanup and the Update available Reload line; feature built with M5 T17.
+
+### V1 — Windows shell decision
+- milestone: M3
+- priority: P1
+- size: S or L
+- done-when: Default: label the shell "preview" for 1.0. If it must ship, add a signed installer, update path and remove localhost auto-open from the release build.
+- note: Done in commit `72a5fcc`; desktop window title and shortcut description say Orbit Preview; `test/m6.mjs` covers both labels.
 
 ### T32 — Locate cards
 - milestone: M7

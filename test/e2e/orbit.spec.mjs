@@ -1,5 +1,8 @@
 // Browser end-to-end flows against the locally built app.
+import { fileURLToPath } from 'node:url'
 import { BASE, enterRoom, expect, messageRow, openView, request, test, visibleSheet } from './helpers.mjs'
+
+const photoFixture = fileURLToPath(new URL('../fixtures/photo.jpg', import.meta.url))
 
 test('sign in with a key and open the room', async ({ page, circle }) => {
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' })
@@ -565,4 +568,61 @@ test('locate cards list shared spots with labels and turn off', async ({ page, c
   await page.locator('.where').getByRole('button', { name: 'Locate' }).click()
   await expect(visibleSheet(page).getByText('Sharing is off.')).toBeVisible()
   await expect(visibleSheet(page).locator('.spot-card')).toHaveCount(0)
+})
+
+test('failed photo upload keeps file and caption for offline retry', async ({ page, context, circle }) => {
+  // Fail the first media upload in the page itself so the test works when the
+  // service worker sits in front of the network (WebKit).
+  await page.addInitScript(() => {
+    const realFetch = window.fetch.bind(window)
+    let fail = true
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input)
+      if (fail && url.includes('/api/media')) {
+        fail = false
+        return Promise.reject(new TypeError('Failed to fetch'))
+      }
+      return realFetch(input, init)
+    }
+  })
+  await enterRoom(page, circle)
+  const caption = `Retry me ${Date.now()}`
+  await page.locator('.composer textarea').fill(caption)
+  const chooser = page.waitForEvent('filechooser')
+  await page.locator('.cbtn[aria-label="Add photo"]').click()
+  await (await chooser).setFiles(photoFixture)
+  const row = page.locator('.msg.own').filter({ hasText: caption }).last()
+  const bubble = row.locator('.bubble.photo')
+  await expect(bubble).toBeVisible({ timeout: 15_000 })
+  await expect(row.locator('.meta-line')).toContainText('Upload failed')
+  await expect(bubble.locator('.cap')).toHaveText(caption)
+  await expect(bubble.locator('img')).toHaveAttribute('src', /^blob:/)
+  await expect(bubble.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+  // The failed upload survives closing a sheet.
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  await visibleSheet(page).locator('.close').click()
+  await expect(page.locator('.sheet')).toHaveCount(0)
+  await expect(bubble.locator('.cap')).toHaveText(caption)
+  await expect(bubble.locator('img')).toHaveAttribute('src', /^blob:/)
+  await expect(bubble.getByRole('button', { name: 'Retry' })).toBeVisible()
+
+  // Offline Retry keeps the failed bubble; online Retry uploads it once.
+  await context.setOffline(true)
+  await expect(page.locator('.offline-line')).toBeVisible()
+  await bubble.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.locator('.toast').filter({ hasText: 'Offline. Try later.' })).toBeVisible()
+  await expect(row.locator('.meta-line')).toContainText('Upload failed')
+  await context.setOffline(false)
+  await expect(page.locator('.offline-line')).toBeHidden()
+  const posted = page.waitForResponse((res) => res.url() === BASE + '/api/messages' && res.request().method() === 'POST')
+  await bubble.getByRole('button', { name: 'Retry' }).click()
+  expect((await posted).status()).toBe(200)
+  await expect(bubble.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+  await expect(row.locator('.meta-line')).not.toContainText('Upload failed')
+  await expect(bubble.locator('.cap')).toHaveText(caption)
+  await expect(bubble.locator('img')).toHaveAttribute('src', /\/api\/t\/m\//)
+  const history = await request('GET', '/api/messages?limit=50', { token: circle.owner.token })
+  expect(history.data.messages.some((m) => m.kind === 'photo' && m.body === caption)).toBe(true)
 })

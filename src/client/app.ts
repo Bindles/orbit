@@ -44,6 +44,8 @@ type Msg = {
   deleted: boolean
   pinned: boolean
   pending?: boolean
+  failed?: boolean
+  retry?: () => Promise<boolean>
 }
 type Moment = { id: string; title: string; at: number | null; kind: string; createdBy: string; createdAt: number }
 type SharedFileMeta = { key: string; name: string }
@@ -213,10 +215,9 @@ const pushBody = (sub: PushSubscriptionJSON) => ({
 })
 const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
-const TONE_NOTICE = 'Selected text and tone go to Freebuff, an outside provider.'
-const PREVIEW_NOTICE =
-  'Push service (Apple, Google or Mozilla) gets sender and text. Off: no message text.'
-const CHECKUP_NOTICE = 'Share battery, storage, connection, version and alerts. Admin sees cards; stop any time.'
+const TONE_NOTICE = 'Selected text goes to Freebuff, an outside provider.'
+const PREVIEW_NOTICE = 'Push (Apple, Google or Mozilla) gets sender and text. Off: no message text.'
+const CHECKUP_NOTICE = 'Share device details with the circle. Stop any time.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -1073,6 +1074,16 @@ function clearDraft() {
   }
 }
 
+/** A caption typed in the composer rides with the next photo or voice note. */
+function takeCaption(): string | null {
+  const text = textareaEl?.value.trim()
+  if (!text) return null
+  textareaEl.value = ''
+  autoGrow()
+  clearDraft()
+  return text
+}
+
 function clearAllDrafts() {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
@@ -1604,7 +1615,7 @@ function writeSnapshot() {
         circle: S.circle!,
         members: S.members,
         reserved: S.reserved,
-        messages: S.messages.slice(-SNAP_MESSAGES),
+        messages: S.messages.filter((m) => !m.pending && !m.failed).slice(-SNAP_MESSAGES),
         pinned: S.pinned,
         moments: S.moments,
         counts: S.counts || { messages: 0, photos: 0 },
@@ -1704,7 +1715,7 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   // post-boot rows, and drop any id/clientId copy the boot page also carries.
   const maxSeq = data.messages.reduce((n, m) => Math.max(n, m.seq), 0)
   const carry = before.filter(
-    (m) => (m.pending || (m.seq < 1e15 && m.seq > maxSeq)) && msgIndex(data.messages, m) < 0,
+    (m) => (m.pending || m.failed || (m.seq < 1e15 && m.seq > maxSeq)) && msgIndex(data.messages, m) < 0,
   )
   const nextMessages = mergeMessages(data.messages, carry)
   const changed =
@@ -2066,7 +2077,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     el(
       'p',
       { class: 'fine mt6' },
-      'Your 16-key. No key? Make one.',
+      '16-key. No key? Make one.',
     ),
   )
 
@@ -2217,7 +2228,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'lede' },
-        'Chat, locate and checkup. Private.',
+        'Chat, locate, checkup. Private.',
       ),
       seg,
       form,
@@ -3203,6 +3214,7 @@ function bubbleFor(m: Msg): HTMLElement {
         play.innerHTML = ICON.play
       }
     })
+    if (m.body) bubble.append(el('div', { class: 'cap' }, linkify(m.body)))
     return bubble
   }
 
@@ -3250,6 +3262,7 @@ function bubbleFor(m: Msg): HTMLElement {
     const open = el('button', { class: 'photo-open', type: 'button', 'aria-label': 'Open photo' }, img)
     open.addEventListener('click', () => openLightbox(full))
     const bubble = el('div', { class: 'bubble photo' }, open)
+    if (m.body) bubble.append(el('div', { class: 'cap' }, linkify(m.body)))
     img.addEventListener('load', () => {
       img.classList.add('loaded')
       measureStreamSoon()
@@ -3313,12 +3326,14 @@ function messageNode(m: Msg, prev: Msg | undefined): HTMLElement {
   if (!mine && !run) {
     stack.append(el('div', { class: 'meta-line' }, el('b', { style: { fontWeight: '600', color: 'var(--ink-soft)' } }, author?.name || 'Former member'), clock(m.createdAt)))
   }
-  stack.append(bubbleFor(m))
+  const bubble = bubbleFor(m)
+  if (m.failed) bubble.append(el('button', { class: 'send-retry', type: 'button', onclick: () => void retryUpload(m) }, 'Retry'))
+  stack.append(bubble)
   const reacts = reactionRow(m)
   if (reacts) stack.append(reacts)
   if (mine) {
     stack.append(
-      el('div', { class: 'meta-line' }, m.pending ? 'sending…' : clock(m.createdAt), receiptFor(m)),
+      el('div', { class: 'meta-line' }, m.pending ? 'sending…' : m.failed ? 'Upload failed' : clock(m.createdAt), m.failed ? null : receiptFor(m)),
     )
   }
   node.append(stack)
@@ -3953,7 +3968,7 @@ function ingest(m: Msg) {
   const atBottom = nearBottom()
   const i = msgIndex(S.messages, m)
   if (i >= 0) {
-    const merged = { ...S.messages[i], ...m, pending: false }
+    const merged = { ...S.messages[i], ...m, pending: false, failed: false }
     S.messages[i] = merged
     replaceMessageNode(merged)
   } else {
@@ -4473,33 +4488,44 @@ function sendPulse(p: { emoji: string; label: string }, tile?: HTMLElement) {
 /* media                                                              */
 /* ------------------------------------------------------------------ */
 
-async function sendMedia(kind: 'photo' | 'voice', blob: Blob, meta: Record<string, any>, url: string): Promise<void> {
-  if (offlineNow || !S.me) {
-    URL.revokeObjectURL(url)
-    return
+function failMedia(m: Msg) {
+  m.pending = false
+  m.failed = true
+  replaceMessageNode(m)
+}
+
+async function retryUpload(m: Msg) {
+  if (offlineNow) return toast('Offline. Try later.')
+  if (!m.retry) return
+  m.failed = false
+  m.pending = true
+  replaceMessageNode(m)
+  if (await m.retry()) {
+    URL.revokeObjectURL(m.mediaUrl || '')
+    m.retry = undefined
   }
-  const m = optimistic(kind, null, meta, url)
-  const done = () => URL.revokeObjectURL(url)
+}
+
+async function sendMedia(kind: 'photo' | 'voice', blob: Blob, meta: Record<string, any>, url: string, caption: string | null = null): Promise<void> {
+  if (offlineNow || !S.me) return URL.revokeObjectURL(url)
+  const m = optimistic(kind, caption, meta, url)
   let key = ''
-  const retry = async (): Promise<boolean> => {
+  m.retry = async () => {
     if (offlineNow || !S.me) return false
-    if (msgIndex(S.messages, m) < 0) ingest(m)
+    m.failed = false
     try {
-      // Reuse a key that already uploaded; only a failed upload calls upload again.
       if (!key) key = await upload(blob)
-    } catch (e) {
-      const i = msgIndex(S.messages, m)
-      if (i >= 0) {
-        S.messages.splice(i, 1)
-        rebuildStream()
-      }
-      showSendError(errorText(errCode(e)), retry, done)
+    } catch {
+      failMedia(m)
       return false
     }
     m.meta.mediaKey = key
-    return flushUpload(m, false, done)
+    return flushUpload(m, false)
   }
-  if (await retry()) done()
+  if (await m.retry()) {
+    URL.revokeObjectURL(url)
+    m.retry = undefined
+  }
 }
 
 function pickPhoto() {
@@ -4511,7 +4537,7 @@ function pickPhoto() {
     toast('Preparing photo…', 1400)
     try {
       const { blob, w, h } = await shrink(file)
-      void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob))
+      void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob), takeCaption())
     } catch (e) {
       toastError(e, 'media_required')
     }
@@ -4574,12 +4600,12 @@ async function upload(blob: Blob): Promise<string> {
   return data.key
 }
 
-async function flushUpload(m: Msg, quiet = false, cleanup?: () => void): Promise<boolean> {
+async function flushUpload(m: Msg, quiet = false): Promise<boolean> {
   const token = S.token
   try {
     const res = await api<{ message: Msg }>('/api/messages', {
       softAuth: true,
-      body: { kind: m.kind, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta },
+      body: { kind: m.kind, body: m.body, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta },
     })
     if (token !== S.token) return false
     const i = msgIndex(S.messages, m)
@@ -4604,26 +4630,16 @@ async function flushUpload(m: Msg, quiet = false, cleanup?: () => void): Promise
       clearSendError()
       return true
     }
-    if (i >= 0 && S.messages[i].pending) {
-      S.messages.splice(i, 1)
-      rebuildStream()
-    }
     if (quiet) {
+      if (i >= 0 && S.messages[i].pending) {
+        S.messages.splice(i, 1)
+        rebuildStream()
+      }
       toast(errorText(code))
       return false
     }
-    showSendError(
-      errorText(code),
-      async () => {
-        if (offlineNow || !S.me) return false
-        if (msgIndex(S.messages, m) < 0) {
-          m.pending = true
-          ingest(m)
-        }
-        return flushUpload(m, false, cleanup)
-      },
-      cleanup,
-    )
+    // Media keeps its bubble, file and caption; Retry lives on the bubble.
+    failMedia(i >= 0 ? S.messages[i] : m)
     return false
   }
 }
@@ -4802,7 +4818,7 @@ async function openShared(id: string) {
         'FROM ANOTHER APP',
       ),
       el('h2', {}, 'Send to your orbit'),
-      el('p', { class: 'hint' }, 'Only this circle sees it.'),
+      el('p', { class: 'hint' }, 'Circle only.'),
     )
 
     const skipped = meta.skipped
@@ -4889,7 +4905,7 @@ async function openShared(id: string) {
       sendLabel.textContent = left === 1 ? 'Retry 1 item' : `Retry ${left} items`
       status.className = 'share-status bad'
       status.textContent = result.sent
-        ?         'Some failed. Check signal.'
+        ?         'Some failed.'
         : 'Nothing sent.'
     }
     send.addEventListener('click', () => void attempt())
@@ -5011,7 +5027,7 @@ function stopRecord(cancel: boolean) {
 }
 
 function sendVoice(blob: Blob, seconds: number) {
-  void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob))
+  void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob), takeCaption())
 }
 
 /* ------------------------------------------------------------------ */
@@ -5295,13 +5311,13 @@ function closePalette(restoreFocus = true, fromHistory = false, keepHistory = fa
 function paletteActions(): PaletteItem[] {
   return [
     { label: 'Jump to latest', hint: 'Newest message', icon: 'down', run: () => scrollToBottom(true) },
-    { label: 'Open your people', hint: 'People and calls', icon: 'people', modal: true, run: () => openPeople() },
-    { label: 'Shared moments', hint: 'Plans, countdowns', icon: 'calendar', modal: true, run: () => openMoments() },
-    { label: 'Spark something', hint: 'A spark or dare', icon: 'spark', modal: true, run: () => openPlay() },
+    { label: 'Open your people', hint: 'People, calls', icon: 'people', modal: true, run: () => openPeople() },
+    { label: 'Shared moments', hint: 'Plans', icon: 'calendar', modal: true, run: () => openMoments() },
+    { label: 'Spark something', hint: 'Spark or dare', icon: 'spark', modal: true, run: () => openPlay() },
     ...(S.circle && S.members.length + S.reserved.length >= S.config.capacity
       ? []
       : [
-          { label: 'Invite someone', hint: 'Link or circle code', icon: 'share', modal: true, run: () => openPeople(true) },
+          { label: 'Invite someone', hint: 'Invite link', icon: 'share', modal: true, run: () => openPeople(true) },
           {
             label: 'Copy invite link',
             hint: '24-hour invite link',
@@ -5315,12 +5331,12 @@ function paletteActions(): PaletteItem[] {
             },
           },
         ]),
-    { label: S.sharing ? 'Stop sharing' : 'Share my spot', hint: 'Neighbourhood only', icon: 'compass', run: () => void setSharing(!S.sharing) },
-    { label: 'Locate', hint: 'Last shared spots', icon: 'spot', modal: true, run: () => openLocate() },
-    { label: 'Start a voice note', hint: 'Hold a thought', icon: 'mic', run: () => void toggleRecord() },
+    { label: S.sharing ? 'Stop sharing' : 'Share my spot', hint: 'Nearby spots', icon: 'compass', run: () => void setSharing(!S.sharing) },
+    { label: 'Locate', hint: 'Last spots', icon: 'spot', modal: true, run: () => openLocate() },
+    { label: 'Start a voice note', hint: 'Hold to talk', icon: 'mic', run: () => void toggleRecord() },
     { label: 'Settings', hint: 'Name, look, alerts', icon: 'settings', modal: true, run: () => openSettings() },
-    { label: localStorage.getItem(LS.sound) === 'off' ? 'Turn sounds on' : 'Turn sounds off', hint: 'This device only', icon: localStorage.getItem(LS.sound) === 'off' ? 'volume' : 'mute', run: () => { const on = localStorage.getItem(LS.sound) === 'off'; localStorage.setItem(LS.sound, on ? 'on' : 'off'); if (on) Sound.play('pulse'); toast(on ? 'Sounds on' : 'Sounds off') } },
-    { label: isInstalledApp() ? 'Open Orbit Now' : 'Install Orbit', hint: isInstalledApp() ? 'The one-screen tile' : 'One tap from home', icon: 'install', modal: !isInstalledApp(), run: () => (isInstalledApp() ? openWidget() : openInstall()) },
+    { label: localStorage.getItem(LS.sound) === 'off' ? 'Sound on' : 'Sound off', hint: 'This device', icon: localStorage.getItem(LS.sound) === 'off' ? 'volume' : 'mute', run: () => { const on = localStorage.getItem(LS.sound) === 'off'; localStorage.setItem(LS.sound, on ? 'on' : 'off'); if (on) Sound.play('pulse'); toast(on ? 'Sounds on' : 'Sounds off') } },
+    { label: isInstalledApp() ? 'Open Orbit Now' : 'Install Orbit', hint: isInstalledApp() ? 'One-screen tile' : 'One tap away', icon: 'install', modal: !isInstalledApp(), run: () => (isInstalledApp() ? openWidget() : openInstall()) },
   ]
 }
 
@@ -5466,7 +5482,7 @@ function openPalette(opener?: HTMLElement | null) {
   const input = el('input', {
     class: 'palette-input',
     type: 'search',
-    placeholder: 'Search messages or a command…',
+    placeholder: 'Search or a command…',
     'aria-label': 'Search or run a command',
     role: 'combobox',
     'aria-controls': 'palette-results',
@@ -6823,22 +6839,22 @@ function copyText(text: string, kind: 'link' | 'code' | 'invite' | 'key' = 'link
 function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
   const box = el('div', { class: 'install-fallback' })
   let title = 'On this browser'
-  let subtitle = 'Use the address bar icon.'
+  let subtitle = 'Use the address bar.'
   let first = 'Address bar'
   let second = 'Install Orbit'
-  let note = 'Safari Mac: File → Add to Dock.'
+  let note = 'Safari: File → Add to Dock.'
   if (kind === 'ios') {
-    title = 'On iPhone or iPad'
+    title = 'On iPhone/iPad'
     subtitle = 'Safari share sheet.'
     first = 'Tap Share'
     second = 'Add to Home Screen'
-    note = 'Open in Safari first.'
+    note = 'Use Safari first.'
   } else if (kind === 'android') {
     title = 'On Android'
     subtitle = 'Chrome: menu, Install.'
     first = 'Open menu'
     second = 'Install app'
-    note = 'Chrome: “Add to Home screen”.'
+    note = 'Chrome: Add to Home screen.'
   }
   box.append(
     el(
@@ -6870,7 +6886,7 @@ function openInstall() {
       ? 'Orbit installed'
       : 'Already installed'
     : native
-      ? 'Your circle, one tap away'
+      ? 'Your circle, one tap.'
       : kind === 'ios'
         ? 'Orbit, in two taps'
         : kind === 'desktop'
@@ -6878,13 +6894,13 @@ function openInstall() {
           : 'Orbit at home'
   const subtitle = installed
     ? desktopShell
-      ? 'No browser bar or tabs.'
+      ? 'No browser bar.'
       : 'No address bar.'
     : native
-      ? 'Full screen, one tap.'
+      ? 'Full screen.'
       : kind === 'ios'
         ? 'Share sheet. No store.'
-        : 'With your apps. No store.'
+        : 'With your apps.'
   const heroTitle = el('h2', {}, title)
   const heroHint = el('p', { class: 'hint' }, subtitle)
   openSheet((panel) => {
@@ -6912,7 +6928,7 @@ function openInstall() {
           el(
             'div',
             {},
-            el('b', {}, desktopShell ? 'Desktop app' : 'Installed on this device'),
+            el('b', {}, desktopShell ? 'Desktop app' : 'Installed here'),
             el('span', {}, desktopShell ? 'Already Orbit.' : 'Already installed.'),
           ),
         ),
@@ -6924,7 +6940,7 @@ function openInstall() {
         el('span', { class: 'btn-ic', html: ICON.install }),
         'Install Orbit',
       )
-      const nativeNote = el('p', { class: 'hint install-note' }, 'One tap installs it.')
+      const nativeNote = el('p', { class: 'hint install-note' }, 'One tap installs.')
       const fallbackSlot = el('div', { class: 'install-fallback-slot' })
       install.addEventListener('click', async () => {
         const ev = S.canInstall
@@ -6936,7 +6952,7 @@ function openInstall() {
           if (choice && choice.outcome === 'accepted') {
             Sound.play('join')
             closeSheet()
-            toast('Look for Orbit at home.', 3200)
+            toast('Find Orbit at home.', 3200)
             return
           }
         } catch {
@@ -6945,7 +6961,7 @@ function openInstall() {
         install.remove()
         nativeNote.remove()
         heroTitle.textContent = kind === 'ios' ? 'Orbit, in two taps' : kind === 'desktop' ? 'Orbit on desktop' : 'Orbit at home'
-        heroHint.textContent = kind === 'ios' ? 'Share sheet. No store.' : 'Menu, Install. No store.'
+        heroHint.textContent = kind === 'ios' ? 'Share sheet. No store.' : 'Menu, Install.'
         fallbackSlot.append(installFallback(kind))
       })
       panel.append(install, nativeNote, fallbackSlot)
@@ -6961,11 +6977,11 @@ function openInstall() {
       el(
         'div',
         { class: 'widget-card-copy' },
-        el('b', {}, widgetHere ? 'Open Orbit Now' : 'Add Orbit Now to home screen'),
+        el('b', {}, widgetHere ? 'Open Orbit Now' : 'Add Orbit Now to home'),
         el(
           'span',
           {},
-          widgetHere ? 'Your tile is ready.' : 'Last lines, six signals, quick reply.',
+          widgetHere ? 'Your tile is ready.' : 'Last lines, six signals.',
         ),
       ),
       el('span', { class: 'widget-card-go', 'aria-hidden': 'true' }, '→'),
@@ -7141,7 +7157,7 @@ function openCheckup() {
       el('h2', {}, 'Device checkup'),
       el('p', { class: 'hint' }, 'What this browser can read.'),
       el('div', { class: 'field' }, el('label', {}, 'This device'), card, note),
-      el('p', { class: 'fine' }, 'Missing fields show Not readable.'),
+      el('p', { class: 'fine' }, 'Blank fields: Not readable.'),
     )
     const paint = (d: Checkup | null) => {
       card.replaceChildren(checkupCard(S.me?.name || 'This device', d))
@@ -7234,7 +7250,7 @@ function openDevices() {
       if (!sessions.length) list.append(el('p', { class: 'hint' }, 'Loading…'))
       const others = sessions.filter((s) => !s.current)
       if (!others.length) return
-      const all = el('button', { class: 'btn', type: 'button' }, 'Sign out other devices')
+      const all = el('button', { class: 'btn', type: 'button' }, 'Sign out others')
       all.addEventListener('click', async () => {
         if (!S.me?.hasKey) {
           toast(KEY_NEED, 4200)
@@ -7681,7 +7697,7 @@ function openSettings() {
         'div',
         { class: 'field' },
         el('label', {}, 'Accent'),
-        el('div', { class: 'accent-row' }, sw, el('span', { class: 'accent-note' }, 'Tap a color or mix.')),
+        el('div', { class: 'accent-row' }, sw, el('span', { class: 'accent-note' }, 'Tap a colour.')),
       ),
     )
 
@@ -7927,8 +7943,8 @@ function openSettings() {
           kind === 'ios'
             ? 'Safari: Share → Add to Home Screen.'
             : kind === 'android'
-              ? 'Chrome: menu → Install app.'
-              :         'Use the address bar icon.',
+              ? 'Chrome: menu → Install.'
+              :         'Use the address bar.',
         ),
       )
     }

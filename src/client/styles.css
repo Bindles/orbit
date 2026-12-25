@@ -1133,6 +1133,21 @@ button[aria-disabled='true'] {
   word-break: break-all;
 }
 
+.bubble .cap {
+  flex-basis: 100%;
+  padding: 6px 8px 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bubble.voice .cap {
+  padding: 2px 4px 2px 6px;
+}
+
+.bubble .send-retry {
+  margin-top: 4px;
+}
+
 /* pulse bubble */
 .bubble.pulse {
   display: inline-flex;
@@ -1242,6 +1257,7 @@ button[aria-disabled='true'] {
 .bubble.voice {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 9px;
   min-width: 168px;
   padding: 8px 14px 8px 8px;
