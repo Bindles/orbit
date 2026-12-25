@@ -53,7 +53,7 @@ fn main() -> wry::Result<()> {
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title("Orbit")
+        .with_title("Orbit Preview")
         .with_inner_size(LogicalSize::new(470.0, 880.0))
         .with_min_inner_size(LogicalSize::new(360.0, 560.0))
         .build(&event_loop)

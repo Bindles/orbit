@@ -23,7 +23,7 @@ foreach ($link in $targets) {
     $shortcut = $shell.CreateShortcut($link)
     $shortcut.TargetPath = $exe
     $shortcut.WorkingDirectory = $PSScriptRoot
-    $shortcut.Description = 'Orbit - your circle, one tap away'
+    $shortcut.Description = 'Orbit Preview - your circle, one tap away'
     if (Test-Path $icon) { $shortcut.IconLocation = $icon }
     $shortcut.Save()
     Write-Host "Created $link"

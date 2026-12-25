@@ -408,6 +408,16 @@ check(
   'baseline, iPhone and Android push limits, preview shell and the in-app notes line up',
 )
 
+// V1: the Windows shell window and shortcut label the preview build.
+const desktopSource = readFileSync('desktop/src/main.rs', 'utf8')
+const shortcutSource = readFileSync('desktop/make-shortcut.ps1', 'utf8')
+check(
+  'Windows shell labels the preview build',
+  desktopSource.includes('.with_title("Orbit Preview")') &&
+    shortcutSource.includes("'Orbit Preview - your circle, one tap away'"),
+  'window title and shortcut description say Orbit Preview',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++
