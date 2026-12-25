@@ -99,20 +99,12 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - done-when: Test and record: iOS installed PWA (16.4+), Android Chrome with share target, Windows Chrome and Edge, macOS Safari. Cover install, push, offline launch, reconnect and the 320 px layout.
 - next: Run the flows on each named device and record the results in docs.
 
-### U8 — Honest platform docs
-- milestone: M2
-- priority: P1
-- size: S
-- done-when: README states push actions and limits per platform, the browser baseline and the Windows shell status. No claim outruns a tested device.
-- next: README and Settings now say iPhone shows no Reply/Open buttons and tapping opens Orbit, and that Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). Finish the per-platform push limits and browser baseline, and state the Windows shell status with V1.
-- note: Settings notification copy is per platform and `test/m6.mjs` adds 1 check (16) pairing it with the service worker actions; the settings e2e flow checks the note.
-
 ### V1 — Windows shell decision
 - milestone: M3
 - priority: P1
 - size: S or L
 - done-when: Default: label the shell "preview" for 1.0. If it must ship, add a signed installer, update path and remove localhost auto-open from the release build.
-- next: Label the shell preview in README and the app for 1.0.
+- next: README now labels the shell preview only; label it preview in the app for 1.0.
 
 ### V3 — Health and alerts
 - milestone: M3
@@ -189,6 +181,14 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### U8 — Honest platform docs
+- milestone: M2
+- priority: P1
+- size: S
+- done-when: README states push actions and limits per platform, the browser baseline and the Windows shell status. No claim outruns a tested device.
+- next: Done: README states the browser baseline, per-platform push limits and actions, and the preview-only Windows shell (25 December 2026).
+- note: Settings notification copy matched README in build `d9c12c20ca`; the README **Platform support and limits** section and **Preview only** Windows shell label were added on 25 December 2026 with 1 more `test/m6.mjs` check (17). No app change; build stays `d9c12c20ca`.
 
 ### R2 — One check command and CI
 - milestone: M0

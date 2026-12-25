@@ -3,8 +3,8 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `d9c12c20ca` (version `0.9.0`, commit `29486ae`), branch `main`,
-committed and pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
+Latest local build `d9c12c20ca` (version `0.9.0`), branch `main`, committed and
+pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
@@ -23,8 +23,12 @@ owns the Orbit site in Sites.
   checks and 1 browser flow cover the rules.
 - Push wording per platform: Settings tells iPhone users that alerts open Orbit
   with no Reply button, and Android and desktop users that alerts have Reply and
-  Open buttons. README, `test/m6.mjs` (16 checks) and the settings browser flow
+  Open buttons. README, `test/m6.mjs` (17 checks) and the settings browser flow
   match this wording.
+- U8 honest platform docs: README now has a **Platform support and limits**
+  section (browser baseline, push limits and actions for iPhone/iPad, Android
+  and desktop) and labels the Windows shell **Preview only**. The phone run is
+  still not recorded on a real device.
 - Live site copy updated to the new spec wording (private device manager for
   family and friends: chat, locate, initiate, checkup).
 - Docs sync: `docs/SPEC.md`, README, STATUS, PERF, DEPLOY, PHONE_TEST, SECURITY,
@@ -45,7 +49,7 @@ owns the Orbit site in Sites.
   375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. This copy change
   adds no launch work.
 - Checks: typecheck and build pass; 19 migration, 209 feature, 153 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 5/5, M6 16/16, M7 5/5 (417 total); proof 6/6; board
+  8/8, M5.2 2/2, M5.3 5/5, M6 17/17, M7 5/5 (418 total); proof 6/6; board
   check; e2e 12/12 flows in Chromium, Firefox and WebKit.
 
 ## Waits on you

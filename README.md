@@ -16,7 +16,7 @@ Orbit is a private circle for up to six people: presence, messages, voice notes,
 photos, one-tap signals, a shared calendar, sparks and little games, phone
 numbers with one-tap calling, one personal sign-in key, a toggleable "where are
 you", push notifications, member removal with reserved seats and one-time
-invite-back links — installable on iPhone, Android, Windows and the browser.
+invite-back links — installable on iPhone, Android and the browser, with a preview-only Windows shell.
 
 Roadmap history is in [ROADMAP.md](ROADMAP.md) and the kanban view in
 [BOARD.md](BOARD.md) (`bun run board`); [CHANGELOG.md](CHANGELOG.md) is the
@@ -90,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 417 checks
+bun run check              # typecheck, build, server, reset, 418 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -103,7 +103,7 @@ with `bun run local`:
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 12 schema-migration checks (no server needed)
-bun run test               # migrations + 398 checks against the local server
+bun run test               # migrations + 399 checks against the local server
 bun run test:e2e           # build, server, reset, 12 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
@@ -162,7 +162,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 16 and 5 checks (36 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 5 checks (37 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -261,6 +261,38 @@ open the same sheet. A native prompt is one tap; the fallback is a compact
 device cue, plus a copyable/shareable link for every other device. Once
 installed, the same entry opens **Orbit Now** directly instead of showing
 install instructions.
+
+## Platform support and limits
+
+- **Browser baseline (D5).** Current and previous major versions of Chrome,
+  Edge and Safari. On iPhone and iPad, web push needs iOS/iPadOS 16.4 or
+  newer. No legacy browsers. Firefox is not a supported browser or part of the
+  support matrix; the browser test suite still runs in Firefox as an extra
+  check.
+- **Push on iPhone and iPad.** Add Orbit to the Home Screen first; web push
+  needs iOS/iPadOS 16.4 or newer. Every push must show a notification, and
+  payloads over 4 KB fail. iPhone alerts do not show action buttons: tapping
+  one opens Orbit. Safari has no `beforeinstallprompt`, so installing uses the
+  share sheet, and iOS has no web share target (sharing into Orbit).
+- **Push on Android.** Android Chrome alerts carry **Reply** and **Open Orbit**
+  actions where notification actions are supported. The share target, app
+  shortcuts and the app-drawer icon need Orbit installed as an app (WebAPK);
+  there is no Play Store listing. A true home-screen widget needs a native
+  container; Orbit Now is an installable second screen instead.
+- **Push on the desktop.** Where the browser supports Web Push and
+  notification actions (Chrome and Edge on the desktop), alerts carry
+  **Reply** and **Open Orbit** actions. macOS Safari 17+ can Add to Dock.
+- **What push needs.** The Worker needs `VAPID_JWK`; without it Settings says
+  push is not set up. Permission is asked only when **Notifications** is turned
+  on, the switch is per device, and turning it off unsubscribes that device.
+  With **Push previews** off, the push service still receives the sender name,
+  circle tag, message kind and sequence plus a generic line; previews on adds
+  the sender and message text.
+- **Real-device status.** The phone run in
+  [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is ready and not yet recorded on a
+  real phone. Until results are recorded, treat the platform limits above as
+  the documented browser limits, not a tested-device claim. **Windows shell:**
+  preview only, see [Desktop (Windows)](#desktop-windows).
 
 ## Native where the platform allows
 
@@ -453,8 +485,11 @@ saves an `.ics` event to the phone's calendar.
 
 ## Desktop (Windows)
 
-`desktop/` is a native window around the same hosted app. It uses the WebView2
-runtime that ships with Windows 10/11 — no bundled browser, no Node.
+**Preview only.** The Windows shell is an unsigned prototype for 1.0. It is
+not the 1.0 release (that is the installed web app in Chrome or Edge), and it
+has no installer, code signing or update path. `desktop/` is a native window
+around the same hosted app. It uses the WebView2 runtime that ships with
+Windows 10/11 — no bundled browser, no Node.
 
 ```bash
 cd desktop
@@ -519,7 +554,8 @@ it opens production.
   and the composer are opaque.
 - **Old-engine fallbacks.** Inputs are 16px so iOS never zooms on focus;
   `ResizeObserver` is optional; `100dvh` has a `100%` fallback. Flex gap is
-  required (D5 baseline: current and previous major Chrome, Safari 16.4+).
+  required (D5 baseline: current and previous major Chrome, Edge and Safari;
+  iOS/iPadOS 16.4+ for push; see [Platform support and limits](#platform-support-and-limits)).
 - **Images** are resized to 1280px on the device and encoded as WebP where the
   browser can, JPEG where it cannot. WebP at the same quality is typically
   smaller than JPEG, so uploads are lighter on a phone connection.

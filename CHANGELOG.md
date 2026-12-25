@@ -3,6 +3,15 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.7] — 2026-12-25
+
+Honest platform docs (U8), docs only; build stays `d9c12c20ca`; not deployed.
+
+- **Browser baseline and push limits**: the README has a new **Platform support and limits** section. It names the browser baseline (current and previous major Chrome, Edge and Safari; iOS/iPadOS 16.4+ for push; Firefox is not a supported browser), the iPhone/iPad push limits (Home Screen first, every push must show a notification, payloads over 4 KB fail, no action buttons, tapping opens Orbit), Android Chrome (Reply and Open Orbit actions, install for the share target and shortcuts, no Play Store listing, no true home-screen widget), desktop push, what push needs and the real-device status (the phone run is not yet recorded).
+- **Windows shell**: the README now labels `desktop/` **Preview only**, an unsigned prototype with no installer, signing or update path; the 1.0 release is the installed web app.
+- **Tests**: `test/m6.mjs` adds 1 check (17 total) that pairs the README baseline, push limits and preview shell wording with the in-app notes and service worker actions.
+- **Checks (local)**: typecheck and build pass; 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17 and M7 5/5 checks (418 total); proof 6/6; 12/12 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes. No app change: app gzip stays 49,486 B / 51,200 B (1,714 B under; 178 B above the 1.5 kB proof floor), client total 74.5 kB, Worker 29.8 kB, build hash `d9c12c20ca`.
+
 ## [1.3.6] — 2026-12-25
 
 Notification button wording per platform, local build `d9c12c20ca`; not deployed.

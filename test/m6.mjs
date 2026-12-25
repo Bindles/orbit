@@ -386,6 +386,27 @@ check(
   'iPhone note, Android/desktop note and the service worker actions line up',
 )
 
+// U8: README states the browser baseline, per-platform push limits and the
+// Windows shell status, and matches the in-app wording.
+const readme = readFileSync('README.md', 'utf8').replace(/[ \n\t]+/g, ' ')
+const platformDocs =
+  readme.includes('Current and previous major versions of Chrome, Edge and Safari.') &&
+  readme.includes('Firefox is not a supported browser') &&
+  readme.includes('iOS/iPadOS 16.4 or newer') &&
+  readme.includes('Every push must show a notification') &&
+  readme.includes('payloads over 4 KB fail') &&
+  readme.includes('iPhone alerts do not show action buttons') &&
+  readme.includes('Android Chrome alerts carry **Reply** and **Open Orbit** actions') &&
+  readme.includes('**Preview only.** The Windows shell is an unsigned prototype') &&
+  readme.includes('no installer, code signing or update path') &&
+  readme.includes('iPhone alerts open Orbit with no Reply button') &&
+  readme.includes('Android and desktop alerts have Reply and Open buttons.')
+check(
+  'README states the browser baseline, per-platform push limits and the Windows shell status',
+  platformDocs,
+  'baseline, iPhone and Android push limits, preview shell and the in-app notes line up',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++
