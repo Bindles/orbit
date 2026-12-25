@@ -77,6 +77,12 @@ try {
     }
   }
 
+  // Health and config skip schema setup, so a fresh local D1 still has no
+  // tables. Ask an API route to boot the Worker and run migrations first.
+  await fetch(BASE + '/api/me')
+    .then((res) => res.text())
+    .catch(() => undefined)
+
   run(['run', 'test:reset'])
   run(['run', 'test'])
 } catch (e) {

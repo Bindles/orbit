@@ -122,6 +122,10 @@ try {
     }
   }
 
+  // A fresh local D1 has no tables until the Worker boots; health skips that.
+  await fetch(BASE + '/api/me')
+    .then((res) => res.text())
+    .catch(() => undefined)
   resetAttempts()
   const selected = browser === 'all' ? BROWSERS : [browser]
   for (const name of selected) {
