@@ -246,3 +246,37 @@ test('leave the circle', async ({ page, circle }) => {
   expect(boot.status).toBe(200)
   expect(boot.data.members.some((m) => m.id === leaver.me.id)).toBe(false)
 })
+
+test('toasts stay short, above the composer and at most two', async ({ page, circle }) => {
+  const body = `Toast stack ${Date.now()}`
+  await circle.seedMessage(body)
+  await enterRoom(page, circle)
+  const row = messageRow(page, body)
+  await expect(row).toBeVisible()
+  await row.click({ button: 'right' })
+  const menu = page.locator('.menu[role="menu"]')
+  await expect(menu).toBeVisible()
+  // Fire four toasts in one tick from the Copy text action.
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll('.menu[role="menu"] button')].find((b) => b.textContent?.trim() === 'Copy text')
+    for (let i = 0; i < 4; i++) button.click()
+  })
+  const toasts = page.locator('.toast')
+  await expect(toasts).toHaveCount(2)
+  for (const text of await toasts.allTextContents()) expect(text.length).toBeLessThanOrEqual(48)
+  const looks = await toasts.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const style = getComputedStyle(node)
+      return `${style.backgroundColor}|${style.color}|${style.fontSize}|${style.borderRadius}|${style.padding}`
+    }),
+  )
+  expect(new Set(looks).size).toBe(1)
+  const bottoms = await toasts.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().bottom))
+  const composer = await page.locator('.composer').boundingBox()
+  const dock = await page.locator('.dock').boundingBox()
+  for (const bottom of bottoms) {
+    expect(bottom).toBeGreaterThan(0)
+    expect(bottom).toBeLessThanOrEqual(composer.y)
+    expect(bottom).toBeLessThanOrEqual(dock.y)
+  }
+})

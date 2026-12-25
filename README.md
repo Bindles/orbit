@@ -32,8 +32,8 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~49.2 kB gzip
-app bundle, ~74.2 kB for the whole shell), one Cloudflare Worker (29.8 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (~49.4 kB gzip
+app bundle, ~74.4 kB for the whole shell), one Cloudflare Worker (29.8 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows. The build fails if the app
 passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
@@ -90,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 411 checks
+bun run check              # typecheck, build, server, reset, 416 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -103,8 +103,8 @@ with `bun run local`:
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 12 schema-migration checks (no server needed)
-bun run test               # migrations + 392 checks against the local server
-bun run test:e2e           # build, server, reset, 11 flows in Chromium, Firefox and WebKit
+bun run test               # migrations + 397 checks against the local server
+bun run test:e2e           # build, server, reset, 12 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
@@ -162,7 +162,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3 and M6 unit suites add 8, 2, 5 and 15 checks (30 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 15 and 5 checks (35 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -176,14 +176,15 @@ binaries once with `bun run playwright install chromium firefox webkit`.
 
 Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
 failed, skipped (with reason) and time, for example:
-`firefox: passed 11, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+`firefox: passed 12, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
 browser context and its own test circle, then removes that circle in its
-fixture and checks that the old session and sign-in key stop working. The 11
+fixture and checks that the old session and sign-in key stop working. The 12
 flows cover: sign in with a key and open the room, send a message, edit it,
 react, add a moment, copy an invite link and join with it, open the settings
 sheets (devices, self-check, privacy note, install), open the keyboard menu on
 a message, close sheets with the back gesture, reload in airplane mode with
-the cached chat, and leave a circle (the leaver is the browser user). One
+the cached chat, leave a circle (the leaver is the browser user), and keep
+toasts short, above the composer and at most two at once. One
 browser takes about 10–30 seconds including build and local server; the
 default three-browser run takes about 60–90 seconds. `--no-build` with the
 server already up is faster.

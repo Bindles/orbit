@@ -84,3 +84,18 @@ the space is small UI scheduling, not a new dependency.
 - `bun run check` — pass.
 - `bun run test:proof` — pass, including app gzip 49,224 B / 51,200 B.
 - `bun run test:e2e` — 11/11 flows pass in Chromium, Firefox and WebKit.
+
+## M7 T28 unified toasts (25 December 2026)
+
+Build `b6d03c390e`. Same command (`bun run perf:launch`), 5 cold runs.
+
+| Stage | First paint (FCP) | First room open | Usable room list | Send and see message | Back to the list |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before (build `32a06ac0f2`) | 136 ms | 372.1 ms | 372.9 ms | 67.3 ms | 25.4 ms |
+| After (T28 toasts, build `b6d03c390e`) | 140 ms | 375.2 ms | 375.6 ms | 63.4 ms | 23.4 ms |
+
+All five stages land within about 4 ms of the before run, inside the ±20–30 ms
+run noise noted above; the toast change adds no work to the launch path. App
+gzip is 49,431 B (233 B above the 1.5 kB proof floor); client total 74.4 kB;
+Worker 29.8 kB. `bun run check` passes 416 checks, `bun run test:proof` passes
+6/6, and `bun run test:e2e` passes 12/12 flows in Chromium, Firefox and WebKit.

@@ -197,6 +197,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Done
 
+### T28 — Unified toasts
+- milestone: M7
+- priority: P1
+- size: S
+- done-when: All toasts share one style and short text (48 characters at most), sit above the composer and the keyboard, and never stack more than two; unit checks cover the rules and a browser check passes.
+- note: Done in local build `b6d03c390e` (not deployed). `src/client/toast.ts` holds the rules; `toast()` uses them, drops the oldest before a third, fades with one `.out` class and sits 8 px above the composer dock, with a keyboard lift. `test/m7.mjs` 5/5, e2e 12/12 in Chromium, Firefox and WebKit, `bun run check` 416 checks and proof 6/6 pass. App gzip 49,431 B / 51,200 B; client total 74.4 kB; Worker 29.8 kB.
+
 ### T19 — Android proof and bundle budget
 - milestone: M5
 - priority: P0

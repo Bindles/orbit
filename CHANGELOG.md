@@ -3,6 +3,15 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.5] — 2026-12-25
+
+M7 toasts, local build `b6d03c390e`; not deployed.
+
+- **One toast stack (M7 T28)**: all toasts use one style and one stack of at most two; a third toast drops the oldest first, so they never pile up. Toasts fade out with one `.out` class instead of per-toast inline styles.
+- **Short text**: `src/client/toast.ts` clamps every toast to one line of 48 characters at most (ellipsis when cut) and collapses whitespace. Every static toast message and error line in the app is 48 characters or less (longest 48).
+- **Above the composer and keyboard**: `toast()` places the stack 8 px above the composer dock as it grows (long drafts, strips, keyboard) and re-places it when the keyboard opens or closes. Sheets and the gate keep the CSS fallback above the nav, and `data-keyboard='1'` lifts `.toasts` above the keyboard.
+- **Checks**: typecheck and build pass; 19 migration, 209 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 15/15 and M7 5/5 checks (416 total); proof 6/6; e2e 12/12 flows in Chromium, Firefox and WebKit (new flow: toasts stay short, above the composer and at most two); `bun run board check` passes. Launch medians with `bun run perf:launch` (5 cold runs, 4x CPU): first paint 140 ms (before 136), first room open 375.2 ms (before 372.1), usable room 375.6 ms (before 372.9), send 63.4 ms (before 67.3), back 23.4 ms (before 25.4); differences are within run noise. App gzip 49,431 B / 51,200 B (1,769 B under; 233 B above the 1.5 kB proof floor); client total 74.4 kB; Worker 29.8 kB.
+
 ## [1.3.4] — 2026-12-24
 
 Trim pass for M6 room, local build `d7f0538a65`; not deployed.

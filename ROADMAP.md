@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision.
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed).
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -700,6 +700,36 @@ show.
 Exit: the acceptance bar is recorded with the build hash, and the next step is
 either a written keep-PWA decision or a started native fallback with the failed
 trigger named. This milestone does not change the 1.0 gate.
+
+### M7 — Native feel and administration (after M6)
+
+Goal and gates are in [docs/SPEC.md](docs/SPEC.md) section 7. Nick set the goal
+on 24 December 2026: native feel, better toasts, great notifications, Nick's
+admin dashboard, speed and memory. Cards are added one at a time as work
+starts.
+
+| ID | Work | Priority | Size | Done when |
+| --- | --- | --- | --- | --- |
+| T28 | Unified toasts | P1 | S | All toasts share one style and short text (48 characters at most), sit above the composer and the keyboard, and never stack more than two; unit checks cover the rules and a browser check passes. |
+
+Progress (25 December 2026): T28 done in local build `b6d03c390e` (not
+deployed). `src/client/toast.ts` holds the shared rules: `toastText` keeps one
+line of 48 characters at most, `toastDrop` drops the oldest toast before a
+third, and `toastLift` places the stack 8 px above the composer dock.
+`toast()` uses them, fades out with one `.out` class and re-places the stack
+when the keyboard opens or closes; sheets and the gate keep a CSS fallback
+above the nav, with a `data-keyboard='1'` lift above the keyboard. `test/m7.mjs`
+adds 5 unit checks, and the browser e2e suite adds 1 flow (12 flows) that fires
+four toasts in one tick and confirms two show, one style, short text and no
+overlap with the composer. Typecheck, build, 19 migration, 209 feature, 153
+smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 15/15, M7 5/5, proof 6/6, board check
+and 12/12 e2e flows in Chromium, Firefox and WebKit pass. App gzip 49,431 B /
+51,200 B (1,769 B under; proof floor 1,536 B under, 233 B spare), client total
+74.4 kB, Worker 29.8 kB. Launch medians with `bun run perf:launch` (5 cold
+runs, 4x CPU): first paint 140 ms (was 136), first room open 375.2 ms (was
+372.1), usable room 375.6 ms (was 372.9), send 63.4 ms (was 67.3), back 23.4
+ms (was 25.4); changes are within run noise. Next: T29 notifications routing
+and controls.
 
 ## 1.0 release gate
 

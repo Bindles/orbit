@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-24 by buffy-legion (Stephen) from Nick's answers; numbers filled from this build.
+Last updated: 2026-12-25 for M7 T28 (unified toasts); numbers filled from local build `b6d03c390e`.
 
 ## 1. What Orbit is
 
@@ -42,19 +42,20 @@ Nick, his girlfriend, and her family. A small closed circle of real people who t
 - No ads and no selling data.
 - No background tracking without clear consent.
 
-## 6. Current state (2026-12-24)
+## 6. Current state (2026-12-25)
 
 - Milestones M1 to M6 are built, committed and pushed to GitHub `Bindles/orbit` (branch `main`).
-- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit), cold launch performance work, and a trim pass.
+- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow), cold launch performance work, and a trim pass.
+- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed).
 - Preview and production both run build `32a06ac0f2` (version `0.9.0`).
   Live: https://orbit-1e0esj.freebuff.site/ . Preview: https://orbit-1e0esj-preview.freebuff.site/ .
 - The phone test on iPhone is ready for Nick to run now (see `docs/PHONE_TEST.md`).
 - The one open scope question is the meaning of "initiate": it still needs Nick's word (see sections 8 and 13).
 
-Measured on build `32a06ac0f2`:
-- App bundle: **49,237 B gzip / 51,200 B cap** (1,963 B under; proof floor is 1,536 B under, so 427 B spare). Client total **74.2 kB gzip**; Worker **29.8 kB gzip**.
-- Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`): first paint **132 ms**; first room open **357.2 ms**; usable room **357.5 ms**; send and see the message **62.8 ms**; back to the list **23.6 ms**.
-- Checks: typecheck and build pass; **19** migration, **209** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5** and M6 **15/15** unit checks; proof **6/6**; e2e **11/11** flows in Chromium, Firefox and WebKit.
+Measured on local build `b6d03c390e`:
+- App bundle: **49,431 B gzip / 51,200 B cap** (1,769 B under; proof floor is 1,536 B under, so 233 B spare). Client total **74.4 kB gzip**; Worker **29.8 kB gzip**.
+- Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`): first paint **140 ms**; first room open **375.2 ms**; usable room **375.6 ms**; send and see the message **63.4 ms**; back to the list **23.4 ms**. The deployed build `32a06ac0f2` measured 132 / 357.2 / 357.5 / 62.8 / 23.6 ms; the difference is run noise.
+- Checks: typecheck and build pass; **19** migration, **209** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **15/15** and M7 **5/5** unit checks (416 total); proof **6/6**; e2e **12/12** flows in Chromium, Firefox and WebKit.
 
 ## 7. Next milestone (M7): native feel and administration
 
@@ -68,6 +69,8 @@ Acceptance gates:
 - Speed and memory: measured before and after with the same command, with numbers in docs/PERF.md. App gzip stays under the budget (currently 51,200 B cap). Memory measured on a phone profile and reported.
 - Privacy: location and device checkup data needs member consent, and a member can turn each off.
 - All existing tests and the three browser e2e runs stay green.
+
+Progress (25 December 2026): T28 unified toasts done in local build `b6d03c390e` (not deployed). All toasts use one style and one stack of at most two; a third drops the oldest. Text is clamped to one line of 48 characters at most; every static toast message and error line is 48 characters or less. The stack sits 8 px above the composer dock and re-places when the keyboard opens or closes, with a CSS lift above the keyboard for sheets and the gate. 5 unit checks (`test/m7.mjs`) and 1 e2e flow cover the rules. Next: T29 notifications routing and controls.
 
 ## 8. Feature scope
 
@@ -133,6 +136,7 @@ Default until Nick decides: ring my own device plus send a ping to a member. Not
 - 2026-12-24: Next milestone goal: native feel, better toasts, great notifications, admin dashboard, speed and memory. (Nick)
 - 2026-12-24: Speed is the top goal. (Nick)
 - 2026-12-24: Full sync: this spec becomes the living source of truth in docs/SPEC.md, the repo is pushed to GitHub, and the site is published to preview and production. (Nick)
+- 2026-12-25: M7 started with T28 unified toasts: one style, 48-character cap, above the composer and keyboard, at most two at once. (M7 gate in section 7)
 - Pending: scope of "initiate". (Nick to decide)
 
 ## 13. Open questions for Nick

@@ -1879,16 +1879,27 @@ button[aria-disabled='true'] {
   max-width: min(92vw, 420px);
 }
 
+:root[data-keyboard='1'] .toasts {
+  bottom: calc(100dvh - var(--vvh, 100dvh) + var(--nav) + 96px);
+}
+
 .toast {
   background: rgba(30, 25, 44, 0.96);
   border: 1px solid var(--line-strong);
   color: var(--ink);
   font-size: 12.5px;
+  line-height: 1.35;
   padding: 8px 13px;
   border-radius: 11px;
   box-shadow: var(--shadow);
   animation: toastIn 0.22s ease-out;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.toast.out {
+  opacity: 0;
+  transition: opacity 0.25s;
 }
 
 @keyframes toastIn {

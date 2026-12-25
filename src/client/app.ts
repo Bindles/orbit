@@ -5,6 +5,7 @@ import { TOKEN_KEY, isWidgetInstalled, platformKind, widgetUrl } from './widget'
 import { keyNudgeDue } from './key-nudge'
 import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
 import { badgePlan, clearPlan, faultView, overlayBack, selfCheckLines, shareFields, snapshotFits } from './reliability'
+import { toastDrop, toastLift, toastText } from './toast'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -749,17 +750,24 @@ function signOut() {
 /* toasts                                                             */
 /* ------------------------------------------------------------------ */
 
+function placeToasts(host: HTMLElement) {
+  const dockTop = dockEl && !sheetParts && dockEl.isConnected ? dockEl.getBoundingClientRect().top : 0
+  const lift = toastLift(innerHeight, dockTop)
+  host.style.bottom = lift ? `${lift}px` : ''
+}
+
 function toast(message: string, ms = 2400) {
   let host = $('#toasts')
   if (!host) {
     host = el('div', { id: 'toasts', class: 'toasts', role: 'status', 'aria-live': 'polite' })
     document.body.append(host)
   }
-  const t = el('div', { class: 'toast' }, message)
+  placeToasts(host)
+  for (let drop = toastDrop(host.children.length); drop > 0; drop--) host.firstElementChild?.remove()
+  const t = el('div', { class: 'toast' }, toastText(message))
   host.append(t)
   setTimeout(() => {
-    t.style.opacity = '0'
-    t.style.transition = 'opacity .25s'
+    t.classList.add('out')
     setTimeout(() => t.remove(), 260)
   }, ms)
 }
@@ -8643,6 +8651,8 @@ function syncVisualViewport() {
     // Only follow to the newest message if that is where they already were.
     if (open && stageEl && wasAtBottom) scrollToBottom(false)
   }
+  const toastHost = $('#toasts')
+  if (toastHost) placeToasts(toastHost)
 }
 
 // Momentum scrolling fires these faster than the screen can use: one per frame.
