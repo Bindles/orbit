@@ -3,6 +3,19 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.10] — 2026-12-25
+
+Device checkup cards (M7 T31), local build `c9b6edb739`; not deployed.
+
+- **Device checkup switch**: Settings → **Privacy** has a **Device checkup** switch, off by default. Turning it on opens a consent sheet first; turning it off stores the choice and sends `DELETE /api/checkup` so the server copy is cleared.
+- **Own card**: Settings → This device → **Device checkup** opens the member's own card with battery level and charging, free storage, connection type, app version, alert permission and last seen time. Fields the browser cannot read show **Not readable** instead of guessing; the card notes whether it is shared with the circle.
+- **Admin Device cards**: the admin dashboard lists **Device cards** for every active member, shows shared fields, and shows **Not shared** for members who have not turned sharing on. Members see only their own card and still have no admin entry.
+- **API and data**: migration step 5 adds `members.device`. `GET /api/checkup` returns the caller's own card, or all shared cards of active members for the first active member (the admin). `POST /api/checkup` stores a sanitised card (battery 0–100 rounded, charging boolean, non-negative free storage up to 1e15, short connection and version slugs, a fixed permission list and server time) and ignores other keys; `POST` and `DELETE` are limited to 30/hour per member and need the same origin. Removing a member clears the stored card; `/api/me` and `/api/boot` never carry device data.
+- **Privacy note**: `docs/PRIVACY.md` and `docs/SECURITY.md` now list the device card fields, the opt-in list, admin visibility, hourly refresh and clearing rules.
+- **Size**: the mini surface lifts its six pulse drawings and three icons into an inline sprite in `mini.html`; the Worker bundle is built with `keep_names` off; error and notice tables and small copy trims keep all caps: app gzip 49,615 B / 51,200 B (1,585 B under; 49 B above the 1.5 kB proof floor), client total 76,654 B (146 B under 76,800 B), Worker 29,360 B (1,360 B under 30,720 B).
+- **Tests**: `test/migrations.mjs` 21 checks (step 5 column, existing members kept); `test/features.mjs` adds 11 checks (229: empty start, sanitised fields, own vs admin visibility, foreign origin 403, clear, removal clears the card, 30/hour limit on save and clear); `test/m7.mjs` adds 2 checks (15); a new e2e flow checks the off default, consent, own card, admin Device cards, member visibility and clearing (15 flows).
+- **Checks (local)**: typecheck and build pass; 21 migration, 229 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17 and M7 15/15 checks (450 total); proof 6/6; 15/15 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (44 cards).
+
 ## [1.3.9] — 2026-12-25
 
 Admin dashboard (M7 T30), local build `54334b7b97`; not deployed.

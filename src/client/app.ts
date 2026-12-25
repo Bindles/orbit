@@ -27,6 +27,8 @@ type Me = {
 }
 type Reserved = { id: string; name: string; hue: number; removedAt: number; expiresAt: number }
 type Circle = { id: string; name: string; code: string; createdAt: number; atmo?: string }
+type Checkup = { bat: number | null; chg: boolean | null; free: number | null; net: string | null; ver: string | null; perm: string | null; at: number }
+type CheckupCard = Checkup & { id: string; name: string }
 type MsgKind = 'text' | 'pulse' | 'voice' | 'photo' | 'system' | 'ask' | 'spark'
 type Msg = {
   id: string
@@ -190,6 +192,7 @@ const LS = {
   sound: 'orbit.sound',
   tone: 'orbit.tone',
   preview: 'orbit.push.preview',
+  checkup: 'orbit.checkup',
   mute: 'orbit.push.mute',
   quiet: 'orbit.push.quiet',
   installSeen: 'orbit.install.seen',
@@ -199,6 +202,7 @@ const LS = {
 const KEY_NEED = 'Make a sign-in key first to come back.'
 const toneOn = () => localStorage.getItem(LS.tone) === 'on'
 const previewOn = () => localStorage.getItem(LS.preview) === 'on'
+const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'
 const pushBody = (sub: PushSubscriptionJSON) => ({
   ...sub,
   preview: previewOn(),
@@ -208,9 +212,10 @@ const pushBody = (sub: PushSubscriptionJSON) => ({
 })
 const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
-const TONE_NOTICE = 'Selected text and tone go to Freebuff’s paid chat service (an outside provider) when you tap.'
+const TONE_NOTICE = 'Selected text and tone go to Freebuff, an outside provider.'
 const PREVIEW_NOTICE =
-  'Sender and text go to your phone’s push service (Apple, Google or Mozilla). Off: no message text.'
+  'Push service (Apple, Google or Mozilla) gets sender and text. Off: no message text.'
+const CHECKUP_NOTICE = 'Share battery, storage, connection, version and alerts. Admin sees cards; stop any time.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -1285,7 +1290,7 @@ function onFixError(err: GeolocationPositionError) {
       watchId = 0
     }
     paintWhere()
-    toast('Location blocked. Allow it in browser.', 3600)
+    toast('Location blocked. Allow it.', 3600)
   }
 }
 
@@ -1300,7 +1305,7 @@ async function setSharing(on: boolean) {
     paintWhere()
     if (watchId) navigator.geolocation.clearWatch(watchId)
     watchId = navigator.geolocation.watchPosition(onFix, onFixError, GEO_OPTS)
-    toast('Sharing until you stop; 30 min after close.', 4200)
+    toast('Until you stop; 30 min after.', 4200)
   } else {
     S.sharing = false
     S.myPlace = null
@@ -1653,6 +1658,7 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
     paintWhere()
   }
   if (fresh) resumeConfirmedSpot()
+  if (fresh) void reportCheckup()
   // Older members joined before keys existed. Offer one once per device; the
   // Settings row stays the permanent way to make or replace it.
   if (fresh && S.me && !S.me.hasKey && !keyNudgeScheduled) {
@@ -1956,7 +1962,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     'div',
     { class: 'field' },
     el('label', {}, 'Invite link'),
-    el('p', { class: 'fine' }, 'Works once or expires in 24 hours.'),
+    el('p', { class: 'fine' }, 'Works once or for 24 hours.'),
     el('button', { class: 'gate-alt', type: 'button', onclick: () => useCode() }, 'Use the code instead'),
   )
   const keyField = el(
@@ -1967,7 +1973,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     el(
       'p',
       { class: 'fine', style: { marginTop: '6px' } },
-      'The 16-key you saved. No key? Make one in Settings.',
+      'Your 16-key. No key? Make one in Settings.',
     ),
   )
 
@@ -2146,7 +2152,7 @@ function openSignInKeySheet(key: string, mode: 'first' | 'created' | 'rotated') 
     },
     rotated: {
       title: 'Your new sign-in key',
-      hint: 'New key ends old key and devices.',
+      hint: 'New key ends old ones.',
     },
   }[mode]
   openSheet((panel) => {
@@ -2243,7 +2249,7 @@ function openSignInKeyNudge() {
       el(
         'p',
         { class: 'hint' },
-        'No sign-in key? Make one for a new device.',
+        'No key? Make one for a new device.',
       ),
     )
     const make = el('button', { class: 'btn primary', type: 'button' }, 'Create a key')
@@ -4855,7 +4861,7 @@ async function toggleRecord() {
     showRecStrip()
     void holdWakeLock()
   } catch {
-    toast('Allow microphone for voice notes.')
+    toast('Allow mic for voice notes.')
   }
 }
 
@@ -5924,7 +5930,7 @@ function openRemoveMember(m: Me) {
       el(
         'p',
         { class: 'hint' },
-        'Access ends now. Seat held 30 days.',
+        'Access ends. Seat held 30 days.',
       ),
     )
     let busy = false
@@ -6222,7 +6228,7 @@ function openPeople(invite = false, replace = false) {
     }
     if (seatsFull) {
       panel.append(
-        el('p', { class: 'hint' }, 'Circle full. Free a seat to invite.'),
+        el('p', { class: 'hint' }, 'Circle full. Free a seat.'),
       )
     } else {
     const code = S.circle!.code
@@ -6241,7 +6247,7 @@ function openPeople(invite = false, replace = false) {
         'div',
         { class: 'codebox' },
         codeButton,
-        el('div', { class: 'cap' }, 'Code for in-person joins. Tap to copy.'),
+        el('div', { class: 'cap' }, 'In-person join code. Tap to copy.'),
       ),
     )
 
@@ -6271,7 +6277,7 @@ function openPeople(invite = false, replace = false) {
       }
     }
     panel.append(
-      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links last 24 hours; one-time links once.'),
+      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links last 24h; one-time once.'),
       el(
         'div',
         { class: 'row invite-more', style: { marginBottom: '8px' } },
@@ -6304,7 +6310,7 @@ function openPeople(invite = false, replace = false) {
           type: 'button',
           style: { width: '100%' },
           onclick: async () => {
-            if (!confirm('New code? The old one stops.')) return
+            if (!confirm('New code? Old one stops.')) return
             try {
               const res = await api<{ code: string }>('/api/invite', { method: 'POST' })
               S.circle!.code = res.code
@@ -6729,7 +6735,7 @@ function copyText(text: string, kind: 'link' | 'code' | 'invite' | 'key' = 'link
 function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
   const box = el('div', { class: 'install-fallback' })
   let title = 'On this browser'
-  let subtitle = 'Use the address bar install icon.'
+  let subtitle = 'Use the address bar icon.'
   let first = 'Address bar'
   let second = 'Install Orbit'
   let note = 'Safari 17 Mac: File → Add to Dock.'
@@ -6738,7 +6744,7 @@ function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
     subtitle = 'Use Safari’s share sheet.'
     first = 'Tap Share'
     second = 'Add to Home Screen'
-    note = 'Open in Safari first, then install.'
+    note = 'Open in Safari first.'
   } else if (kind === 'android') {
     title = 'On Android'
     subtitle = 'Chrome: menu, Install.'
@@ -6787,10 +6793,10 @@ function openInstall() {
       ? 'No browser bar or tabs.'
       : 'Installed. No address bar.'
     : native
-      ? 'Full screen, one tap away.'
+      ? 'Full screen, one tap.'
       : kind === 'ios'
         ? 'Share sheet. No store or password.'
-        : 'With your apps — no store, no password.'
+        : 'With your apps. No store.'
   const heroTitle = el('h2', {}, title)
   const heroHint = el('p', { class: 'hint' }, subtitle)
   openSheet((panel) => {
@@ -6819,7 +6825,7 @@ function openInstall() {
             'div',
             {},
             el('b', {}, desktopShell ? 'Desktop app' : 'Installed on this device'),
-            el('span', {}, desktopShell ? 'Already Orbit. Nothing to install.' : 'Already on your home screen.'),
+            el('span', {}, desktopShell ? 'Already Orbit.' : 'Already on your home screen.'),
           ),
         ),
       )
@@ -6851,9 +6857,7 @@ function openInstall() {
         install.remove()
         nativeNote.remove()
         heroTitle.textContent = kind === 'ios' ? 'Orbit, in two taps' : kind === 'desktop' ? 'Orbit, on your desktop' : 'Orbit, on your home screen'
-        heroHint.textContent = kind === 'ios'
-          ? 'Share sheet. No store or password.'
-          : 'Menu, Install — no store, no password.'
+        heroHint.textContent = kind === 'ios' ? 'Share sheet. No store or password.' : 'Menu, Install. No store.'
         fallbackSlot.append(installFallback(kind))
       })
       panel.append(install, nativeNote, fallbackSlot)
@@ -6873,9 +6877,7 @@ function openInstall() {
         el(
           'span',
           {},
-          widgetHere
-            ? 'Your tile is ready.'
-            : 'Tile: last lines, six signals, quick reply.',
+          widgetHere ? 'Your tile is ready.' : 'Last lines, six signals, quick reply.',
         ),
       ),
       el('span', { class: 'widget-card-go', 'aria-hidden': 'true' }, '→'),
@@ -6979,6 +6981,87 @@ type DeviceSession = {
   createdAt: number
   lastSeenAt: number
   current: boolean
+}
+
+/* ------------------------------------------------------------------ */
+/* device checkup cards                                               */
+/* ------------------------------------------------------------------ */
+
+const checkupPerm: Record<string, string> = { granted: 'Allowed', denied: 'Blocked', default: 'Ask', unsupported: 'Not supported' }
+const NOREAD = 'Not readable'
+
+// Read only what a web app can read on this browser. Missing fields stay null
+// and the card shows "Not readable" instead of guessing.
+async function readDevice(): Promise<Checkup> {
+  const nav = navigator as any
+  let bat: number | null = null
+  let chg: boolean | null = null
+  let free: number | null = null
+  try {
+    const b = await nav.getBattery?.()
+    bat = Math.round(b.level * 100)
+    chg = !!b.charging
+  } catch { /* not readable */ }
+  try {
+    const e = await navigator.storage?.estimate?.()
+    if (e?.quota && e?.usage != null) free = Math.max(0, Math.round(e.quota - e.usage))
+  } catch { /* not readable */ }
+  const c = nav.connection || {}
+  return {
+    bat, chg, free,
+    net: String(c.effectiveType || c.type || '').slice(0, 12) || null,
+    ver: S.config.version || null,
+    perm: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    at: Date.now(),
+  }
+}
+
+let checkupSent = 0
+
+// Sharing is opt-in per device. The server copy refreshes at launch and at most
+// once an hour, and DELETE clears it the moment sharing is turned off.
+async function reportCheckup(): Promise<void> {
+  if (!checkupOn() || !S.token || Date.now() - checkupSent < 3600000) return
+  checkupSent = Date.now()
+  try { await api('/api/checkup', { method: 'POST', body: await readDevice() }) } catch { /* retry next launch */ }
+}
+
+function checkupCard(name: string, d: Checkup | null): HTMLElement {
+  const main = el('div', { class: 'device-main' }, el('b', {}, name))
+  if (!d) main.append(el('span', {}, 'Not shared.'))
+  else {
+    const free = d.free == null ? NOREAD : (d.free / 1073741824).toFixed(1) + ' GB free'
+    const net = d.net ? (d.net === 'slow-2g' ? 'Slow' : d.net.toUpperCase()) : NOREAD
+    const lines = [
+      `Battery: ${d.bat == null ? NOREAD : d.bat + '%' + (d.chg ? ' · charging' : '')}`,
+      `Storage free: ${free}`,
+      `Connection: ${net}`,
+      `App version: ${d.ver || NOREAD}`,
+      `Alerts: ${(d.perm && checkupPerm[d.perm]) || NOREAD}`,
+      `Last seen: ${d.at ? seenText(d.at) : 'Not reported'}`,
+    ]
+    main.append(...lines.map((t) => el('span', {}, t)))
+  }
+  return el('div', { class: 'device-row' }, main)
+}
+
+function openCheckup() {
+  openSheet((panel) => {
+    const card = el('div', {})
+    const note = el('span', { class: 'phone-note' }, '')
+    panel.append(
+      el('h2', {}, 'Device checkup'),
+      el('p', { class: 'hint' }, 'What this browser can read.'),
+      el('div', { class: 'field' }, el('label', {}, 'This device'), card, note),
+      el('p', { class: 'fine' }, 'Missing fields show Not readable.'),
+    )
+    const paint = (d: Checkup | null) => {
+      card.replaceChildren(checkupCard(S.me?.name || 'This device', d))
+      note.textContent = checkupOn() ? 'Shared with the circle.' : 'Off. Only you can see this card.'
+    }
+    paint(null)
+    void readDevice().then((d) => { if (note.isConnected) paint(d) })
+  })
 }
 
 function openSelfCheck() {
@@ -7169,6 +7252,10 @@ function openAdmin() {
     panel.append(el('h2', {}, 'Admin dashboard'), el('p', { class: 'hint' }, 'Circle owner tools.'))
     const note = el('span', { class: 'phone-note' }, '')
     const logList = el('ul', { class: 'privacy-list' })
+    const cardsList = el('div', {})
+    const paintCards = (cards: CheckupCard[] = []) => {
+      cardsList.replaceChildren(...S.members.map((m) => checkupCard(m.name, cards.find((c) => c.id === m.id) || null)))
+    }
     let log: Array<[string, string, number]> = []
     const paint = () => {
       markAtmo(row, S.circle?.atmo || 'midnight')
@@ -7197,8 +7284,10 @@ function openAdmin() {
     panel.append(
       el('div', { class: 'field' }, el('label', {}, 'Circle colour'), row, note),
       el('div', { class: 'field' }, el('label', {}, 'Recent changes'), logList),
+      el('div', { class: 'field' }, el('label', {}, 'Device cards'), cardsList),
     )
     paint()
+    paintCards()
     void api<{ atmo: string; log: Array<[string, string, number]> }>('/api/admin')
       .then((res) => {
         if (!note.isConnected) return
@@ -7207,6 +7296,9 @@ function openAdmin() {
         log = res.log
         paint()
       })
+      .catch(toastError)
+    void api<{ cards: CheckupCard[] }>('/api/checkup')
+      .then((res) => { if (cardsList.isConnected) paintCards(res.cards) })
       .catch(toastError)
   })
 }
@@ -7351,7 +7443,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           saveNumber,
-          el('span', { class: 'phone-note' }, 'Circle only. Opens your dialer.'),
+          el('span', { class: 'phone-note' }, 'Circle only. Opens dialer.'),
         ),
       ),
     )
@@ -7383,15 +7475,13 @@ function openSettings() {
     const keyNote = el(
       'span',
       { class: 'phone-note' },
-      hasKey ? 'Key saved. Use it on a new device.' : 'No key yet. Make one before sign out.',
+      hasKey ? 'Key saved for a new device.' : 'No key yet. Make one.',
     )
     const paintKey = () => {
       newKey.textContent = hasKey ? 'Create a new key' : 'Create a key'
       newKey.classList.toggle('primary', !hasKey)
       keyBadge.hidden = hasKey
-      keyNote.textContent = hasKey
-        ? 'Key saved. Use it on a new device.'
-        : 'No key yet. Make one before sign out.'
+      keyNote.textContent = hasKey ? 'Key saved for a new device.' : 'No key yet. Make one.'
     }
     // The key can be made on another device while this tab is open. Read the
     // status again so a first key never becomes a silent replacement.
@@ -7409,9 +7499,7 @@ function openSettings() {
       if (newKey.disabled) return
       if (
         !confirm(
-          hasKey
-            ? 'New key? Old key and devices stop.'
-            : 'Create a key to return on a new device.',
+          hasKey ? 'New key? Old ones stop.' : 'Create a key for a new device.',
         )
       )
         return
@@ -7692,6 +7780,29 @@ function openSettings() {
       })
     })
     privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Push previews'), previewPref), previewNote)
+    const devPref = switchInput('Device checkup')
+    const devNote = el('span', { class: 'phone-note' }, '')
+    const paintDev = () => {
+      devPref.checked = checkupOn()
+      devNote.textContent = devPref.checked ? 'On. Shared with the circle.' : 'Off. Not shared.'
+    }
+    paintDev()
+    devPref.addEventListener('change', () => {
+      if (!devPref.checked) {
+        localStorage.setItem(LS.checkup, 'off')
+        paintDev()
+        void api('/api/checkup', { method: 'DELETE' }).catch(() => undefined)
+        return
+      }
+      devPref.checked = false
+      askPrivacy('Share device checkup?', CHECKUP_NOTICE, () => {
+        localStorage.setItem(LS.checkup, 'on')
+        paintDev()
+        checkupSent = 0
+        void reportCheckup()
+      })
+    })
+    privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Device checkup'), devPref), devNote)
     panel.append(
       el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote, pushActionsNote),
       testBtn,
@@ -7730,7 +7841,7 @@ function openSettings() {
             ? 'Safari: Share → Add to Home Screen.'
             : kind === 'android'
               ? 'Chrome: menu → Install app.'
-              :         'Use the address bar install icon.',
+              :         'Use the address bar icon.',
         ),
       )
     }
@@ -7753,12 +7864,15 @@ function openSettings() {
       { class: 'btn small', type: 'button', onclick: () => openSelfCheck() },
       'Run self-check',
     )
+    const checkupBtn = el(
+      'button',
+      { class: 'btn small', type: 'button', onclick: () => openCheckup() },
+      'Device checkup',
+    )
     const clearLocalBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Clear local data') as HTMLButtonElement
     clearLocalBtn.addEventListener('click', async () => {
       if (
-        !confirm(
-          'Clear local data? Snapshot, drafts, shell. Sign-in stays.',
-        )
+        !confirm('Clear local data? Sign-in stays.')
       )
         return
       clearLocalBtn.disabled = true
@@ -7774,8 +7888,8 @@ function openSettings() {
         'div',
         { class: 'field' },
         el('label', {}, 'This device'),
-        el('div', { class: 'phone-row' }, selfCheckBtn, clearLocalBtn),
-        el('span', { class: 'phone-note' }, 'Private checks. Clear data removes local copies.'),
+        el('div', { class: 'phone-row' }, selfCheckBtn, checkupBtn, clearLocalBtn),
+        el('span', { class: 'phone-note' }, 'Private checks. Clear data resets.'),
       ),
     )
 
@@ -7836,7 +7950,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes your content.'),
+        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes it.'),
       ),
     )
     panel.append(
@@ -7851,7 +7965,7 @@ function openSettings() {
               toast(KEY_NEED, 4200)
               return
             }
-            if (!confirm('Sign out? Seat stays; keep your key.')) return
+            if (!confirm('Sign out? Seat stays.')) return
             closeSheet()
             signOut()
           },
@@ -7868,7 +7982,7 @@ function openSettings() {
           type: 'button',
           style: { marginTop: '10px' },
           onclick: async () => {
-            if (!confirm('Leave? Messages, photos, moments go.')) return
+            if (!confirm('Leave? Content is erased.')) return
             try {
               await api('/api/leave', { method: 'POST' })
             } catch (e) {
@@ -7903,9 +8017,7 @@ function openSettings() {
             style: { marginTop: '10px' },
             onclick: async () => {
               if (
-                !confirm(
-                  `Delete "${S.circle?.name || 'this circle'}" for everyone? All messages, photos, moments and spots are erased.`,
-                )
+                !confirm(`Delete "${S.circle?.name || 'this circle'}" and all its data?`)
               )
                 return
               try {
@@ -7928,7 +8040,7 @@ function openSettings() {
       el(
         'p',
         { class: 'fine', style: { marginTop: '16px' } },
-        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · server can read messages and media (no end-to-end encryption); no analytics, ads or trackers.`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · ${'server can read messages; no ads or trackers.'}`,
       ),
     )
   })

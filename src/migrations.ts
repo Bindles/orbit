@@ -45,6 +45,7 @@ const MEMBER_ALTERS = [
   ['removed_at', 'INTEGER'],
   ['removed_by', 'TEXT'],
   ['rejoin_hash', 'TEXT'],
+  ['device', 'TEXT'],
 ] as const
 const CIRCLE_ALTERS = [
   ['rt_room', 'TEXT'],
@@ -155,6 +156,17 @@ export type Migration = {
   up: (db: D1Database) => Promise<void> | void
 }
 
+// Later steps add one column each. A duplicate column means another isolate
+// already added it or the baseline adopted a fresh database; both are safe.
+async function addColumn(db: D1Database, sql: string): Promise<void> {
+  await db
+    .prepare(sql)
+    .run()
+    .catch((e) => {
+      if (!/duplicate column/i.test(String((e as { message?: string })?.message || e))) throw e
+    })
+}
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'baseline schema and legacy sessions', up: baseline },
   {
@@ -165,18 +177,8 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   { version: 3, name: 'device sessions', up: deviceSessions },
-  {
-    version: 4,
-    name: 'admin dashboard',
-    up: async (db) => {
-      await db
-        .prepare('ALTER TABLE circles ADD COLUMN admin TEXT')
-        .run()
-        .catch((e) => {
-          if (!/duplicate column/i.test(String(e))) throw e
-        })
-    },
-  },
+  { version: 4, name: 'admin dashboard', up: (db) => addColumn(db, 'ALTER TABLE circles ADD COLUMN admin TEXT') },
+  { version: 5, name: 'device checkup', up: (db) => addColumn(db, 'ALTER TABLE members ADD COLUMN device TEXT') },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

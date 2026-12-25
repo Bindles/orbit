@@ -3,20 +3,20 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `54334b7b97` (version `0.9.0`), branch `main`, committed and
+Latest local build `c9b6edb739` (version `0.9.0`), branch `main`, committed and
 pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
 Both environments are published and run build `32a06ac0f2` (deployed 24 December
-2026). Build `54334b7b97` is on `main` only; the deploy waits on the account that
+2026). Build `c9b6edb739` is on `main` only; the deploy waits on the account that
 owns the Orbit site in Sites.
 
 ## Done
 
 - Milestones M1 to M6 are built, tested and in the repo.
-- M6: browser end-to-end tests (14 flows green in Chromium, Firefox and WebKit),
+- M6: browser end-to-end tests (15 flows green in Chromium, Firefox and WebKit),
   cold launch speed work, and a trim pass.
 - M7 started: T28 unified toasts. One toast style, short text (48 characters at
   most), at most two shown, placed above the composer and the keyboard. 5 unit
@@ -37,6 +37,17 @@ owns the Orbit site in Sites.
   and no entry. Migration step 4 adds `circles.admin`; `GET/POST /api/admin` is
   admin-only and rate-limited to 30 saves per hour per member. 20 migration
   checks, 8 API/role checks, 2 unit checks and a new browser flow cover it.
+- M7 T31: device checkup cards. Settings → **Privacy** has a **Device checkup**
+  switch, off by default, with a consent sheet; turning it off clears the server
+  card. Settings → This device → **Device checkup** opens the member's own card
+  with battery level and charging, free storage, connection type, app version,
+  alert permission and last seen time; missing fields show **Not readable**.
+  The admin dashboard lists **Device cards** for all active members and shows
+  **Not shared** when off; members see only their own card and have no admin
+  entry. Migration step 5 adds `members.device`; `GET/POST/DELETE /api/checkup`
+  is owner/admin scoped for reads, sanitises fields, and limits saves and clears
+  to 30/hour per member. 21 migration checks, 11 new API checks (229), 2 new unit
+  checks (15) and a new browser flow cover it.
 - Push wording per platform: Settings tells iPhone users that alerts open Orbit
   with no Reply button, and Android and desktop users that alerts have Reply and
   Open buttons. README, `test/m6.mjs` (17 checks) and the settings browser flow
@@ -57,17 +68,17 @@ owns the Orbit site in Sites.
 
 ## Numbers on this build
 
-- App gzip: **49,377 B / 51,200 B** (1,823 B under the cap). Proof needs a
-  1,536 B margin, so 287 B spare.
-- Client total **76,445 B gzip** (355 B under the 76,800 B cap); Worker
-  **30,649 B gzip** (71 B under the 30,720 B cap).
+- App gzip: **49,615 B / 51,200 B** (1,585 B under the cap). Proof needs a
+  1,536 B margin, so 49 B spare.
+- Client total **76,654 B gzip** (146 B under the 76,800 B cap); Worker
+  **29,360 B gzip** (1,360 B under the 30,720 B cap).
 - Cold launch on the phone profile (`docs/PERF.md`), last measured on build
   `b6d03c390e`: first paint 140 ms; first room open 375.2 ms; usable room
-  375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. Notification
-  routing and the admin sheet add no launch work.
-- Checks: typecheck and build pass; 20 migration, 218 feature, 153 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 5/5, M6 17/17, M7 13/13 (436 total); proof 6/6; board
-  check (42 cards); e2e 14/14 flows in Chromium, Firefox and WebKit.
+  375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. T31 is not
+  re-measured on the phone profile.
+- Checks: typecheck and build pass; 21 migration, 229 feature, 153 smoke, M5.1
+  8/8, M5.2 2/2, M5.3 5/5, M6 17/17, M7 15/15 (450 total); proof 6/6; board
+  check (44 cards); e2e 15/15 flows in Chromium, Firefox and WebKit.
 
 ## Waits on you
 
@@ -83,7 +94,7 @@ owns the Orbit site in Sites.
 4. **Deploy to preview and production.** The Orbit Freebuff site
    (`5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62`) is not in the Freebuff account this
    session can reach (Sites reports `environment_not_found`). Deploy build
-   `54334b7b97` from the account that owns the Orbit site, preview first.
+   `c9b6edb739` from the account that owns the Orbit site, preview first.
 
 ## Open and known limits
 
@@ -91,14 +102,14 @@ owns the Orbit site in Sites.
 - Offline is read-only: Send is off and no queued send exists yet.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- Proof margin has 287 B spare: the next app change needs matching trims or a
+- Proof margin has 49 B spare: the next app change needs matching trims or a
   budget decision.
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 
 ## Next
 
-- M7 (native feel and administration) is in progress. Next card: device checkup
-  cards (not yet on the board), then locate in small cards from `docs/SPEC.md`
-  section 7.
+- M7 (native feel and administration) is in progress. T31 device checkup cards
+  is done (local build `c9b6edb739`, not deployed). Next card: T32 locate in
+  small cards from `docs/SPEC.md` section 7 (already on the board in Ready).
 - The phone test and Nick's "initiate" answer still wait on Nick.

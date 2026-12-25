@@ -380,3 +380,110 @@ test('admin dashboard sets the circle colour and members can override', async ({
     await ctx.close()
   }
 })
+
+test('device checkup cards ask consent and show admin and own cards', async ({ page, circle, browser }) => {
+  const ava = await circle.addMember('Ava')
+  await enterRoom(page, circle)
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  const ckSwitch = visibleSheet(page).getByRole('switch', { name: 'Device checkup' })
+  await expect(ckSwitch).not.toBeChecked()
+  await expect(visibleSheet(page).getByText('Off. Not shared.')).toBeVisible()
+
+  // Own card while sharing is off: local fields show, note says only you can see it.
+  await visibleSheet(page).getByRole('button', { name: 'Device checkup' }).click()
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Device checkup')
+  await expect(visibleSheet(page).locator('.device-row')).toContainText('E2E Owner')
+  await expect(visibleSheet(page).locator('.device-row')).toContainText('App version: 0.9.0')
+  await expect(visibleSheet(page).getByText('Off. Only you can see this card.')).toBeVisible()
+  await visibleSheet(page).locator('.close').click()
+  await expect(page.locator('.sheet')).toHaveCount(0)
+
+  // Turning sharing on asks consent and posts the card once agreed.
+  await openView(page, 'settings')
+  const ckSwitchOn = visibleSheet(page).getByRole('switch', { name: 'Device checkup' })
+  await ckSwitchOn.click()
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Share device checkup?')
+  const ownerPost = page.waitForResponse(
+    (res) => res.url() === BASE + '/api/checkup' && res.request().method() === 'POST',
+  )
+  await visibleSheet(page).getByRole('button', { name: 'Agree and turn on' }).click()
+  expect((await ownerPost).status()).toBe(200)
+  await expect(ckSwitchOn).toBeChecked()
+  await expect(visibleSheet(page).getByText('On. Shared with the circle.')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('orbit.checkup'))).toBe('on')
+
+  // Admin dashboard lists active members' cards; Ava has not shared yet.
+  await visibleSheet(page).getByRole('button', { name: 'Admin dashboard' }).click()
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Admin dashboard')
+  await expect(visibleSheet(page).locator('.device-row').filter({ hasText: 'E2E Owner' })).toContainText('App version: 0.9.0')
+  await expect(visibleSheet(page).locator('.device-row').filter({ hasText: 'Ava' })).toContainText('Not shared.')
+
+  // A member has no admin entry, sees only their own card, and can share after consent.
+  const ctx = await browser.newContext()
+  const memberPage = await ctx.newPage()
+  try {
+    await enterRoom(memberPage, circle, ava.token)
+    await openView(memberPage, 'settings')
+    await expect(visibleSheet(memberPage).locator('h2')).toHaveText('Settings')
+    await expect(visibleSheet(memberPage).getByRole('button', { name: 'Admin dashboard' })).toHaveCount(0)
+    const avaSwitch = visibleSheet(memberPage).getByRole('switch', { name: 'Device checkup' })
+    await expect(avaSwitch).not.toBeChecked()
+    await visibleSheet(memberPage).getByRole('button', { name: 'Device checkup' }).click()
+    await expect(visibleSheet(memberPage).getByText('Off. Only you can see this card.')).toBeVisible()
+    await expect(visibleSheet(memberPage).locator('.device-row')).toContainText('Ava')
+    await expect(visibleSheet(memberPage).locator('.device-row')).toContainText('App version: 0.9.0')
+    await visibleSheet(memberPage).locator('.close').click()
+    await expect(memberPage.locator('.sheet')).toHaveCount(0)
+    expect((await request('GET', '/api/checkup', { token: ava.token })).data.cards).toEqual([])
+
+    await openView(memberPage, 'settings')
+    const avaSwitchOn = visibleSheet(memberPage).getByRole('switch', { name: 'Device checkup' })
+    await avaSwitchOn.click()
+    await expect(visibleSheet(memberPage).locator('h2')).toHaveText('Share device checkup?')
+    const avaPost = memberPage.waitForResponse(
+      (res) => res.url() === BASE + '/api/checkup' && res.request().method() === 'POST',
+    )
+    await visibleSheet(memberPage).getByRole('button', { name: 'Agree and turn on' }).click()
+    expect((await avaPost).status()).toBe(200)
+    await expect(visibleSheet(memberPage).getByText('On. Shared with the circle.')).toBeVisible()
+    const shared = await request('GET', '/api/checkup', { token: ava.token })
+    expect(shared.data.cards.length).toBe(1)
+    expect(shared.data.cards[0].id).toBe(ava.me.id)
+    const adminCards = await request('GET', '/api/checkup', { token: circle.owner.token })
+    expect(adminCards.data.cards.length).toBe(2)
+    expect(adminCards.data.cards.map((c) => c.name).sort()).toEqual(['Ava', 'E2E Owner'])
+
+    // Reopen the owner dashboard to load Ava's shared card.
+    await visibleSheet(page).locator('.close').click()
+    await expect(page.locator('.sheet')).toHaveCount(0)
+    await openView(page, 'settings')
+    await visibleSheet(page).getByRole('button', { name: 'Admin dashboard' }).click()
+    await expect(visibleSheet(page).locator('h2')).toHaveText('Admin dashboard')
+    await expect(visibleSheet(page).locator('.device-row').filter({ hasText: 'Ava' })).toContainText('App version: 0.9.0')
+    await expect(visibleSheet(page).locator('.device-row').filter({ hasText: 'E2E Owner' })).toContainText('App version: 0.9.0')
+
+    // Turning sharing off deletes Ava's server card, and the dashboard shows Not shared.
+    await avaSwitchOn.click()
+    await expect(visibleSheet(memberPage).getByText('Off. Not shared.')).toBeVisible()
+    await expect
+      .poll(async () => (await request('GET', '/api/checkup', { token: ava.token })).data.cards.length)
+      .toBe(0)
+    const adminAfterOff = await request('GET', '/api/checkup', { token: circle.owner.token })
+    expect(adminAfterOff.data.cards.length).toBe(1)
+    expect(adminAfterOff.data.cards.some((c) => c.id === ava.me.id)).toBe(false)
+    await visibleSheet(page).locator('.close').click()
+    await expect(page.locator('.sheet')).toHaveCount(0)
+    await openView(page, 'settings')
+    await visibleSheet(page).getByRole('button', { name: 'Admin dashboard' }).click()
+    await expect(visibleSheet(page).locator('.device-row').filter({ hasText: 'Ava' })).toContainText('Not shared.')
+
+    // Ava can still read her own local card while sharing is off; Settings is still open.
+    await expect(visibleSheet(memberPage).locator('h2')).toHaveText('Settings')
+    await visibleSheet(memberPage).getByRole('button', { name: 'Device checkup' }).click()
+    await expect(visibleSheet(memberPage).locator('.device-row')).toContainText('App version: 0.9.0')
+    await expect(visibleSheet(memberPage).getByText('Off. Only you can see this card.')).toBeVisible()
+  } finally {
+    await ctx.close()
+  }
+})

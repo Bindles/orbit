@@ -15,24 +15,47 @@ const watch = process.argv.includes('--watch')
 // The icon set lives once in app.ts as full SVGs for local reading. Release
 // builds lift it into a shared inline sprite and leave only a tiny <use> map
 // in app.js, removing the repeated SVG attributes from the gzip budget.
-const sprite = { html: '', names: 0 }
+const sprite = { html: '', mini: '', names: 0 }
 function buildSprite(source) {
   const block = source.match(/const ICON = \{([\s\S]*?)\n\}/)
   if (!block) return null
   const entries = [...block[1].matchAll(/^\s{2}([a-zA-Z0-9_]+):\s*\n?\s*'([^']+)',?/gm)]
   if (!entries.length) throw new Error('icon block has no entries')
+  // Stroke defaults sit once on each <svg class="ico"> instance; symbols only
+  // carry the attributes that differ (width overrides, filled icons).
+  const DEFAULTS = {
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.7',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+  }
   const symbols = entries
     .map(([, name, svg]) => {
       const open = svg.match(/^<svg ([^>]*)>/)
       if (!open) throw new Error(`icon ${name} has no svg root`)
-      const attrs = open[1].replace(/viewBox="[^"]*"/, '').trim()
+      const rawAttrs = open[1].replace(/viewBox="[^"]*"/, '').trim()
       const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
-      return `<symbol id="i-${name}" viewBox="0 0 24 24"><g ${attrs}>${inner}</g></symbol>`
+      const keep = []
+      let filled = false
+      for (const pair of rawAttrs.split(/\s+/)) {
+        const [k, v] = pair.split('=')
+        const val = (v || '').replace(/^"/, '').replace(/"$/, '')
+        if (k === 'fill' && val === 'currentColor') {
+          filled = true
+          continue
+        }
+        if (DEFAULTS[k] === val) continue
+        keep.push(pair)
+      }
+      if (filled) keep.push('fill="currentColor"', 'stroke="none"')
+      const attrs = keep.join(' ')
+      return `<symbol id="i-${name}" viewBox="0 0 24 24">${attrs ? `<g ${attrs}>` : ''}${inner}${attrs ? '</g>' : ''}</symbol>`
     })
     .join('')
   const iconSprite = `<svg class="icons" aria-hidden="true">${symbols}</svg>`
   sprite.names = entries.length
-  const compact = `const ICON: Record<string, string> = {}\nfor (const n of '${entries.map((e) => e[1]).join(' ')}'.split(' ')) ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>'`
+  const compact = `const ICON: Record<string, string> = {}\nfor (const n of '${entries.map((e) => e[1]).join(' ')}'.split(' ')) ICON[n] = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-' + n + '"></use></svg>'`
   let next = source.replace(block[0], compact)
 
   // Static prompt decks ride in the cached HTML shell instead of app.js.
@@ -86,8 +109,85 @@ const ACCENTS: Array<{ key: string; name: string; a: string; g: string }> = LOOK
 const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }> = LOOK.atmo`,
     )
   }
-  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate
+  // Error messages ride in the cached HTML shell as one small JSON table.
+  const errBlock = next.match(/function errorText\(code: string\): string \{[\s\S]*?\n\}/)
+  let errTemplate = ''
+  if (errBlock) {
+    const map = Object.fromEntries(
+      [
+        ...errBlock[0].matchAll(
+          /^\s*([a-z_]+): (?:'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"),$/gm,
+        ),
+      ].map(([, k, a, b]) => [k, a ?? b]),
+    )
+    if (Object.keys(map).length < 20) throw new Error('error messages could not be lifted')
+    errTemplate = `<template id="errs">${JSON.stringify(map).replace(/</g, '\\u003c')}</template>`
+    next = next.replace(
+      errBlock[0],
+      `const ERRS: Record<string, string> = JSON.parse(document.getElementById('errs')?.content?.textContent || '{}')
+function errorText(code: string): string {
+  const map = ERRS
+  return map[code] || 'Something went wrong.'
+}`,
+    )
+  }
+  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate + errTemplate
   return next
+}
+
+// The compact surface (Orbit Now) has its own small icon set and six pulse
+// drawings. Lift them into one inline sprite in mini.html and leave tiny <use>
+// references in mini.js, the same way the main app icons ride in index.html.
+function buildMiniSprite(source) {
+  const names = { '💛': 'heart', '🤗': 'hug', '👋': 'wave', '🚗': 'car', '☕': 'coffee', '😴': 'moon' }
+  const symbol = (id, svg) => {
+    const open = svg.match(/^<svg ([^>]*)>/)
+    if (!open) throw new Error(`mini icon ${id} has no svg root`)
+    const attrs = open[1].replace(/viewBox="[^"]*"/, '').trim()
+    const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
+    return `<symbol id="${id}" viewBox="0 0 24 24"><g ${attrs}>${inner}</g></symbol>`
+  }
+  const block = source.match(/const PULSE_ART: Record<string, string> = \{([\s\S]*?)\n\}/)
+  if (!block) return null
+  const entries = [...block[1].matchAll(/^\s*'([^']+)': '(<svg[\s\S]*?<\/svg>)',?$/gm)]
+  if (entries.length !== 6) throw new Error('mini pulse art could not be lifted')
+  let symbols = ''
+  const lines = []
+  for (const [, emoji, svg] of entries) {
+    const name = names[emoji]
+    if (!name) throw new Error(`unknown mini pulse emoji ${emoji}`)
+    symbols += symbol('mi-' + name, svg)
+    lines.push(`  '${emoji}': MINI_ICON('mi-${name}'),`)
+  }
+  let next = source.replace(
+    block[0],
+    () =>
+      "const MINI_ICON = (n: string) => '<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><use href=\"#' + n + '\"></use></svg>'\nconst PULSE_ART: Record<string, string> = {\n" +
+      lines.join('\n') +
+      '\n}',
+  )
+  for (const [name, id] of [
+    ['SEND_ICON', 'send'],
+    ['INSTALL_ICON', 'install'],
+    ['SHARE_ICON', 'share'],
+  ]) {
+    const m = next.match(new RegExp(`const ${name} =\\s*'(<svg[\\s\\S]*?<\\/svg>)'`))
+    if (!m) throw new Error(`mini icon ${name} not found`)
+    symbols += symbol('mi-' + id, m[1])
+    next = next.replace(m[0], () => `const ${name} = MINI_ICON('mi-${id}')`)
+  }
+  sprite.mini = `<svg width="0" height="0" aria-hidden="true">${symbols}</svg>`
+  return next
+}
+
+const miniPlugin = {
+  name: 'mini-sprite',
+  setup(b) {
+    b.onLoad({ filter: /src[\\/]client[\\/]mini\.ts$/ }, async (args) => {
+      const source = await readFile(args.path, 'utf8')
+      return { contents: buildMiniSprite(source) ?? source, loader: 'ts' }
+    })
+  },
 }
 
 const spritePlugin = {
@@ -278,6 +378,7 @@ async function stampVersion() {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
   if (sprite.html) hash.update(sprite.html)
+  if (sprite.mini) hash.update(sprite.mini)
   // Worker code and the version are part of the build identity too: a
   // worker-only or version-only change must produce a new build hash.
   hash.update(await readFile(path.join(root, 'package.json')))
@@ -305,6 +406,9 @@ async function copyStatic() {
         // style block and the templates carry no HTML comments or `<` runs.
         .replace(/<!--[\s\S]*?-->/g, '')
         .replace(/>\s+</g, '><')
+    }
+    if (f === 'mini.html') {
+      text = text.replace('<!--ICONS-->', sprite.mini).replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><')
     }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
@@ -418,6 +522,7 @@ async function appBuild() {
       ...CLIENT,
       entryPoints: [path.join(root, 'src/client/mini.ts')],
       outfile: path.join(pub, 'mini.js'),
+      plugins: [miniPlugin],
     }),
   ])
 

@@ -1093,6 +1093,10 @@ const rlTone = await burstLimit(() => post('/api/tone', { text: 'hello' }, rlLab
 check429('tone assist is rate limited (40/hour)', rlTone, 40)
 const rlAdmin = await burstLimit(() => post('/api/admin', { atmo: 'bogus' }, rlLab.token), 30, 400)
 check429('admin dashboard is rate limited (30/hour)', rlAdmin, 30)
+const rlCheckup = await burstLimit(() => post('/api/checkup', { bat: 50 }, rlLab.token), 30, 200)
+check429('device checkup is rate limited (30/hour)', rlCheckup, 30)
+const rlCheckupDel = await fetch(BASE + '/api/checkup', { method: 'DELETE', headers: H(rlLab.token) })
+check('checkup clear shares the checkup limit (429)', rlCheckupDel.status === 429, rlCheckupDel.status)
 
 // Sign-out needs a fresh session per call, so rotate sign-ins and keep the
 // member's sign-out counter intact while clearing only the IP sign-in counter.
@@ -1440,6 +1444,105 @@ check(
   'admin role passes to the next active member when the first leaves',
   admNextGet.status === 200 && admNextSet.status === 200 && admNextBody.atmo === 'grove' && admNextBody.log?.length === 3,
   [admNextGet.status, admNextSet.status, admNextBody],
+)
+
+// T31: device checkup cards. Each member shares a small sanitised card; the
+// admin (first active member) sees every shared card, others only their own.
+await resetLocalAttempts()
+const ck = await post('/api/circle', { name: 'CK Owner', circleName: 'Checkup Lab' }).then((r) => r.json())
+const ckMember = await post('/api/join', { code: ck.circle.code, name: 'CK Member' }).then((r) => r.json())
+const ckEmpty = await get('/api/checkup', ck.token).then((r) => r.json())
+check(
+  'checkup GET starts empty for every member',
+  Array.isArray(ckEmpty.cards) && ckEmpty.cards.length === 0,
+  ckEmpty,
+)
+const ckBad = await post(
+  '/api/checkup',
+  { bat: 101, chg: 'yes', free: -1, net: 'bad net!', ver: 'x'.repeat(20), perm: 'admin' },
+  ckMember.token,
+).then((r) => r.json())
+check(
+  'checkup POST nulls invalid and out-of-range fields',
+  ckBad.bat === null && ckBad.chg === null && ckBad.free === null && ckBad.net === null && ckBad.ver === null && ckBad.perm === null,
+  ckBad,
+)
+const ckPost = await post(
+  '/api/checkup',
+  { bat: 77.6, chg: true, free: 123456789, net: '4g', ver: '0.9.0', perm: 'granted', extra: 'ignored', at: 1 },
+  ckMember.token,
+)
+const ckPostBody = await ckPost.json()
+check(
+  'checkup POST stores sanitised fields with server time',
+  ckPost.status === 200 &&
+    ckPostBody.bat === 78 &&
+    ckPostBody.chg === true &&
+    ckPostBody.free === 123456789 &&
+    ckPostBody.net === '4g' &&
+    ckPostBody.ver === '0.9.0' &&
+    ckPostBody.perm === 'granted' &&
+    typeof ckPostBody.at === 'number' &&
+    ckPostBody.at > 1 &&
+    !('extra' in ckPostBody),
+  ckPostBody,
+)
+const ckOwn = await get('/api/checkup', ckMember.token).then((r) => r.json())
+check(
+  'member sees only their own card with name and fields',
+  ckOwn.cards?.length === 1 &&
+    ckOwn.cards[0].id === ckMember.me.id &&
+    ckOwn.cards[0].name === 'CK Member' &&
+    ckOwn.cards[0].bat === 78 &&
+    ckOwn.cards[0].net === '4g',
+  ckOwn,
+)
+const ckAdminOne = await get('/api/checkup', ck.token).then((r) => r.json())
+check(
+  'admin sees the shared member card',
+  ckAdminOne.cards?.length === 1 && ckAdminOne.cards[0].id === ckMember.me.id,
+  ckAdminOne,
+)
+const ckOwnerPost = await post('/api/checkup', { bat: 50, chg: false, free: 500000000, net: 'wifi', ver: '0.9.0', perm: 'default' }, ck.token)
+const ckAdminTwo = await get('/api/checkup', ck.token).then((r) => r.json())
+const ckMemberStillOne = await get('/api/checkup', ckMember.token).then((r) => r.json())
+check(
+  'admin sees all shared cards while a member still sees only their own',
+  ckOwnerPost.status === 200 &&
+    ckAdminTwo.cards?.length === 2 &&
+    ckAdminTwo.cards.some((c) => c.id === ck.me.id && c.name === 'CK Owner' && c.bat === 50) &&
+    ckMemberStillOne.cards?.length === 1 &&
+    ckMemberStillOne.cards[0].id === ckMember.me.id,
+  [ckAdminTwo, ckMemberStillOne],
+)
+const ckForeign = await fetch(BASE + '/api/checkup', {
+  method: 'POST',
+  headers: { ...H(ckMember.token), origin: 'https://evil.test' },
+  body: JSON.stringify({ bat: 10 }),
+})
+check('checkup rejects a foreign origin', ckForeign.status === 403, ckForeign.status)
+const ckDelete = await fetch(BASE + '/api/checkup', { method: 'DELETE', headers: H(ckMember.token) })
+const ckAfterDelete = await get('/api/checkup', ck.token).then((r) => r.json())
+const ckOwnAfterDelete = await get('/api/checkup', ckMember.token).then((r) => r.json())
+check(
+  'turning sharing off clears only that card',
+  ckDelete.status === 200 &&
+    ckAfterDelete.cards?.length === 1 &&
+    ckAfterDelete.cards[0].id === ck.me.id &&
+    ckOwnAfterDelete.cards?.length === 0,
+  [ckDelete.status, ckAfterDelete, ckOwnAfterDelete],
+)
+await post('/api/checkup', { bat: 31, chg: false, free: 1000, net: '3g', ver: '0.9.0', perm: 'denied' }, ckMember.token)
+const ckRemove = await post('/api/members/' + ckMember.me.id + '/remove', { deleteContent: false }, ck.token)
+const ckAfterRemove = await get('/api/checkup', ck.token).then((r) => r.json())
+const ckStored = await localDb((db) => db.query('SELECT device FROM members WHERE id = ?').get(ckMember.me.id))
+check(
+  'removing a member clears the stored device card',
+  ckRemove.status === 200 &&
+    ckAfterRemove.cards?.length === 1 &&
+    ckAfterRemove.cards.every((c) => c.id !== ckMember.me.id) &&
+    ckStored?.device === null,
+  [ckRemove.status, ckAfterRemove, ckStored],
 )
 
 await resetLocalAttempts()

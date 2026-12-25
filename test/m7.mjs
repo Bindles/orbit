@@ -179,8 +179,63 @@ check(
     squashedApp.includes("'Use circle'") &&
     squashedApp.includes("atmoNote.textContent = local ? `Your pick. Circle: ${name}.` : `Circle colour: ${name}.`") &&
     squashedApp.includes("case 'circle':") &&
-    (squashedWorker.match(/atmo: adminState\(circle\.admin\)\.atmo/g) || []).length === 2,
+    squashedWorker.includes('const circleOut =') &&
+    (squashedWorker.match(/circle: circleOut\(/g) || []).length === 4 &&
+    squashedWorker.includes('atmo: adminState(c.admin).atmo'),
   'local pick wins, circle scheme is default, Use circle clears the override; boot and me carry atmo',
+)
+
+// T31: device checkup cards. Consent is opt-in per device; the server keeps
+// one sanitised card per member and only the admin sees every shared card.
+const migrationsSource = readFileSync('src/migrations.ts', 'utf8')
+check(
+  'device checkup is off by default, asks consent and clears the card when off',
+  squashedApp.includes("checkup: 'orbit.checkup'") &&
+    squashedApp.includes("const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'") &&
+    squashedApp.includes("switchInput('Device checkup')") &&
+    squashedApp.includes("askPrivacy('Share device checkup?', CHECKUP_NOTICE, () => {") &&
+    squashedApp.includes("'On. Shared with the circle.'") &&
+    squashedApp.includes("'Off. Not shared.'") &&
+    squashedApp.includes("localStorage.setItem(LS.checkup, 'off')") &&
+    squashedApp.includes("api('/api/checkup', { method: 'DELETE' })") &&
+    squashedApp.includes("'Device checkup'") &&
+    squashedApp.includes('openCheckup()') &&
+    squashedApp.includes("'Off. Only you can see this card.'") &&
+    squashedApp.includes("'Not shared.'") &&
+    squashedApp.includes("'Not reported'") &&
+    squashedApp.includes("const NOREAD = 'Not readable'") &&
+    squashedApp.includes('nav.getBattery?.()') &&
+    squashedApp.includes('navigator.storage?.estimate?.()') &&
+    squashedApp.includes('c.effectiveType || c.type') &&
+    squashedApp.includes("typeof Notification === 'undefined' ? 'unsupported' : Notification.permission") &&
+    squashedApp.includes('Battery: ') &&
+    squashedApp.includes('Storage free: ') &&
+    squashedApp.includes('Connection: ') &&
+    squashedApp.includes('App version: ') &&
+    squashedApp.includes('Alerts: ') &&
+    squashedApp.includes('Last seen: ') &&
+    squashedApp.includes("el('label', {}, 'Device cards')") &&
+    squashedApp.includes("api<{ cards: CheckupCard[] }>('/api/checkup')"),
+  'off by default, consent sheet, DELETE on off, read-only fields with Not readable fallback, own sheet and admin Device cards',
+)
+check(
+  'checkup API is owner/admin scoped, sanitised and rate limited; removal clears the card',
+  migrationsSource.includes("name: 'device checkup'") &&
+    migrationsSource.includes('ALTER TABLE members ADD COLUMN device TEXT') &&
+    squashedWorker.includes("path === '/api/checkup'") &&
+    squashedWorker.includes('SELECT id, name, device FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC') &&
+    squashedWorker.includes('const admin = all[0]?.id === member.id') &&
+    squashedWorker.includes('(admin || r.id === member.id) && r.device') &&
+    squashedWorker.includes("allow(env, `checkup:${member.id}`, 30, 3600_000)") &&
+    squashedWorker.includes("typeof v === 'number' && v >= 0 && v <= m ? Math.round(v) : null") &&
+    squashedWorker.includes('/^[a-z0-9-]{1,12}$/') &&
+    squashedWorker.includes('/^[a-z0-9._-]{1,16}$/i') &&
+    squashedWorker.includes('/^(granted|denied|default|unsupported)$/') &&
+    squashedWorker.includes('UPDATE members SET device = ? WHERE id = ?') &&
+    squashedWorker.includes('UPDATE members SET device = NULL WHERE id = ?') &&
+    squashedWorker.includes('place_label = NULL, device = NULL') &&
+    !squashedWorker.includes('device: member.device'),
+  'step 5 column; GET shows only own card unless admin; POST bounds each field; 30/hour on POST and DELETE; removal clears device',
 )
 
 let failed = 0

@@ -22,6 +22,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Ready
 
+### T32 — Locate cards
+- milestone: M7
+- priority: P1
+- size: S
+- done-when: Locate lists consenting members' last known spots as small cards with the label, person and updated time, alongside the existing map pin; spots stay reciprocal, hide when sharing is off or the spot is stale, and never show a trail. Unit, API and browser checks cover the cards, order, labels and off state.
+- next: Build after T31.
+
 ### T20 — Native fallback decision
 - milestone: M6
 - priority: P0
@@ -181,6 +188,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### T31 — Device checkup cards
+- milestone: M7
+- priority: P1
+- size: M
+- done-when: The circle's first active member is the admin. Migration step 5 adds `members.device`; `GET/POST/DELETE /api/checkup` reads, stores and clears device cards with battery level, charging, storage free, connection type, app version, last seen time and notification permission. A member sees only their own card; the admin sees all shared cards. Settings → Privacy has a **Device checkup** switch, off by default, that asks consent before sharing and deletes the card when turned off; each member can open their own card and the admin dashboard lists all active members' cards with **Not shared** when off. Fields the browser cannot read show **Not readable** instead of guessing. Unit, API and browser checks cover consent, fields, admin/member visibility, clearing and the rate limit.
+- note: Done in local build `c9b6edb739` (not deployed). Migration step 5 adds `members.device`; `GET/POST/DELETE /api/checkup`; consent switch off by default; own card sheet; admin Device cards; 21 migration, 229 feature, 15 M7 checks, proof and 15 e2e flows pass.
 
 ### T30 — Admin dashboard
 - milestone: M7

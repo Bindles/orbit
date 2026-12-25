@@ -530,6 +530,7 @@ type MemberRow = {
   removed_at?: number | null
   removed_by?: string | null
   rejoin_hash?: string | null
+  device?: string | null
 }
 
 type InviteRow = {
@@ -717,6 +718,13 @@ function adminState(raw: unknown) {
     return { atmo: 'midnight', log: [] }
   }
 }
+const circleOut = (c: { id: string; name: string; code: string; created_at: number; admin?: unknown }) => ({
+  id: c.id,
+  name: c.name,
+  code: c.code,
+  createdAt: c.created_at,
+  atmo: adminState(c.admin).atmo,
+})
 
 function resultRows<T>(part: D1Result | undefined): T[] {
   return ((part?.results || []) as unknown as T[])
@@ -1501,7 +1509,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         token: auth.token,
         signInKey: auth.signInKey,
         me: selfOut(member),
-        circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+        circle: circleOut(circle),
         members: withPlaces(member, active),
         reserved: reservedOut(resultRows<ReservedRow>(parts[reservedAt])),
       }),
@@ -1539,7 +1547,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       json({
         token,
         me: selfOut(found),
-        circle: { id: joinedCircle.id, name: joinedCircle.name, code: joinedCircle.code, createdAt: joinedCircle.created_at },
+        circle: circleOut(joinedCircle),
         members: withPlaces(found, everyone),
         reserved: await loadReserved(env, joinedCircle.id),
       }),
@@ -1656,13 +1664,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const { member, circle } = session
     return json({
       me: selfOut(member),
-      circle: {
-        id: circle.id,
-        name: circle.name,
-        code: circle.code,
-        createdAt: circle.created_at,
-        atmo: adminState(circle.admin).atmo,
-      },
+      circle: circleOut(circle),
       members: withPlaces(member, resultRows<MemberRow>(parts[1])),
       reserved: reservedOut(resultRows<ReservedRow>(parts[2])),
     })
@@ -1713,13 +1715,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const countRow = (resultRows<Record<string, unknown>>(parts[5])[0] || {}) as Record<string, unknown>
     return json({
       me: selfOut(member),
-      circle: {
-        id: circle.id,
-        name: circle.name,
-        code: circle.code,
-        createdAt: circle.created_at,
-        atmo: adminState(circle.admin).atmo,
-      },
+      circle: circleOut(circle),
       members: withPlaces(member, resultRows<MemberRow>(parts[1])),
       messages: await Promise.all(rows.map((r) => messageOut(env, origin, r))),
       pinned: pinnedRow ? await messageOut(env, origin, pinnedRow) : null,
@@ -2736,6 +2732,49 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     return json({ signInKey })
   }
 
+  // Device checkup: each member shares a small card of what the browser can
+  // read; the admin (first active member) sees all shared cards, others only
+  // their own. Turning sharing off clears the stored card.
+  if (path === '/api/checkup' && (method === 'GET' || method === 'POST' || method === 'DELETE')) {
+    if (method === 'GET') {
+      const all = resultRows<MemberRow>(
+        await env.DB.prepare(
+          'SELECT id, name, device FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC',
+        )
+          .bind(circle.id)
+          .all<MemberRow>(),
+      )
+      const admin = all[0]?.id === member.id
+      const cards: unknown[] = []
+      for (const r of all) {
+        if ((admin || r.id === member.id) && r.device)
+          try {
+            cards.push({ id: r.id, name: r.name, ...JSON.parse(String(r.device)) })
+          } catch { /* member has not shared a card */ }
+      }
+      return json({ cards })
+    }
+    if (!(await allow(env, `checkup:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    if (method === 'DELETE') {
+      await env.DB.prepare('UPDATE members SET device = NULL WHERE id = ?').bind(member.id).run()
+      return json({ ok: true })
+    }
+    const b = ((await req.json().catch(() => null)) || {}) as any
+    const n = (v: unknown, m: number) => (typeof v === 'number' && v >= 0 && v <= m ? Math.round(v) : null)
+    const s = (v: unknown, r: RegExp) => (typeof v === 'string' && r.test(v) ? v : null)
+    const data = {
+      bat: n(b.bat, 100),
+      chg: typeof b.chg === 'boolean' ? b.chg : null,
+      free: n(b.free, 1e15),
+      net: s(b.net, /^[a-z0-9-]{1,12}$/),
+      ver: s(b.ver, /^[a-z0-9._-]{1,16}$/i),
+      perm: s(b.perm, /^(granted|denied|default|unsupported)$/),
+      at: Date.now(),
+    }
+    await env.DB.prepare('UPDATE members SET device = ? WHERE id = ?').bind(JSON.stringify(data), member.id).run()
+    return json(data)
+  }
+
   // Admin dashboard: the circle's first active member is the admin. One JSON
   // column holds the circle colour scheme and a short log of every change.
   if (path === '/api/admin' && (method === 'GET' || method === 'POST')) {
@@ -2889,7 +2928,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
             `%${target.id}%`,
           ),
           env.DB.prepare(
-            `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL, token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL, place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL WHERE id = ? AND circle_id = ? AND removed_at IS NULL RETURNING *`,
+            `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL, token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL, place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL, device = NULL WHERE id = ? AND circle_id = ? AND removed_at IS NULL RETURNING *`,
           ).bind(now, member.id, claimHash, target.id, circle.id),
         ])
         const staleReactions = stripReactionsFromRows(
@@ -3116,7 +3155,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!text) return fail('empty')
     const model = env.TONE_MODEL || 'deepseek-v4-flash'
     const system =
-      'Rewrite a short private chat message in the requested tone. Reply with ONLY the rewrite, no quotes or notes. Keep emoji and language. Max 300 characters.'
+      'Rewrite the chat message in the requested tone. Reply with only the rewrite. Keep emoji and language. Max 300 characters.'
     try {
       const res = await fetch('https://freebuff.com/api/v1/paid/chat/completions', {
         method: 'POST',
