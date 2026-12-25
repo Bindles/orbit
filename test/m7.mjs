@@ -1,7 +1,9 @@
 // M7 unit checks: toasts use one style and short text, sit above the composer
-// and keyboard, and never stack more than two.
+// and keyboard, and never stack more than two; push alerts route to the right
+// target and honour per-room mute and quiet hours.
 import { readFileSync } from 'node:fs'
 import { toastDrop, toastLift, toastText } from '../src/client/toast.ts'
+import { pushSkip } from '../src/push.ts'
 
 const checks = []
 const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, detail })
@@ -78,6 +80,78 @@ check(
     squashedApp.includes("t.classList.add('out')") &&
     !squashedApp.includes("t.style.opacity = '0'"),
   'single .toast style; .toast.out fade; keyboard lift on .toasts',
+)
+
+// T29: notification routing and controls.
+const workerSource = readFileSync('src/worker.ts', 'utf8')
+const squashedWorker = workerSource.replace(/[ \n\t]+/g, ' ')
+const squashedSw = readFileSync('src/client/sw.js', 'utf8').replace(/[ \n\t]+/g, ' ')
+const sub = { endpoint: 'https://push.example/x', keys: { p256dh: 'k', auth: 'a' } }
+const kinds = ['text', 'pulse', 'voice', 'photo', 'spark', 'moment']
+const utc = (h, m = 0) => Date.UTC(2026, 11, 25, h, m)
+check(
+  'mute skips every alert for that device',
+  pushSkip({ ...sub, muted: true }, 'text', utc(12)) &&
+    pushSkip({ ...sub, muted: true }, 'ask', utc(12)) &&
+    !pushSkip(sub, 'text', utc(12)) &&
+    !pushSkip(sub, 'ask', utc(12)),
+  'muted device skips messages and asks; default device gets both',
+)
+check(
+  'quiet hours hold chat alerts from 22:00 to 07:00 and let asks through',
+  kinds.every((kind) => pushSkip({ ...sub, quiet: true, tz: 0 }, kind, utc(22, 30))) &&
+    kinds.every((kind) => !pushSkip({ ...sub, quiet: true, tz: 0 }, kind, utc(12))) &&
+    pushSkip({ ...sub, quiet: true, tz: 0 }, 'text', utc(22, 0)) &&
+    !pushSkip({ ...sub, quiet: true, tz: 0 }, 'text', utc(21, 59)) &&
+    pushSkip({ ...sub, quiet: true, tz: 0 }, 'text', utc(6, 59)) &&
+    !pushSkip({ ...sub, quiet: true, tz: 0 }, 'text', utc(7, 0)) &&
+    !pushSkip({ ...sub, quiet: true, tz: 0 }, 'ask', utc(23, 30)) &&
+    !pushSkip({ ...sub, quiet: false, tz: 0 }, 'text', utc(23, 30)) &&
+    !pushSkip(sub, 'text', utc(23, 30)),
+  '22:00 and 06:59 held; 21:59 and 07:00 pass; asks and quiet-off pass',
+)
+check(
+  'quiet hours follow the device timezone and wrap past midnight',
+  pushSkip({ ...sub, quiet: true, tz: -300 }, 'text', Date.UTC(2026, 11, 26, 3, 30)) &&
+    !pushSkip({ ...sub, quiet: true, tz: -300 }, 'text', Date.UTC(2026, 11, 26, 12, 30)) &&
+    pushSkip({ ...sub, quiet: true, tz: 540 }, 'text', utc(14, 15)) &&
+    !pushSkip({ ...sub, quiet: true, tz: 540 }, 'text', utc(22, 30)),
+  'UTC-5 22:30 held and 07:30 passes; UTC+9 23:15 held and 07:30 passes',
+)
+check(
+  'push taps route to the right target',
+  squashedWorker.includes("url: msg.kind === 'ask' ? '/?where=1' : msg.kind === 'spark' ? '/?view=play' : '/'") &&
+    squashedWorker.includes('if (pushSkip(parsed, msg.kind)) continue') &&
+    squashedSw.includes("targetUrl.search === '?view=play'") &&
+    squashedSw.includes("client.postMessage({ type: reply ? 'orbit:reply' : 'orbit:open', url: targetUrl.href })") &&
+    squashedApp.includes("if (params.get('view') === 'play') openPlay()") &&
+    squashedApp.includes("params.get('where') === '1' && whereEl") &&
+    squashedApp.includes("if (ev.data.type === 'orbit:reply') focusReply()") &&
+    squashedApp.includes("focusRoom(typeof ev.data.url === 'string' ? ev.data.url : '')"),
+  'message → room; ask → where cue; spark → Play; Reply → composer',
+)
+check(
+  'push settings save mute, quiet hours and timezone offset per subscription',
+  squashedWorker.includes('preview: body?.preview === true') &&
+    squashedWorker.includes('muted: body?.muted === true') &&
+    squashedWorker.includes('quiet: body?.quiet === true') &&
+    squashedWorker.includes('Math.max(-840, Math.min(840, body?.tz | 0))') &&
+    (workerSource.match(/pushSkip\(/g) || []).length === 1,
+  'subscribe stores preview, muted, quiet and clamped tz; only fan-out skips (test send still goes)',
+)
+check(
+  'Settings has mute and quiet-hours switches saved with push settings',
+  squashedApp.includes("prefSwitch('Mute this room', LS.mute, 'On. No alerts from this room.', 'Off. Alerts arrive here.')") &&
+    squashedApp.includes("prefSwitch('Quiet hours', LS.quiet, 'On. 22:00–07:00. Asks still arrive.', 'Off. Alerts always arrive.')") &&
+    squashedApp.includes("mute: 'orbit.push.mute'") &&
+    squashedApp.includes("quiet: 'orbit.push.quiet'") &&
+    squashedApp.includes("input.checked = localStorage.getItem(key) === 'on'") &&
+    squashedApp.includes("muted: localStorage.getItem(LS.mute) === 'on'") &&
+    squashedApp.includes("quiet: localStorage.getItem(LS.quiet) === 'on'") &&
+    squashedApp.includes('tz: -new Date().getTimezoneOffset()') &&
+    squashedApp.includes('void savePushPrefs()') &&
+    squashedApp.includes("window.Notification?.permission !== 'granted'"),
+  'both switches default off in localStorage, repaint their notes and save the subscription',
 )
 
 let failed = 0

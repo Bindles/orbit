@@ -2,7 +2,7 @@
 // One circle of up to six people. D1 for history, R2 for media, managed
 // realtime for live delivery, Web Push for the home screen.
 
-import { sendPush, vapidPublicKey, type PushSub } from './push'
+import { pushSkip, sendPush, vapidPublicKey, type PushSub } from './push'
 import { THUMB_WIDTHS, makeThumbnails, storeThumbs, thumbCirclePrefix, thumbKey } from './thumbs'
 import { migrate } from './migrations'
 import { privacyPage } from './privacy'
@@ -1009,12 +1009,12 @@ function pushCopy(
   preview: boolean,
 ) {
   if (msg.kind === 'ask') {
-    return { title: `${author} is asking`, body: 'Where are you? Tap to share your spot.' }
+    return { title: `${author} is asking`, body: 'Where are you? Tap to share.' }
   }
   if (msg.kind === 'spark') {
     return {
       title: `${author} sparked something`,
-      body: preview ? String(msg.body || 'A little prompt for the circle.').slice(0, 140) : 'Open Orbit to see the prompt.',
+      body: preview ? String(msg.body || 'A prompt for the circle.').slice(0, 140) : 'Open Orbit to see the prompt.',
     }
   }
   if (!preview) return { title: author, body: 'New message. Open Orbit to read it.' }
@@ -1048,7 +1048,7 @@ async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exc
   if (subs.length === 0) return
   const base = {
     tag: `orbit-${circleId}`,
-    url: msg.kind === 'ask' ? '/?where=1' : '/',
+    url: msg.kind === 'ask' ? '/?where=1' : msg.kind === 'spark' ? '/?view=play' : '/',
     seq: msg.seq,
     kind: msg.kind,
     urgent: msg.kind === 'ask',
@@ -1062,6 +1062,7 @@ async function fanoutPush(env: Env, ctx: ExecutionContext, circleId: string, exc
         } catch {
           continue
         }
+        if (pushSkip(parsed, msg.kind)) continue
         const result = await sendPush(env, parsed, { ...base, ...pushCopy(msg, author, parsed.preview === true) })
         if (result === 'gone') {
           await env.DB.prepare('DELETE FROM subs WHERE endpoint = ?').bind(row.endpoint).run()
@@ -1476,11 +1477,11 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         .first()
       if (taken) return fail('name_taken', 409)
       if (usingInvite) return fail('invalid_invite', 404)
-      throw new Error('join insert returned no row')
+      throw new Error('join insert failed')
     }
     const active = resultRows<MemberRow>(parts[activeAt])
     const member = active.find((m) => m.id === memberId)
-    if (!member) throw new Error('join member missing after insert')
+    if (!member)       throw new Error('join member missing')
     const joined = resultRows<MessageRow>(parts[msgAt])[0] || null
     const joinEvents: Array<{ event: string; data: unknown }> = [
       { event: 'member', data: { action: 'join', member: memberEvent(member) } },
@@ -1887,7 +1888,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       }
       row = await env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(id).first<MessageRow>()
     }
-    if (!row) throw new Error('message insert returned no row')
+    if (!row)       throw new Error('message insert failed')
     const out = await messageOut(env, origin, row)
     publish(env, ctx, circle.id, 'msg', { message: out })
     ctx.waitUntil(
@@ -2169,7 +2170,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!allowRow || allowRow.n > 120) return fail('rate_limited', 429)
     if (!validEmoji) return fail('invalid_emoji')
     const updated = resultRows<{ meta: string }>(parts[2])[0]
-    if (!updated) throw new Error('reaction update returned no row')
+    if (!updated)       throw new Error('reaction update failed')
     let meta: Record<string, any> = {}
     try {
       meta = updated.meta ? JSON.parse(updated.meta) : {}
@@ -2636,9 +2637,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const readme = [
       'Orbit export',
       '',
-      'export.json holds your profile, the circle, its members, moments and messages.',
-      'media/ holds the original photos and voice notes attached to those messages.',
-      'Keep this zip private: anyone with it can read your circle history.',
+      'export.json holds your profile, circle, members, moments and messages.',
+      'media/ holds photos and voice notes from those messages.',
+      'Keep this zip private: it holds your circle history.',
       '',
     ].join('\n')
     const today = new Date(now).toISOString().slice(0, 10)
@@ -3120,10 +3121,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!text) return fail('empty')
     const model = env.TONE_MODEL || 'deepseek-v4-flash'
     const system =
-      'You rewrite short messages for a tiny private chat between close friends and partners. ' +
+      'Rewrite short messages for a private chat between close friends and partners. ' +
       'Rewrite the message in the requested tone. Reply with ONLY the rewritten message: ' +
-      'no quotation marks, no explanation, no preamble, no signature. Keep emoji only if they were already there. ' +
-      'Stay under 300 characters and keep the original language.'
+      'no quotes, explanation, preamble or signature. Keep emoji only if already there. ' +
+      'Keep it under 300 characters in the same language.'
     try {
       const res = await fetch('https://freebuff.com/api/v1/paid/chat/completions', {
         method: 'POST',
@@ -3163,7 +3164,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const p256dh = String(body?.keys?.p256dh || '')
     const auth_key = String(body?.keys?.auth || '')
     if (!endpoint.startsWith('https://') || !p256dh || !auth_key) return fail('invalid_subscription')
-    const data = JSON.stringify({ endpoint, keys: { p256dh, auth: auth_key }, preview: body?.preview === true })
+    const tz = Math.max(-840, Math.min(840, body?.tz | 0))
+    const data = JSON.stringify({
+      endpoint,
+      keys: { p256dh, auth: auth_key },
+      preview: body?.preview === true,
+      muted: body?.muted === true,
+      quiet: body?.quiet === true,
+      tz,
+    })
     await env.DB.prepare(
       'INSERT INTO subs (endpoint, member_id, circle_id, data, created_at, session_id) VALUES (?, ?, ?, ?, ?, ?) ' +
         'ON CONFLICT(endpoint) DO UPDATE SET member_id = excluded.member_id, circle_id = excluded.circle_id, data = excluded.data, session_id = excluded.session_id',
@@ -3200,7 +3209,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     for (const row of subs) {
       const res = await sendPush(env, JSON.parse(row.data) as PushSub, {
         title: 'Orbit',
-        body: 'Signals are live on this device.',
+        body: 'Push works on this device.',
         tag: 'orbit-test',
         url: '/',
       })

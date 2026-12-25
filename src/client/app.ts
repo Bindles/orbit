@@ -199,6 +199,8 @@ const LS = {
   sound: 'orbit.sound',
   tone: 'orbit.tone',
   preview: 'orbit.push.preview',
+  mute: 'orbit.push.mute',
+  quiet: 'orbit.push.quiet',
   installSeen: 'orbit.install.seen',
   desktopShell: 'orbit.desktop-shell',
   keyNudge: 'orbit.key.nudge',
@@ -206,12 +208,19 @@ const LS = {
 const KEY_NEED = 'Make a sign-in key first to come back.'
 const toneOn = () => localStorage.getItem(LS.tone) === 'on'
 const previewOn = () => localStorage.getItem(LS.preview) === 'on'
+const pushBody = (sub: PushSubscriptionJSON) => ({
+  ...sub,
+  preview: previewOn(),
+  muted: localStorage.getItem(LS.mute) === 'on',
+  quiet: localStorage.getItem(LS.quiet) === 'on',
+  tz: -new Date().getTimezoneOffset(),
+})
 const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
 const TONE_NOTICE =
-  'Selected text and tone go to Freebuff’s paid chat service (an outside provider). Nothing is sent until you tap; other messages and photos stay put.'
+  'Selected text and tone go to Freebuff’s paid chat service (an outside provider). Nothing is sent until you tap.'
 const PREVIEW_NOTICE =
-  'Sender name and message text go to your phone’s push service (Apple, Google or Mozilla). Off: notifications say a message arrived, no message text.'
+  'Sender and message text go to your phone’s push service (Apple, Google or Mozilla). Off: alerts arrive with no message text.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -1928,7 +1937,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     el(
       'p',
       { class: 'fine', style: { marginTop: '6px' } },
-      'The 16-key you saved. Before keys? Make one in Settings.',
+      'The 16-key you saved. No key? Make one in Settings.',
     ),
   )
 
@@ -2204,7 +2213,7 @@ function openSignInKeyNudge() {
       el(
         'p',
         { class: 'hint' },
-        'You joined before sign-in keys. Make one to return on a new device.',
+        'Joined before sign-in keys? Make one for a new device.',
       ),
     )
     const make = el('button', { class: 'btn primary', type: 'button' }, 'Create a key')
@@ -4588,16 +4597,16 @@ function focusRoom(url = '') {
   updateBadge()
   scrollToBottom(true)
   queueRead()
-  if (url && whereEl) {
-    let where = false
+  if (url) {
     try {
-      where = new URL(url, location.origin).searchParams.get('where') === '1'
+      const params = new URL(url, location.origin).searchParams
+      if (params.get('view') === 'play') openPlay()
+      else if (params.get('where') === '1' && whereEl) {
+        whereEl.classList.add('glow')
+        setTimeout(() => whereEl?.classList.remove('glow'), 2600)
+      }
     } catch {
       /* a bad deep link still opens the room */
-    }
-    if (where) {
-      whereEl.classList.add('glow')
-      setTimeout(() => whereEl?.classList.remove('glow'), 2600)
     }
   }
 }
@@ -7553,6 +7562,21 @@ function openSettings() {
         !blocked,
       )
     })
+    const prefSwitch = (label: string, key: string, onNote: string, offNote: string) => {
+      const input = switchInput(label)
+      const note = el('span', { class: 'phone-note' }, '')
+      const paint = () => {
+        input.checked = localStorage.getItem(key) === 'on'
+        note.textContent = input.checked ? onNote : offNote
+      }
+      paint()
+      input.onchange = () => {
+        localStorage.setItem(key, input.checked ? 'on' : 'off')
+        paint()
+        void savePushPrefs()
+      }
+      return el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, label), input), note)
+    }
     const privacy = el('div', { class: 'field' }, el('label', {}, 'Privacy'))
     const tonePref = switchInput('Tone assist')
     const toneNote = el('span', { class: 'phone-note' }, '')
@@ -7587,20 +7611,24 @@ function openSettings() {
     paintPreview()
     previewPref.addEventListener('change', () => {
       if (!previewPref.checked) {
-        void savePreview(false)
+        localStorage.setItem(LS.preview, 'off')
         paintPreview()
+        void savePushPrefs()
         return
       }
       previewPref.checked = false
       askPrivacy('Show push previews?', PREVIEW_NOTICE, () => {
-        void savePreview(true)
+        localStorage.setItem(LS.preview, 'on')
         paintPreview()
+        void savePushPrefs()
       })
     })
     privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Push previews'), previewPref), previewNote)
     panel.append(
       el('div', { class: 'field' }, el('label', { class: 'toggle-row' }, el('span', {}, 'Notifications'), pushInput), pushNote, pushActionsNote),
       testBtn,
+      prefSwitch('Mute this room', LS.mute, 'On. No alerts from this room.', 'Off. Alerts arrive here.'),
+      prefSwitch('Quiet hours', LS.quiet, 'On. 22:00–07:00. Asks still arrive.', 'Off. Alerts always arrive.'),
       privacy,
     )
 
@@ -7828,7 +7856,7 @@ function openSettings() {
       el(
         'p',
         { class: 'fine', style: { marginTop: '16px' } },
-        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · the server can read messages and media (no end-to-end encryption); it has no analytics, ads or trackers.`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · the server can read messages and media (no end-to-end encryption); no analytics, ads or trackers.`,
       ),
     )
   })
@@ -8768,7 +8796,7 @@ async function enablePush(): Promise<boolean> {
         userVisibleOnly: true,
         applicationServerKey: b64ToBytes(S.config.pushKey!) as BufferSource,
       }))
-    await api('/api/push/subscribe', { body: { ...sub.toJSON(), preview: previewOn() } })
+    await api('/api/push/subscribe', { body: pushBody(sub.toJSON()) })
     toast('Notifications on when closed.')
     return true
   } catch (e) {
@@ -8777,15 +8805,14 @@ async function enablePush(): Promise<boolean> {
   }
 }
 
-async function savePreview(on: boolean): Promise<void> {
-  localStorage.setItem(LS.preview, on ? 'on' : 'off')
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
+async function savePushPrefs(): Promise<void> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || window.Notification?.permission !== 'granted') return
   try {
     const reg = await navigator.serviceWorker.ready
     const sub = await reg.pushManager.getSubscription()
-    if (sub) await api('/api/push/subscribe', { body: { ...sub.toJSON(), preview: on } })
-  } catch (e) {
-    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update previews.', 3200)
+    if (sub) await api('/api/push/subscribe', { body: pushBody(sub.toJSON()) })
+  } catch {
+    toast('Could not update alerts.', 3200)
   }
 }
 

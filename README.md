@@ -90,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 418 checks
+bun run check              # typecheck, build, server, reset, 425 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -102,9 +102,9 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test:migrations    # 12 schema-migration checks (no server needed)
-bun run test               # migrations + 399 checks against the local server
-bun run test:e2e           # build, server, reset, 12 flows in Chromium, Firefox and WebKit
+bun run test:migrations    # 19 schema-migration checks (no server needed)
+bun run test               # migrations + 406 checks against the local server
+bun run test:e2e           # build, server, reset, 13 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
@@ -128,7 +128,7 @@ database.
   invalid, a rerun is a no-op, a lost version record is re-adopted safely, a
   recorded newer version stops older code, concurrent first boots record one
   row, and a fresh database has every table, column and index.
-- `test/features.mjs` — 209 checks: states, places and TTL,
+- `test/features.mjs` — 210 checks: states, places and TTL,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
@@ -162,7 +162,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 5 checks (37 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 11 checks (43 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -176,15 +176,17 @@ binaries once with `bun run playwright install chromium firefox webkit`.
 
 Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
 failed, skipped (with reason) and time, for example:
-`firefox: passed 12, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+`firefox: passed 13, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
 browser context and its own test circle, then removes that circle in its
-fixture and checks that the old session and sign-in key stop working. The 12
+fixture and checks that the old session and sign-in key stop working. The 13
 flows cover: sign in with a key and open the room, send a message, edit it,
 react, add a moment, copy an invite link and join with it, open the settings
-sheets (devices, self-check, privacy note, install), open the keyboard menu on
-a message, close sheets with the back gesture, reload in airplane mode with
-the cached chat, leave a circle (the leaver is the browser user), and keep
-toasts short, above the composer and at most two at once. One
+sheets (devices, self-check, privacy note, install, mute and quiet hours),
+open the keyboard menu on a message, close sheets with the back gesture,
+reload in airplane mode with the cached chat, leave a circle (the leaver is
+the browser user), keep toasts short, above the composer and at most two at
+once, and open the right target on a notification tap (the room, the where
+cue, Play and the Reply composer). One
 browser takes about 10–30 seconds including build and local server; the
 default three-browser run takes about 60–90 seconds. `--no-build` with the
 server already up is faster.
@@ -285,9 +287,14 @@ install instructions.
 - **What push needs.** The Worker needs `VAPID_JWK`; without it Settings says
   push is not set up. Permission is asked only when **Notifications** is turned
   on, the switch is per device, and turning it off unsubscribes that device.
-  With **Push previews** off, the push service still receives the sender name,
-  circle tag, message kind and sequence plus a generic line; previews on adds
-  the sender and message text.
+  Tapping an alert opens the right target: a message opens the room, an ask
+  opens the room with the where-are-you cue, a spark opens Play, and Reply
+  focuses the composer. Settings → Notifications also has **Mute this room**
+  (no alerts from this circle on this device) and **Quiet hours** (off by
+  default; 22:00–07:00 on the device's clock, when all alerts except asks and
+  test sends are held). With **Push previews** off, the push service still
+  receives the sender name, circle tag, message kind and sequence plus a
+  generic line; previews on adds the sender and message text.
 - **Real-device status.** The phone run in
   [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is ready and not yet recorded on a
   real phone. Until results are recorded, treat the platform limits above as

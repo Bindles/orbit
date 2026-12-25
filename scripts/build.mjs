@@ -48,7 +48,17 @@ function buildSprite(source) {
       `const DECKS: { sparks: Spark[]; dares: string[] } = JSON.parse(\n  document.getElementById('decks')?.content?.textContent || '{"sparks":[],"dares":[]}',\n)\nconst SPARKS: Spark[] = DECKS.sparks\nconst DARES: string[] = DECKS.dares`,
     )
   }
-  sprite.html = iconSprite + deckTemplate
+  // The empty-state art rides in the cached HTML shell too.
+  const artBlock = next.match(/const EMPTY_ORBIT = `([\s\S]*?)`/)
+  let artTemplate = ''
+  if (artBlock) {
+    artTemplate = `<template id="empty-orbit">${artBlock[1]}</template>`
+    next = next.replace(
+      artBlock[0],
+      "const EMPTY_ORBIT = document.getElementById('empty-orbit')?.innerHTML || ''",
+    )
+  }
+  sprite.html = iconSprite + deckTemplate + artTemplate
   return next
 }
 

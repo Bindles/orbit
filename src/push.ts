@@ -47,6 +47,15 @@ export type PushSub = {
   endpoint: string
   keys: { p256dh: string; auth: string }
   preview?: boolean
+  muted?: boolean
+  quiet?: boolean
+  tz?: number
+}
+
+/** Whether this device should skip a chat alert for this message kind. */
+export function pushSkip(sub: PushSub, kind: string, now = Date.now()): boolean {
+  const hour = new Date(now + (sub.tz || 0) * 6e4).getUTCHours()
+  return !!(sub.muted || (sub.quiet && kind !== 'ask' && (hour >= 22 || hour < 7)))
 }
 
 /** The public half of the VAPID keypair, as the browser needs it. */

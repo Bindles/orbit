@@ -334,10 +334,11 @@ self.addEventListener('notificationclick', (event) => {
   const target = event.action === 'reply' ? '/?reply=1' : base
   const reply = event.action === 'reply'
   const targetUrl = new URL(target, self.location.origin)
-  // The room plus the single where-am-I cue can be handled in place; any other
+  // The room, the where-am-I cue and Play can be handled in place; any other
   // deep link still gets a real navigation.
   const roomTarget =
-    targetUrl.pathname === '/' && (!targetUrl.search || targetUrl.search === '?where=1')
+    targetUrl.pathname === '/' &&
+    (!targetUrl.search || targetUrl.search === '?where=1' || targetUrl.search === '?view=play')
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })

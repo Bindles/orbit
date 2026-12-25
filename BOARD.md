@@ -182,6 +182,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Done
 
+### T29 — Notification routing and controls
+- milestone: M7
+- priority: P1
+- size: M
+- done-when: Push alert taps route to the right target: a message opens the chat room, an ask opens the room with the Where-are-you cue, a spark opens Play, and Reply focuses the composer. Settings has **Mute this room** and **Quiet hours** (22:00–07:00 local, off by default), saved per push subscription; muted devices get no chat alerts and quiet hours hold all alerts except asks and test sends. Unit, API and browser checks cover the routing, controls and rules.
+- note: Done in local build `fe6db59580` (not deployed). `pushSkip` in `src/push.ts` holds the mute and 22:00–07:00 device-time quiet rules; the Worker stores `preview`, `muted`, `quiet` and a clamped `tz` per subscription and routes asks to `/?where=1` and sparks to `/?view=play`; the service worker and `focusRoom` handle the room, where cue, Play and Reply composer in place. Settings → Notifications adds **Mute this room** and **Quiet hours** (off by default). `test/m7.mjs` 11/11, features 210 (1 more), settings e2e flow toggles both switches, and a new e2e routing flow brings the suite to 13/13 in Chromium, Firefox and WebKit. App gzip 49,383 B / 51,200 B (281 B above the proof floor), client total 74.6 kB, Worker 30,593 B; board check 41 cards.
+
 ### U8 — Honest platform docs
 - milestone: M2
 - priority: P1

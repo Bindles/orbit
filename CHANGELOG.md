@@ -3,6 +3,18 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.8] — 2026-12-25
+
+Notification routing and controls (M7 T29), local build `fe6db59580`; not deployed.
+
+- **Tap routing**: a message alert opens the chat room, an ask opens the room with the where-are-you cue, a spark opens Play, and **Reply** focuses the composer. The service worker handles the room, the where cue and Play in place when Orbit is open; cold launches use the same URLs (`/?where=1`, `/?view=play`).
+- **Mute this room**: Settings → Notifications switch saves a per-device `muted` flag on the push subscription; the Worker skips every chat alert for a muted device. Test alerts still send.
+- **Quiet hours**: Settings → Notifications switch, off by default, holds chat alerts from 22:00 to 07:00 on the device's clock (UTC offset saved with the subscription). Asks and test alerts still arrive.
+- **Privacy notice**: the in-app consent sheets are shorter but keep the same names and claims; `docs/PRIVACY.md` and `docs/SECURITY.md` now list the mute, quiet-hours and UTC-offset fields.
+- **Size**: the empty-state art moves into the cached HTML shell (like the prompt decks), freeing room in `app.js`; small copy trims keep the Worker under its cap. App gzip 49,383 B / 51,200 B (1,817 B under; 281 B above the 1.5 kB proof floor), client total 74.6 kB, Worker 30,593 B (29.9 kB).
+- **Tests**: `test/m7.mjs` adds 6 checks (11 total: mute, quiet window, timezone wrap, routing wiring, saved flags, Settings switches); `test/features.mjs` adds 1 (210: mute, quiet and clamped UTC offset saved per subscription, defaults off); the settings e2e flow toggles both switches and a new e2e flow checks tap routing (13 flows). `test/m6.mjs` keeps 17 checks with updated privacy-copy assertions.
+- **Checks (local)**: typecheck and build pass; 19 migration, 210 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17 and M7 11/11 checks (425 total); proof 6/6; 13/13 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (41 cards).
+
 ## [1.3.7] — 2026-12-25
 
 Honest platform docs (U8), docs only; build stays `d9c12c20ca`; not deployed.

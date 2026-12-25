@@ -124,6 +124,21 @@ test('open the settings sheets', async ({ page, circle }) => {
   await expect(visibleSheet(page).getByRole('switch', { name: 'Tone assist' })).toBeVisible()
   await expect(visibleSheet(page).getByRole('switch', { name: 'Push previews' })).toBeVisible()
 
+  const mute = visibleSheet(page).getByRole('switch', { name: 'Mute this room' })
+  const quiet = visibleSheet(page).getByRole('switch', { name: 'Quiet hours' })
+  await expect(mute).not.toBeChecked()
+  await expect(quiet).not.toBeChecked()
+  await expect(visibleSheet(page).getByText('Off. Alerts arrive here.')).toBeVisible()
+  await expect(visibleSheet(page).getByText('Off. Alerts always arrive.')).toBeVisible()
+  await mute.click()
+  await expect(mute).toBeChecked()
+  await expect(visibleSheet(page).getByText('On. No alerts from this room.')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('orbit.push.mute'))).toBe('on')
+  await quiet.click()
+  await expect(quiet).toBeChecked()
+  await expect(visibleSheet(page).getByText('On. 22:00–07:00. Asks still arrive.')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('orbit.push.quiet'))).toBe('on')
+
   await visibleSheet(page).getByRole('button', { name: 'Manage devices' }).click()
   await expect(visibleSheet(page).locator('h2')).toHaveText('Signed-in devices')
   await expect(visibleSheet(page).locator('.device-row')).toContainText('E2E Playwright')
@@ -280,4 +295,38 @@ test('toasts stay short, above the composer and at most two', async ({ page, cir
     expect(bottom).toBeLessThanOrEqual(composer.y)
     expect(bottom).toBeLessThanOrEqual(dock.y)
   }
+})
+
+test('notification taps open the right target', async ({ page, circle }) => {
+  await enterRoom(page, circle)
+  // Send the same message the service worker posts on a notification click.
+  const tap = (type, url) =>
+    page.evaluate(
+      ([kind, href]) => {
+        navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: kind, url: href } }))
+      },
+      [type, url],
+    )
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  await tap('orbit:open', `${BASE}/`)
+  await expect(page.locator('.sheet')).toHaveCount(0)
+  await expect(page.locator('.stage')).toBeVisible()
+
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  await tap('orbit:open', `${BASE}/?view=play`)
+  await expect(visibleSheet(page).locator('h2')).toHaveText('A little orbit')
+  await visibleSheet(page).locator('.close').click()
+  await expect(page.locator('.sheet')).toHaveCount(0)
+
+  await tap('orbit:open', `${BASE}/?where=1`)
+  await expect(page.locator('.where')).toHaveClass(/glow/)
+  await expect(page.locator('.sheet')).toHaveCount(0)
+
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  await tap('orbit:reply', `${BASE}/`)
+  await expect(page.locator('.sheet')).toHaveCount(0)
+  await expect(page.locator('.composer textarea')).toBeFocused()
 })

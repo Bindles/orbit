@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed).
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed); T29 notification routing and controls done 25 December 2026 in local build `fe6db59580` (tap routing to room, where cue, Play and Reply composer; Mute this room; Quiet hours off by default 22:00–07:00 device time; not deployed).
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -719,6 +719,7 @@ starts.
 | ID | Work | Priority | Size | Done when |
 | --- | --- | --- | --- | --- |
 | T28 | Unified toasts | P1 | S | All toasts share one style and short text (48 characters at most), sit above the composer and the keyboard, and never stack more than two; unit checks cover the rules and a browser check passes. |
+| T29 | Notification routing and controls | P1 | M | Push alert taps route to the right target: a message opens the chat room, an ask opens the room with the Where-are-you cue, a spark opens Play, and Reply focuses the composer. Settings has **Mute this room** and **Quiet hours** (22:00–07:00 local, off by default), saved per push subscription; muted devices get no chat alerts and quiet hours hold all alerts except asks and test sends. Unit, API and browser checks cover the routing, controls and rules. |
 
 Progress (25 December 2026): T28 done in local build `b6d03c390e` (not
 deployed). `src/client/toast.ts` holds the shared rules: `toastText` keeps one
@@ -750,6 +751,26 @@ and 12/12 e2e flows in Chromium, Firefox and WebKit pass. App gzip 49,486 B /
 51,200 B (1,714 B under; 178 B above the 1.5 kB proof floor), client total
 74.5 kB, Worker 29.8 kB. GitHub Actions still cannot start jobs because of
 GitHub account billing; the deploy still waits on access to the Orbit site.
+
+T29 notification routing and controls done on 25 December 2026 in local build
+`fe6db59580` (not deployed). `src/push.ts` holds `pushSkip(sub, kind, now)`:
+muted devices skip every chat alert, and quiet hours (22:00–07:00 on the
+device's clock via the saved UTC offset) hold non-ask alerts while asks and
+test sends still arrive. The Worker stores `preview`, `muted`, `quiet` and a
+clamped `tz` per push subscription and sends `/?where=1` for asks and
+`/?view=play` for sparks; the service worker handles the room, the where cue
+and Play in place, and `focusRoom` opens Play or glows the where control on the
+URL. Settings → Notifications adds **Mute this room** and **Quiet hours** (off
+by default), saved in `localStorage` and synced with the subscription.
+`test/m7.mjs` adds 6 checks (11), `test/features.mjs` adds 1 check (210), the
+settings e2e flow toggles both switches and a new e2e flow checks tap routing
+(13 flows). The empty-state art now rides in the cached HTML shell like the
+prompt decks, and small copy trims keep the Worker under its cap. Typecheck,
+build, 19 migration, 210 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6
+17/17, M7 11/11 (425 total), proof 6/6, board check (41 cards) and 13/13 e2e
+flows in Chromium, Firefox and WebKit pass. App gzip 49,383 B / 51,200 B
+(1,817 B under; proof floor 1,536 B under, 281 B spare), client total 74.6 kB,
+Worker 30,593 B (29.9 kB). Next card: T30 admin dashboard.
 
 ## 1.0 release gate
 

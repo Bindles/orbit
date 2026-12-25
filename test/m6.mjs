@@ -359,8 +359,9 @@ const privacyAgree =
   squashedApp.includes("'Agree and turn on'") &&
   squashedApp.includes("'Not now'") &&
   squashedApp.includes("localStorage.setItem(LS.tone, 'on')") &&
-  squashedApp.includes("void savePreview(true)") &&
-  squashedApp.includes("localStorage.setItem(LS.preview, on ? 'on' : 'off')") &&
+  squashedApp.includes("localStorage.setItem(LS.preview, 'on')") &&
+  squashedApp.includes("localStorage.setItem(LS.preview, 'off')") &&
+  squashedApp.includes('pushBody(sub.toJSON())') &&
   squashedApp.includes("preview: previewOn()") &&
   appSource.includes('an outside provider') &&
   appSource.includes('Apple, Google or Mozilla') &&
