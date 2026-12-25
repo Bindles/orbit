@@ -13,73 +13,19 @@ export const SCHEMA_MIGRATIONS_SQL = `CREATE TABLE IF NOT EXISTS schema_migratio
 )`
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS circles (
-     id TEXT PRIMARY KEY,
-     code TEXT NOT NULL UNIQUE,
-     name TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     rt_room TEXT,
-     rt_pending INTEGER NOT NULL DEFAULT 0,
-     rt_base TEXT,
-     rt_wave_at INTEGER
-   )`,
-  `CREATE TABLE IF NOT EXISTS members (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     name TEXT NOT NULL,
-     hue INTEGER NOT NULL,
-     token_hash TEXT NOT NULL UNIQUE,
-     created_at INTEGER NOT NULL,
-     last_read_seq INTEGER NOT NULL DEFAULT 0
-   )`,
+  `CREATE TABLE IF NOT EXISTS circles (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at INTEGER NOT NULL, rt_room TEXT, rt_pending INTEGER NOT NULL DEFAULT 0, rt_base TEXT, rt_wave_at INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, name TEXT NOT NULL, hue INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_read_seq INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS members_circle ON members(circle_id)`,
-  `CREATE TABLE IF NOT EXISTS messages (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     seq INTEGER NOT NULL,
-     member_id TEXT NOT NULL,
-     kind TEXT NOT NULL,
-     body TEXT,
-     media_key TEXT,
-     meta TEXT,
-     client_id TEXT,
-     created_at INTEGER NOT NULL,
-     edited_at INTEGER,
-     deleted INTEGER NOT NULL DEFAULT 0,
-     pinned INTEGER NOT NULL DEFAULT 0
-   )`,
+  `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, seq INTEGER NOT NULL, member_id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT, media_key TEXT, meta TEXT, client_id TEXT, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS messages_circle_seq ON messages(circle_id, seq)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS messages_client ON messages(circle_id, client_id)`,
-  `CREATE TABLE IF NOT EXISTS moments (
-     id TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     title TEXT NOT NULL,
-     at INTEGER,
-     kind TEXT NOT NULL DEFAULT 'moment',
-     created_by TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     done INTEGER NOT NULL DEFAULT 0
-   )`,
+  `CREATE TABLE IF NOT EXISTS moments (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, title TEXT NOT NULL, at INTEGER, kind TEXT NOT NULL DEFAULT 'moment', created_by TEXT NOT NULL, created_at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS moments_circle ON moments(circle_id, at)`,
-  `CREATE TABLE IF NOT EXISTS subs (
-     endpoint TEXT PRIMARY KEY,
-     member_id TEXT NOT NULL,
-     circle_id TEXT NOT NULL,
-     data TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
+  `CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, member_id TEXT NOT NULL, circle_id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS subs_circle ON subs(circle_id)`,
-  `CREATE TABLE IF NOT EXISTS attempts (
-     k TEXT PRIMARY KEY,
-     n INTEGER NOT NULL,
-     reset_at INTEGER NOT NULL
-   )`,
+  `CREATE TABLE IF NOT EXISTS attempts (k TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
   // One row per signed-in device. The raw token is never stored.
-  `CREATE TABLE IF NOT EXISTS sessions (
-     token_hash TEXT PRIMARY KEY,
-     member_id TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS sessions_member ON sessions(member_id)`,
 ]
 
@@ -105,6 +51,7 @@ const CIRCLE_ALTERS = [
   ['rt_pending', 'INTEGER NOT NULL DEFAULT 0'],
   ['rt_base', 'TEXT'],
   ['rt_wave_at', 'INTEGER'],
+  ['admin', 'TEXT'],
 ] as const
 const ALTERS = [
   ...MEMBER_ALTERS.map(([column, type]) => ({
@@ -158,16 +105,7 @@ async function baseline(db: D1Database): Promise<void> {
 // whether it works once. A claimed one-time link keeps used_at and used_by so
 // a replay fails and a racing request cannot mistake the winner's claim.
 const INVITE_SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS invites (
-     token_hash TEXT PRIMARY KEY,
-     circle_id TEXT NOT NULL,
-     created_by TEXT NOT NULL,
-     created_at INTEGER NOT NULL,
-     expires_at INTEGER NOT NULL,
-     one_time INTEGER NOT NULL DEFAULT 1,
-     used_at INTEGER,
-     used_by TEXT
-   )`,
+  `CREATE TABLE IF NOT EXISTS invites (token_hash TEXT PRIMARY KEY, circle_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, one_time INTEGER NOT NULL DEFAULT 1, used_at INTEGER, used_by TEXT)`,
   'CREATE INDEX IF NOT EXISTS invites_circle ON invites(circle_id)',
 ]
 
@@ -227,6 +165,18 @@ export const MIGRATIONS: Migration[] = [
     },
   },
   { version: 3, name: 'device sessions', up: deviceSessions },
+  {
+    version: 4,
+    name: 'admin dashboard',
+    up: async (db) => {
+      await db
+        .prepare('ALTER TABLE circles ADD COLUMN admin TEXT')
+        .run()
+        .catch((e) => {
+          if (!/duplicate column/i.test(String(e))) throw e
+        })
+    },
+  },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version

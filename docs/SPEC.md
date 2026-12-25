@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-25 for T29 notifications routing and controls; numbers filled from local build `fe6db59580`.
+Last updated: 2026-12-25 for T30 admin dashboard; numbers filled from local build `54334b7b97`.
 
 ## 1. What Orbit is
 
@@ -45,17 +45,17 @@ Nick, his girlfriend, and her family. A small closed circle of real people who t
 ## 6. Current state (2026-12-25)
 
 - Milestones M1 to M6 are built, committed and pushed to GitHub `Bindles/orbit` (branch `main`).
-- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow; 13 with the T29 routing flow), cold launch performance work, and a trim pass.
-- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time).
+- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow; 13 with the T29 routing flow; 14 with the T30 admin flow), cold launch performance work, and a trim pass.
+- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time). T30 admin dashboard is done in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings → **Admin dashboard** sets the circle colour scheme (Midnight, Dawn, Grove and Tide) with a short change log, applies it live and as the launch default, and members can still override Atmosphere or use the circle scheme.
 - Preview and production both run build `32a06ac0f2` (version `0.9.0`).
   Live: https://orbit-1e0esj.freebuff.site/ . Preview: https://orbit-1e0esj-preview.freebuff.site/ .
 - U8 honest platform docs done (25 December 2026): README states the browser baseline (current and previous major Chrome, Edge and Safari; iOS/iPadOS 16.4+ for push; Firefox is not supported), the push actions and limits for iPhone/iPad, Android and desktop, and the preview-only Windows shell. The real-device matrix (U7) and the phone run are still pending (see `docs/PHONE_TEST.md`).
 - The one open scope question is the meaning of "initiate": it still needs Nick's word (see sections 8 and 13).
 
-Measured on local build `fe6db59580` (launch numbers last measured on `b6d03c390e`; notification routing adds no launch work):
-- App bundle: **49,383 B gzip / 51,200 B cap** (1,817 B under; proof floor is 1,536 B under, so 281 B spare). Client total **74.6 kB gzip**; Worker **29.9 kB gzip** (30,593 B).
+Measured on local build `54334b7b97` (launch numbers last measured on `b6d03c390e`; notification routing and the admin sheet add no launch work):
+- App bundle: **49,377 B gzip / 51,200 B cap** (1,823 B under; proof floor is 1,536 B under, so 287 B spare). Client total **76,445 B gzip** (355 B under the 76,800 B cap); Worker **30,649 B gzip** (71 B under the 30,720 B cap).
 - Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`, build `b6d03c390e`): first paint **140 ms**; first room open **375.2 ms**; usable room **375.6 ms**; send and see the message **63.4 ms**; back to the list **23.4 ms**. The deployed build `32a06ac0f2` measured 132 / 357.2 / 357.5 / 62.8 / 23.6 ms; the difference is run noise.
-- Checks: typecheck and build pass; **19** migration, **210** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **17/17** and M7 **11/11** unit checks (425 total); proof **6/6**; e2e **13/13** flows in Chromium, Firefox and WebKit.
+- Checks: typecheck and build pass; **20** migration, **218** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **17/17** and M7 **13/13** unit checks (436 total); proof **6/6**; board check (42 cards); e2e **14/14** flows in Chromium, Firefox and WebKit.
 
 ## 7. Next milestone (M7): native feel and administration
 
@@ -70,7 +70,7 @@ Acceptance gates:
 - Privacy: location and device checkup data needs member consent, and a member can turn each off.
 - All existing tests and the three browser e2e runs stay green.
 
-Progress (25 December 2026): T28 unified toasts done in local build `b6d03c390e` (not deployed). All toasts use one style and one stack of at most two; a third drops the oldest. Text is clamped to one line of 48 characters at most; every static toast message and error line is 48 characters or less. The stack sits 8 px above the composer dock and re-places when the keyboard opens or closes, with a CSS lift above the keyboard for sheets and the gate. 5 unit checks (`test/m7.mjs`) and 1 e2e flow cover the rules. Next: T29 notifications routing and controls. Also done on 25 December 2026 in build `d9c12c20ca` (not deployed): Settings → Notifications states the per-platform alert rule (iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons), matching the README and the service worker actions. `test/m6.mjs` adds 1 check (16) and the settings e2e flow checks the note. U8 honest platform docs done on 25 December 2026 (no app change; build stays `d9c12c20ca`): the README **Platform support and limits** section covers the browser baseline, push actions and limits per platform and the preview-only Windows shell, and `test/m6.mjs` adds 1 check (17). T29 notifications routing and controls done on 25 December 2026 in local build `fe6db59580` (not deployed): push alert taps route to the right target (message → chat room, ask → room with the where-are-you cue, spark → Play, Reply → composer), Settings adds **Mute this room** and **Quiet hours** (off by default, 22:00–07:00 device time), and the Worker fan-out skips muted devices and holds non-ask alerts in quiet hours while asks and test sends still arrive. `test/m7.mjs` adds 6 checks (11), `test/features.mjs` adds 1 check (210), the settings e2e flow toggles both switches and a new e2e flow checks tap routing (13 flows). The empty-state art now rides in the cached HTML shell like the prompt decks, keeping the app in budget (49,383 B gzip / 51,200 B, 1,817 B under; 281 B above the 1.5 kB proof floor). Next card: T30 admin dashboard.
+Progress (25 December 2026): T28 unified toasts done in local build `b6d03c390e` (not deployed). All toasts use one style and one stack of at most two; a third drops the oldest. Text is clamped to one line of 48 characters at most; every static toast message and error line is 48 characters or less. The stack sits 8 px above the composer dock and re-places when the keyboard opens or closes, with a CSS lift above the keyboard for sheets and the gate. 5 unit checks (`test/m7.mjs`) and 1 e2e flow cover the rules. Next: T29 notifications routing and controls. Also done on 25 December 2026 in build `d9c12c20ca` (not deployed): Settings → Notifications states the per-platform alert rule (iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons), matching the README and the service worker actions. `test/m6.mjs` adds 1 check (16) and the settings e2e flow checks the note. U8 honest platform docs done on 25 December 2026 (no app change; build stays `d9c12c20ca`): the README **Platform support and limits** section covers the browser baseline, push actions and limits per platform and the preview-only Windows shell, and `test/m6.mjs` adds 1 check (17). T29 notifications routing and controls done on 25 December 2026 in local build `fe6db59580` (not deployed): push alert taps route to the right target (message → chat room, ask → room with the where-are-you cue, spark → Play, Reply → composer), Settings adds **Mute this room** and **Quiet hours** (off by default, 22:00–07:00 device time), and the Worker fan-out skips muted devices and holds non-ask alerts in quiet hours while asks and test sends still arrive. `test/m7.mjs` adds 6 checks (11), `test/features.mjs` adds 1 check (210), the settings e2e flow toggles both switches and a new e2e flow checks tap routing (13 flows). The empty-state art now rides in the cached HTML shell like the prompt decks, keeping the app in budget (49,383 B gzip / 51,200 B, 1,817 B under; 281 B above the 1.5 kB proof floor). T30 admin dashboard done on 25 December 2026 in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings shows **Admin dashboard** to the admin only, one sheet sets the circle colour scheme from Midnight, Dawn, Grove and Tide and lists the short change log (newest first, eight at most). Saving stores it on the circle, broadcasts it to open members and becomes the launch default; members can still pick Atmosphere on their own device or tap **Use circle**. Non-admins get 403 and no entry. `test/m7.mjs` adds 2 checks (13), `test/features.mjs` adds 8 checks (218), a new e2e flow covers the admin sheet, live apply, log and member override (14 flows), and migration step 4 adds the circle admin column (20 migration checks). Build-time lifting of the look tables into the cached HTML shell, HTML comment and gap trimming, and copy trims keep both budgets: app gzip 49,377 B / 51,200 B (1,823 B under; 287 B above the proof floor), client total 76,445 B, Worker 30,649 B (71 B under its cap). Next card: device checkup cards.
 
 ## 8. Feature scope
 
@@ -102,6 +102,8 @@ Default until Nick decides: ring my own device plus send a ping to a member. Not
 - First setting: color scheme for the circle, with a few presets and maybe custom colors.
 - Later settings, only when Nick asks: member list with remove and invite, notification defaults, app name or icon variant, feature switches.
 - Every change is logged in a short decisions log in this spec.
+
+Built in T30: the admin is the circle's first active member (Nick as creator; if that member leaves, the next active member becomes admin). The sheet sets the circle colour from the four presets and shows the short change log (who, what, when, newest first, eight at most); each change is also recorded in section 12. Later settings and custom colours wait for Nick.
 
 ## 9. Speed and memory
 
@@ -138,6 +140,7 @@ Default until Nick decides: ring my own device plus send a ping to a member. Not
 - 2026-12-24: Full sync: this spec becomes the living source of truth in docs/SPEC.md, the repo is pushed to GitHub, and the site is published to preview and production. (Nick)
 - 2026-12-25: M7 started with T28 unified toasts: one style, 48-character cap, above the composer and keyboard, at most two at once. (M7 gate in section 7)
 - 2026-12-25: T29 notifications routing and controls: tap routing, Mute this room and Quiet hours off by default (22:00–07:00 device time; asks and test sends still arrive). (M7 gate in section 7; quiet-hours default from section 13 question 6)
+- 2026-12-25: T30 admin dashboard: the circle's first active member is the admin (Nick as creator); the circle colour is one of the Midnight, Dawn, Grove and Tide presets with a short change log, and members can override Atmosphere on their own device. (M7 gate in section 7; defaults from section 13 questions 2 and 4)
 - Pending: scope of "initiate". (Nick to decide)
 
 ## 13. Open questions for Nick
@@ -145,8 +148,8 @@ Default until Nick decides: ring my own device plus send a ping to a member. Not
 Each has a default, so work can start once the spec is in the repo.
 
 1. What does "initiate" mean in scope? Default: ring my own device plus send a ping to a member.
-2. Who is the admin? Default: Nick. Can another member be admin too? Default: no, admin can grant later.
+2. Who is the admin? Default: Nick. Can another member be admin too? Default: no, admin can grant later. (Built in T30: the first active member is the admin; no extra admin yet.)
 3. Can members see each other's location always, or only when both agree? Default: each member chooses who can see them.
-4. Color schemes: presets only for the whole circle, or can each member pick their own? Default: circle setting with presets, each member can override on their own phone.
+4. Color schemes: presets only for the whole circle, or can each member pick their own? Default: circle setting with presets, each member can override on their own phone. (Built in T30.)
 5. Should M6 count as done only after the preview deploy and the iPhone test pass? Default: yes, phone test now, deploy when Nick says yes.
 6. Quiet hours default: always notify, or quiet 10pm to 7am? Decided for T29: off by default until a member turns it on; when on, 22:00–07:00 on the device's clock holds all alerts except asks and test sends. (Built in T29.)

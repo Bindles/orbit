@@ -170,7 +170,7 @@ function installRow(): HTMLElement {
   const copy = el('div', 'widget-install-copy')
   copy.append(
     el('b', '', 'Keep it on your home screen'),
-    el('span', '', kind === 'ios' ? 'Add it from Safari’s share sheet.' : 'One screen beside the full app.'),
+    el('span', '', kind === 'ios' ? 'Add from Safari’s share sheet.' : 'One screen beside the full app.'),
   )
   const add = el('button', 'widget-install-btn', 'Add') as HTMLButtonElement
   add.type = 'button'
@@ -310,7 +310,7 @@ function layout() {
   })
 
   const note = el('div', 'note')
-  note.append(document.createTextNode(offline ? 'Offline — showing the last update. ' : 'A glance surface, not the whole room. '))
+  note.append(document.createTextNode(offline ? 'Offline — showing the last update. ' : 'A glance, not the whole room. '))
   const full = el('a', '', 'Open Orbit') as HTMLAnchorElement
   full.href = '/'
   note.append(full)
@@ -456,8 +456,8 @@ function gate() {
   root.innerHTML = ''
   const box = el('div', 'peek')
   box.append(
-    el('div', 'line', 'Orbit Now needs the Orbit session on this device.'),
-    el('div', 'line dim', 'Open Orbit, then use its Widget link once on this device.'),
+    el('div', 'line', 'Sign in to Orbit on this device first.'),
+    el('div', 'line dim', 'Open Orbit, then tap its Widget link once.'),
   )
   const link = el('a', 'note', 'Open Orbit') as HTMLAnchorElement
   link.href = '/'

@@ -26,7 +26,7 @@ type Me = {
   hasKey?: boolean
 }
 type Reserved = { id: string; name: string; hue: number; removedAt: number; expiresAt: number }
-type Circle = { id: string; name: string; code: string; createdAt: number }
+type Circle = { id: string; name: string; code: string; createdAt: number; atmo?: string }
 type MsgKind = 'text' | 'pulse' | 'voice' | 'photo' | 'system' | 'ask' | 'spark'
 type Msg = {
   id: string
@@ -58,15 +58,6 @@ type SharedMeta = {
 const SHARE_CACHE = 'orbit-share-v1'
 
 type Presence = { state: 'here' | 'idle' | 'away'; at: number }
-
-const PULSES = [
-  { emoji: '💛', label: 'Love', icon: 'heart' },
-  { emoji: '🤗', label: 'Hug', icon: 'hug' },
-  { emoji: '👋', label: 'Hey', icon: 'wave' },
-  { emoji: '🚗', label: 'On my way', icon: 'car' },
-  { emoji: '☕', label: 'Coffee', icon: 'coffee' },
-  { emoji: '😴', label: 'Goodnight', icon: 'moon' },
-]
 
 /* A spark is a small, finite invitation to say something. The deck is local
    and deterministic per circle/day, so nobody has to fetch a prompt and the
@@ -217,10 +208,9 @@ const pushBody = (sub: PushSubscriptionJSON) => ({
 })
 const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
-const TONE_NOTICE =
-  'Selected text and tone go to Freebuff’s paid chat service (an outside provider). Nothing is sent until you tap.'
+const TONE_NOTICE = 'Selected text and tone go to Freebuff’s paid chat service (an outside provider) when you tap.'
 const PREVIEW_NOTICE =
-  'Sender and message text go to your phone’s push service (Apple, Google or Mozilla). Off: alerts arrive with no message text.'
+  'Sender and text go to your phone’s push service (Apple, Google or Mozilla). Off: no message text.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -801,6 +791,8 @@ function errorText(code: string): string {
     ai_unavailable: 'Tone assist is busy.',
     edit_window_closed: 'Edit window is 15 minutes.',
     forbidden: 'That is not your message.',
+    not_admin: 'Only the circle owner can do that.',
+    invalid_atmo: 'Pick a colour scheme.',
     push_not_configured: 'Push is not set up here.',
     origin_denied: 'Blocked. Try reload.',
     invalid_state: 'Pick a state.',
@@ -842,6 +834,15 @@ function applyFs() {
 /* look, sound, place                                                 */
 /* ------------------------------------------------------------------ */
 
+const PULSES = [
+  { emoji: '💛', label: 'Love', icon: 'heart' },
+  { emoji: '🤗', label: 'Hug', icon: 'hug' },
+  { emoji: '👋', label: 'Hey', icon: 'wave' },
+  { emoji: '🚗', label: 'On my way', icon: 'car' },
+  { emoji: '☕', label: 'Coffee', icon: 'coffee' },
+  { emoji: '😴', label: 'Goodnight', icon: 'moon' },
+]
+
 const ACCENTS = [
   { key: 'amber', name: 'Amber', a: '#ffb86b', g: '#ffd98e' },
   { key: 'citrus', name: 'Citrus', a: '#d9ff70', g: '#f2ffc4' },
@@ -849,6 +850,13 @@ const ACCENTS = [
   { key: 'violet', name: 'Violet', a: '#a78bfa', g: '#d5c7ff' },
   { key: 'mint', name: 'Mint', a: '#5eead4', g: '#b8fff4' },
   { key: 'sky', name: 'Sky', a: '#7cc7ff', g: '#c7e8ff' },
+]
+
+const ATMOS = [
+  { key: 'midnight', name: 'Midnight', note: 'Deep space', colors: ['#171329', '#0b0913', '#ffb86b'] },
+  { key: 'dawn', name: 'Dawn', note: 'Warm horizon', colors: ['#2b171c', '#0c090b', '#ff9f7a'] },
+  { key: 'grove', name: 'Grove', note: 'Green dusk', colors: ['#10211d', '#070c0a', '#8fe3b0'] },
+  { key: 'tide', name: 'Tide', note: 'Blue hour', colors: ['#101c2b', '#070a12', '#8bc9ff'] },
 ]
 
 const STATE_WORD: Record<string, string> = { here: 'here', busy: 'busy', away: 'away', sleep: 'sleeping' }
@@ -899,21 +907,42 @@ function applyTheme() {
   for (const t of TINTS) root.setProperty(`--amber-${t}`, `rgba(${r}, ${g}, ${b}, ${t / 100})`)
 }
 
-const ATMOS = [
-  { key: 'midnight', name: 'Midnight', note: 'Deep space', colors: ['#171329', '#0b0913', '#ffb86b'] },
-  { key: 'dawn', name: 'Dawn', note: 'Warm horizon', colors: ['#2b171c', '#0c090b', '#ff9f7a'] },
-  { key: 'grove', name: 'Grove', note: 'Green dusk', colors: ['#10211d', '#070c0a', '#8fe3b0'] },
-  { key: 'tide', name: 'Tide', note: 'Blue hour', colors: ['#101c2b', '#070a12', '#8bc9ff'] },
-]
-
 function applyAtmo() {
-  const saved = localStorage.getItem(LS.atmos) || 'midnight'
+  const saved = localStorage.getItem(LS.atmos) || S.circle?.atmo || 'midnight'
   const key = ATMOS.some((a) => a.key === saved) ? saved : 'midnight'
   document.documentElement.dataset.atmos = key
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   const tone = ATMOS.find((a) => a.key === key)
   if (meta && tone) meta.content = tone.colors[1]
 }
+
+function atmoDots(pick: (key: string) => void): HTMLElement {
+  const row = el('div', { class: 'atmo-row' })
+  for (const atmo of ATMOS) {
+    const dot = el(
+      'button',
+      {
+        class: 'atmo',
+        type: 'button',
+        'data-k': atmo.key,
+        'aria-label': `${atmo.name} atmosphere`,
+        title: `${atmo.name} — ${atmo.note}`,
+      },
+      el('i', { style: { background: `linear-gradient(135deg, ${atmo.colors[0]}, ${atmo.colors[1]})` } }),
+      el('span', { style: { background: atmo.colors[2] } }),
+      el('b', {}, atmo.name),
+    )
+    dot.addEventListener('click', () => pick(atmo.key))
+    row.append(dot)
+  }
+  return row
+}
+
+function markAtmo(row: HTMLElement, key: string) {
+  for (const dot of Array.from(row.children)) dot.classList.toggle('on', (dot as HTMLElement).dataset.k === key)
+}
+
+const atmoName = (key?: string) => ATMOS.find((a) => a.key === key)?.name || 'Midnight'
 
 function dayNumber(): number {
   // Sparks are shared by the whole circle, so their day is UTC rather than
@@ -1256,7 +1285,7 @@ function onFixError(err: GeolocationPositionError) {
       watchId = 0
     }
     paintWhere()
-    toast('Location blocked. Allow it in browser settings.', 3600)
+    toast('Location blocked. Allow it in browser.', 3600)
   }
 }
 
@@ -1569,6 +1598,7 @@ function hydrate(data: Boot, source: 'snapshot' | 'server') {
   const before = S.messages
   S.me = data.me
   S.circle = data.circle
+  applyAtmo()
   S.members = data.members
   S.reserved = Array.isArray(data.reserved) ? data.reserved : []
   // A background reconcile can land while a message is still uploading or
@@ -1827,7 +1857,7 @@ function renderRejoinGate(token: string) {
         }
       },
     },
-    el('p', { class: 'hint' }, 'One-time link restores seat and key.'),
+    el('p', { class: 'hint' }, 'Restores seat and key once.'),
     submit,
     err,
   )
@@ -2096,7 +2126,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
       el(
         'p',
         { class: 'fine' },
-        'No passwords. One invite. One key to come back.',
+        'No passwords. One invite. One key.',
       ),
       el('a', { class: 'gate-alt', href: '/privacy' }, 'Privacy note'),
     ),
@@ -2116,7 +2146,7 @@ function openSignInKeySheet(key: string, mode: 'first' | 'created' | 'rotated') 
     },
     rotated: {
       title: 'Your new sign-in key',
-      hint: 'New key ends old key and other devices.',
+      hint: 'New key ends old key and devices.',
     },
   }[mode]
   openSheet((panel) => {
@@ -2213,7 +2243,7 @@ function openSignInKeyNudge() {
       el(
         'p',
         { class: 'hint' },
-        'Joined before sign-in keys? Make one for a new device.',
+        'No sign-in key? Make one for a new device.',
       ),
     )
     const make = el('button', { class: 'btn primary', type: 'button' }, 'Create a key')
@@ -4825,7 +4855,7 @@ async function toggleRecord() {
     showRecStrip()
     void holdWakeLock()
   } catch {
-    toast('Microphone permission is needed for voice notes.')
+    toast('Allow microphone for voice notes.')
   }
 }
 
@@ -5894,7 +5924,7 @@ function openRemoveMember(m: Me) {
       el(
         'p',
         { class: 'hint' },
-        'Access ends now. Seat held 30 days; re-invite them.',
+        'Access ends now. Seat held 30 days.',
       ),
     )
     let busy = false
@@ -5928,7 +5958,7 @@ function openRemoveMember(m: Me) {
 }
 
 async function releaseReserved(r: Reserved) {
-  if (!confirm(`Release ${r.name}'s seat? Invite links stop working.`)) return
+  if (!confirm(`Release ${r.name}'s seat? Invite links stop.`)) return
   try {
     await api(`/api/members/${r.id}/release`, { method: 'POST' })
     await reconcile()
@@ -5952,7 +5982,7 @@ async function openRejoinLink(r: Reserved) {
         el(
           'p',
           { class: 'hint' },
-          `Restores ${r.name}'s seat until ${until}. New link cancels this one.`,
+          `Restores ${r.name}'s seat until ${until}. New link cancels it.`,
         ),
       )
       panel.append(
@@ -5977,7 +6007,7 @@ async function openRejoinLink(r: Reserved) {
                   navigator
                     .share({
                       title: `Come back to ${S.circle?.name || 'Orbit'}`,
-                      text: `Your seat in ${S.circle?.name || 'our orbit'} is here. This link works once.`,
+                      text: `Your seat in ${S.circle?.name || 'our orbit'} is here. Works once.`,
                       url,
                     })
                     .catch(() => {})
@@ -6005,7 +6035,7 @@ function openPeople(invite = false, replace = false) {
     activeView = 'people'
     openPeopleSheet = true
     const seats = S.members.length + S.reserved.length
-    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' },       `${seats} of ${S.config.capacity} seats filled · live presence.`))
+    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${seats}/${S.config.capacity} seats filled · live presence.`))
 
     const ownPhone = S.me?.phone
     panel.append(
@@ -6192,7 +6222,7 @@ function openPeople(invite = false, replace = false) {
     }
     if (seatsFull) {
       panel.append(
-        el('p', { class: 'hint' }, 'Circle is full. Free a seat to invite.'),
+        el('p', { class: 'hint' }, 'Circle full. Free a seat to invite.'),
       )
     } else {
     const code = S.circle!.code
@@ -6241,7 +6271,7 @@ function openPeople(invite = false, replace = false) {
       }
     }
     panel.append(
-      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links last 24 hours. One-time links work once.'),
+      el('p', { class: 'hint', style: { marginTop: '10px' } }, 'Links last 24 hours; one-time links once.'),
       el(
         'div',
         { class: 'row invite-more', style: { marginBottom: '8px' } },
@@ -6955,7 +6985,7 @@ function openSelfCheck() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Self-check'),
-      el('p', { class: 'hint' }, 'Private checks. No tokens or member data.'),
+      el('p', { class: 'hint' }, 'No tokens or member data.'),
     )
     const summary = el('p', { class: 'hint' }, 'Running checks…')
     const list = el('ul', { class: 'check-list' })
@@ -7015,7 +7045,7 @@ function openDevices() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Signed-in devices'),
-      el('p', { class: 'hint' }, 'Devices signed in. Sign-out keeps your key.'),
+      el('p', { class: 'hint' }, 'Sign-out keeps your key.'),
     )
     const err = el('p', { class: 'err-line', role: 'alert' })
     const list = el('div', {})
@@ -7040,7 +7070,7 @@ function openDevices() {
           return
         }
         const n = others.length
-        if (!confirm(`Sign out other devices (${n})? Only this device stays in. Key still works.`)) return
+        if (!confirm(`Sign out ${n} other devices? This device and key stay.`)) return
         try {
           const res = await api<{ signedOut: number }>('/api/sessions/signout-others', { method: 'POST', body: {} })
           const count = res.signedOut || 0
@@ -7134,6 +7164,53 @@ function openDevices() {
   })
 }
 
+function openAdmin() {
+  openSheet((panel) => {
+    panel.append(el('h2', {}, 'Admin dashboard'), el('p', { class: 'hint' }, 'Circle owner tools.'))
+    const note = el('span', { class: 'phone-note' }, '')
+    const logList = el('ul', { class: 'privacy-list' })
+    let log: Array<[string, string, number]> = []
+    const paint = () => {
+      markAtmo(row, S.circle?.atmo || 'midnight')
+      note.textContent = `Circle colour: ${atmoName(S.circle?.atmo)}. Members can override.`
+      logList.innerHTML = ''
+      if (!log.length) logList.append(el('li', {}, 'No changes yet.'))
+      for (const [key, by, at] of log) logList.append(el('li', {}, `${atmoName(key)} · ${by} · ${whenLabel(at)}`))
+    }
+    const row = atmoDots(async (key) => {
+      try {
+        const res = await api<{ atmo: string; log: Array<[string, string, number]> }>('/api/admin', {
+          method: 'POST',
+          body: { atmo: key },
+        })
+        if (S.circle) S.circle.atmo = res.atmo
+        localStorage.removeItem(LS.atmos)
+        applyAtmo()
+        writeSnapshot()
+        log = res.log
+        paint()
+        toast('Circle colour saved.')
+      } catch (e) {
+        toastError(e)
+      }
+    })
+    panel.append(
+      el('div', { class: 'field' }, el('label', {}, 'Circle colour'), row, note),
+      el('div', { class: 'field' }, el('label', {}, 'Recent changes'), logList),
+    )
+    paint()
+    void api<{ atmo: string; log: Array<[string, string, number]> }>('/api/admin')
+      .then((res) => {
+        if (!note.isConnected) return
+        if (S.circle) S.circle.atmo = res.atmo
+        applyAtmo()
+        log = res.log
+        paint()
+      })
+      .catch(toastError)
+  })
+}
+
 function openSettings() {
   openSheet((panel) => {
     activeView = 'settings'
@@ -7141,7 +7218,7 @@ function openSettings() {
     panel.append(el('p', { class: 'hint' }, S.circle?.name || 'Orbit'))
     if (S.circle) {
       const days = Math.max(1, Math.ceil((Date.now() - S.circle.createdAt) / 86400000))
-      panel.append(el('p', { class: 'hint' }, `Orbiting together for ${days} ${days === 1 ? 'day' : 'days'}.`))
+      panel.append(el('p', { class: 'hint' }, `Together for ${days} ${days === 1 ? 'day' : 'days'}.`))
     }
     panel.append(
       el(
@@ -7288,7 +7365,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           el('button', { class: 'btn small', type: 'button', onclick: () => openDevices() }, 'Manage devices'),
-          el('span', { class: 'phone-note' }, 'Signed-in devices. Sign out a lost device.'),
+          el('span', { class: 'phone-note' }, 'Sign out a lost device.'),
         ),
       ),
     )
@@ -7333,7 +7410,7 @@ function openSettings() {
       if (
         !confirm(
           hasKey
-            ? 'New key? Old key and other devices stop.'
+            ? 'New key? Old key and devices stop.'
             : 'Create a key to return on a new device.',
         )
       )
@@ -7432,37 +7509,28 @@ function openSettings() {
       ),
     )
 
-    const atmoRow = el('div', { class: 'atmo-row' })
-    const currentAtmo = localStorage.getItem(LS.atmos) || 'midnight'
-    for (const atmo of ATMOS) {
-      const dot = el(
-        'button',
-        {
-          class: `atmo ${currentAtmo === atmo.key ? 'on' : ''}`,
-          type: 'button',
-          'aria-label': `${atmo.name} atmosphere`,
-          title: `${atmo.name} — ${atmo.note}`,
-        },
-        el('i', { style: { background: `linear-gradient(135deg, ${atmo.colors[0]}, ${atmo.colors[1]})` } }),
-        el('span', { style: { background: atmo.colors[2] } }),
-        el('b', {}, atmo.name),
-      )
-      dot.addEventListener('click', () => {
-        localStorage.setItem(LS.atmos, atmo.key)
-        applyAtmo()
-        for (const kid of Array.from(atmoRow.children)) kid.classList.remove('on')
-        dot.classList.add('on')
-        Sound.play('pulse')
-      })
-      atmoRow.append(dot)
+    const atmoNote = el('span', { class: 'accent-note' }, '')
+    const circleBtn = el(
+      'button',
+      { class: 'btn small ghost', type: 'button', onclick: () => { localStorage.removeItem(LS.atmos); applyAtmo(); paintAtmo() } },
+      'Use circle',
+    )
+    const paintAtmo = () => {
+      const local = localStorage.getItem(LS.atmos)
+      markAtmo(atmoRow, local || S.circle?.atmo || 'midnight')
+      const name = atmoName(S.circle?.atmo)
+      atmoNote.textContent = local ? `Your pick. Circle: ${name}.` : `Circle colour: ${name}.`
+      circleBtn.hidden = !local
     }
+    const atmoRow = atmoDots((key) => {
+      localStorage.setItem(LS.atmos, key)
+      applyAtmo()
+      paintAtmo()
+      Sound.play('pulse')
+    })
+    paintAtmo()
     panel.append(
-      el(
-        'div',
-        { class: 'field' },
-        el('label', {}, 'Atmosphere'),
-        el('div', { class: 'accent-row' }, atmoRow, el('span', { class: 'accent-note' }, 'Background light, this device.')),
-      ),
+      el('div', { class: 'field' }, el('label', {}, 'Atmosphere'), el('div', { class: 'accent-row' }, atmoRow, atmoNote), circleBtn),
     )
 
     let soundOn = localStorage.getItem(LS.sound) !== 'off'
@@ -7667,14 +7735,18 @@ function openSettings() {
       )
     }
 
-    panel.append(
-      el(
-        'div',
-        { class: 'row', style: { marginTop: '14px' } },
-        el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(false, false, true); openPeople() } }, 'Invite people'),
-        el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openWidget() } }, 'Widget'),
-      ),
+    const topRow = el(
+      'div',
+      { class: 'row', style: { marginTop: '14px' } },
+      el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(false, false, true); openPeople() } }, 'Invite people'),
+      el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openWidget() } }, 'Widget'),
     )
+    if (S.me && S.members[0]?.id === S.me.id) {
+      topRow.append(
+        el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openAdmin() } }, 'Admin dashboard'),
+      )
+    }
+    panel.append(topRow)
 
     const selfCheckBtn = el(
       'button',
@@ -7685,7 +7757,7 @@ function openSettings() {
     clearLocalBtn.addEventListener('click', async () => {
       if (
         !confirm(
-          'Clear local data? Removes snapshot, drafts, shell. Still signed in.',
+          'Clear local data? Snapshot, drafts, shell. Sign-in stays.',
         )
       )
         return
@@ -7764,7 +7836,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes messages, media, moments, reactions.'),
+        el('span', { class: 'phone-note' }, 'Zip export. Delete my data removes your content.'),
       ),
     )
     panel.append(
@@ -7856,7 +7928,7 @@ function openSettings() {
       el(
         'p',
         { class: 'fine', style: { marginTop: '16px' } },
-        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · the server can read messages and media (no end-to-end encryption); no analytics, ads or trackers.`,
+        `${S.config.version ? `Orbit ${S.config.version}` : 'Orbit'}${S.config.build ? ` · build ${S.config.build}` : ''} · server can read messages and media (no end-to-end encryption); no analytics, ads or trackers.`,
       ),
     )
   })
@@ -8333,6 +8405,13 @@ class Live {
         }
         break
       }
+      case 'circle':
+        if (S.circle && typeof data.atmo === 'string') {
+          S.circle.atmo = data.atmo
+          applyAtmo()
+          writeSnapshot()
+        }
+        break
       case 'moments':
         void refreshMoments()
         break
@@ -8409,6 +8488,7 @@ async function refreshMembers() {
     if (token !== S.token) return
     S.me = res.me
     S.circle = res.circle
+    applyAtmo()
     S.members = res.members
     if (Array.isArray(res.reserved)) S.reserved = res.reserved
     learnReads()
@@ -8874,7 +8954,7 @@ window.addEventListener('appinstalled', () => {
   if (sheetParts) closeSheet()
   refreshCards()
   Sound.play('join')
-  toast('Orbit is installed on your home screen.', 3600)
+  toast('Orbit is on your home screen.', 3600)
 })
 
 window.addEventListener('offline', () => setOffline(true))

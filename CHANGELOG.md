@@ -3,6 +3,19 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.9] — 2026-12-25
+
+Admin dashboard (M7 T30), local build `54334b7b97`; not deployed.
+
+- **Admin role**: the circle's first active member is the admin (Nick as creator). If that member leaves, the next active member becomes admin. Non-admins get 403 and no entry.
+- **Admin dashboard**: Settings → **Admin dashboard** opens one sheet with the circle colour scheme (Midnight, Dawn, Grove and Tide) and a short Recent changes log (newest first, eight at most, with who and when). Saving stores the scheme on the circle (migration step 4 adds `circles.admin`), applies it live to open members, and makes it the launch default; saving clears the admin's own device override.
+- **Member override**: Settings → Atmosphere follows the circle colour by default and still lets each member pick their own; a **Use circle** button returns to the circle scheme.
+- **API**: `GET` and `POST /api/admin` (saves limited to 30/hour per member; `invalid_atmo` 400, `not_admin` 403); `/api/me` and `/api/boot` carry `circle.atmo`.
+- **Privacy note**: `docs/PRIVACY.md` and `docs/SECURITY.md` now list the circle colour scheme, the admin change log and the admin's ability to change it.
+- **Size**: the pulse, accent and atmosphere tables move into the cached HTML shell at build time, HTML comments and gaps are trimmed from the shell, and SQL, prompt and copy trims keep every cap: app gzip 49,377 B / 51,200 B (1,823 B under; 287 B above the 1.5 kB proof floor), client total 76,445 B (355 B under 76,800 B), Worker 30,649 B (71 B under 30,720 B).
+- **Tests**: `test/migrations.mjs` 20 checks (step 4 column, existing circles kept); `test/features.mjs` adds 8 checks (218: default midnight, 403 for non-admin GET and POST, 400 for bad schemes, save and log, no-op repeat, newest-first log and GET, admin passes to the next active member, 429 after 30 saves); `test/m7.mjs` adds 2 checks (13); a new e2e flow checks the admin sheet, live apply, change log, member 403/no entry and Atmosphere override and **Use circle** (14 flows).
+- **Checks (local)**: typecheck and build pass; 20 migration, 218 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17 and M7 13/13 checks (436 total); proof 6/6; 14/14 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (42 cards).
+
 ## [1.3.8] — 2026-12-25
 
 Notification routing and controls (M7 T29), local build `fe6db59580`; not deployed.

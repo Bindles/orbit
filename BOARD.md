@@ -182,6 +182,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Done
 
+### T30 — Admin dashboard
+- milestone: M7
+- priority: P1
+- size: M
+- done-when: The circle's first active member is the admin (Nick as creator). Settings shows **Admin dashboard** to the admin only: one sheet sets the circle colour scheme from the Midnight, Dawn, Grove and Tide presets and shows the short decisions log of admin changes. Saving stores the scheme on the circle, applies it live to open members, and makes it the default on launch without reinstalling; members can still pick Atmosphere on their own device or use the circle scheme. Non-admins get 403 and no entry. Unit, API and browser checks cover the role, screen, scheme, log and override.
+- note: Done in local build `54334b7b97` (not deployed). First active member is admin; migration step 4 adds `circles.admin`; `GET/POST /api/admin` (403 `not_admin`, 400 `invalid_atmo`, 30 saves/hour per member) stores the scheme and publishes a `circle` event; `/api/me` and `/api/boot` carry `circle.atmo`; Settings shows **Admin dashboard** to the admin only (Midnight, Dawn, Grove, Tide; Recent changes log of at most eight); Atmosphere follows the circle colour with a per-device override and **Use circle**. `test/migrations.mjs` 20 checks, `test/features.mjs` +8 (218), `test/m7.mjs` +2 (13), e2e 14/14 flows, proof 6/6, `bun run check` 436 checks and `bun run board check` (42 cards) pass. App gzip 49,377 B / 51,200 B (287 B above the proof floor); client total 76,445 B / 76,800 B; Worker 30,649 B / 30,720 B.
+
 ### T29 — Notification routing and controls
 - milestone: M7
 - priority: P1

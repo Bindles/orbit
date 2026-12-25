@@ -10,7 +10,7 @@ For each member: name, colour, phone number (optional), status note (optional), 
 
 For each signed-in device (session): a public session id (not a credential), a short device label (for example `Windows · Edge`), the client kind (`web`, `mini` or `desktop`), the sign-in time and the last-seen time. The raw session token is never stored, only its SHA-256 hash. The member's Settings → **Signed-in devices** sheet shows this list to them alone.
 
-For each circle: circle name, invite code, invite links (stored only as hashes, each with an expiry of at most 24 hours), member list, messages, photos, voice notes, moments, reactions, shared spots, push subscriptions and the reserved seats of removed members.
+For each circle: circle name, colour scheme and a short log of admin changes (who and when), invite code, invite links (stored only as hashes, each with an expiry of at most 24 hours), member list, messages, photos, voice notes, moments, reactions, shared spots, push subscriptions and the reserved seats of removed members.
 
 ## Who can read it
 
@@ -46,7 +46,7 @@ Only the active members of your circle. A phone number is never shown on the joi
 
 ## Your choices and rights
 
-- **See and change:** Settings lets you view, change or clear your name, phone number, status note and shared spot. You can create or rotate your sign-in key, rename this device in Settings → **Signed-in devices**, sign out another signed-in device, or sign out all other devices. The current device signs out through **Sign out of this device**. None of these actions changes your sign-in key.
+- **See and change:** Settings lets you view, change or clear your name, phone number, status note and shared spot. You can create or rotate your sign-in key, rename this device in Settings → **Signed-in devices**, sign out another signed-in device, or sign out all other devices. The current device signs out through **Sign out of this device**. None of these actions changes your sign-in key. The circle's first active member is the admin and can change the circle colour scheme in Settings → **Admin dashboard**; every change is logged on the circle.
 - **Access and export:** Settings → **Export my data** downloads a zip with `export.json` (your profile, circle, members, your signed-in session list with label, client kind, timestamps and a current marker, moments and the messages you can see) and `media/` with the original photos and voice notes attached to those messages. The export does not include other members' phone numbers or any token, token hash or sign-in secret.
 - **Deletion:** you can delete your own messages, use Settings → **Delete my data** for all your own messages, media, moments and reactions, leave the circle, or (as the last member) delete the circle. Another member can remove you with or without your content.
 - **Complaint or question:** contact the person who runs this Orbit site (the owner listed in `docs/OPERATIONS.md`) or open an issue in the project repository. If no owner is named yet, ask the person who invited you.

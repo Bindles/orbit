@@ -1091,6 +1091,8 @@ const rlPushTest = await burstLimit(() => post('/api/push/test', {}, rlLab.token
 check429('push test is rate limited (12/10 min)', rlPushTest, 12)
 const rlTone = await burstLimit(() => post('/api/tone', { text: 'hello' }, rlLab.token), 40)
 check429('tone assist is rate limited (40/hour)', rlTone, 40)
+const rlAdmin = await burstLimit(() => post('/api/admin', { atmo: 'bogus' }, rlLab.token), 30, 400)
+check429('admin dashboard is rate limited (30/hour)', rlAdmin, 30)
 
 // Sign-out needs a fresh session per call, so rotate sign-ins and keep the
 // member's sign-out counter intact while clearing only the IP sign-in counter.
@@ -1368,6 +1370,78 @@ check(
 
 // Delete my data: own messages become tombstones, media and moments go, own
 // reactions are stripped, and the member stays in the circle.
+// T30: admin dashboard. The first active member is the admin; the circle
+// colour scheme and short change log live on the circle.
+await resetLocalAttempts()
+const adm = await post('/api/circle', { name: 'Ada Owner', circleName: 'Admin Lab' }).then((r) => r.json())
+const admMember = await post('/api/join', { code: adm.circle.code, name: 'Ben Member' }).then((r) => r.json())
+const admBoot0 = await get('/api/boot', adm.token).then((r) => r.json())
+const admMe0 = await get('/api/me', admMember.token).then((r) => r.json())
+check(
+  'boot and me carry the circle colour scheme, default midnight',
+  admBoot0.circle?.atmo === 'midnight' && admMe0.circle?.atmo === 'midnight',
+  [admBoot0.circle?.atmo, admMe0.circle?.atmo],
+)
+const admGetMember = await get('/api/admin', admMember.token)
+const admPostMember = await post('/api/admin', { atmo: 'dawn' }, admMember.token)
+check(
+  'non-admin gets 403 on admin GET and POST',
+  admGetMember.status === 403 && admPostMember.status === 403,
+  [admGetMember.status, admPostMember.status],
+)
+const admBad = await post('/api/admin', { atmo: 'neon' }, adm.token)
+const admBadType = await post('/api/admin', { atmo: 7 }, adm.token)
+const admFakeOrigin = await fetch(BASE + '/api/admin', {
+  method: 'POST',
+  headers: { ...H(adm.token), origin: 'https://evil.test' },
+  body: JSON.stringify({ atmo: 'dawn' }),
+})
+check(
+  'admin rejects an unknown scheme, a non-string scheme and a foreign origin',
+  admBad.status === 400 && admBadType.status === 400 && admFakeOrigin.status === 403,
+  [admBad.status, admBadType.status, admFakeOrigin.status],
+)
+const admSet = await post('/api/admin', { atmo: 'dawn' }, adm.token)
+const admSetBody = await admSet.json()
+const admBoot1 = await get('/api/boot', adm.token).then((r) => r.json())
+const admMe1 = await get('/api/me', admMember.token).then((r) => r.json())
+check(
+  'admin sets the circle colour, logs it, and boot and me carry it',
+  admSet.status === 200 &&
+    admSetBody.atmo === 'dawn' &&
+    Array.isArray(admSetBody.log) &&
+    admSetBody.log.length === 1 &&
+    admSetBody.log[0][0] === 'dawn' &&
+    admSetBody.log[0][1] === 'Ada Owner' &&
+    typeof admSetBody.log[0][2] === 'number' &&
+    admBoot1.circle?.atmo === 'dawn' &&
+    admMe1.circle?.atmo === 'dawn' &&
+    admMe0.circle?.atmo !== 'dawn',
+  [admSet.status, admSetBody, admBoot1.circle?.atmo, admMe1.circle?.atmo],
+)
+const admSame = await post('/api/admin', { atmo: 'dawn' }, adm.token).then((r) => r.json())
+check('same scheme again is a no-op and adds no log entry', admSame.log?.length === 1, admSame)
+const admSecond = await post('/api/admin', { atmo: 'tide' }, adm.token).then((r) => r.json())
+const admGet = await get('/api/admin', adm.token).then((r) => r.json())
+check(
+  'every change is logged newest first and admin GET returns scheme and log',
+  admSecond.log?.length === 2 &&
+    admSecond.log[0]?.[0] === 'tide' &&
+    admSecond.log[1]?.[0] === 'dawn' &&
+    admGet.atmo === 'tide' &&
+    admGet.log?.length === 2,
+  [admSecond.log, admGet],
+)
+await post('/api/leave', {}, adm.token)
+const admNextGet = await get('/api/admin', admMember.token)
+const admNextSet = await post('/api/admin', { atmo: 'grove' }, admMember.token)
+const admNextBody = await admNextSet.json()
+check(
+  'admin role passes to the next active member when the first leaves',
+  admNextGet.status === 200 && admNextSet.status === 200 && admNextBody.atmo === 'grove' && admNextBody.log?.length === 3,
+  [admNextGet.status, admNextSet.status, admNextBody],
+)
+
 await resetLocalAttempts()
 const dd = await post('/api/circle', { name: 'DD Owner', circleName: 'Delete Data Lab' }).then((r) => r.json())
 const ddMember = await post('/api/join', { code: dd.circle.code, name: 'DD Member' }).then((r) => r.json())

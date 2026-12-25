@@ -154,6 +154,35 @@ check(
   'both switches default off in localStorage, repaint their notes and save the subscription',
 )
 
+// T30: admin dashboard. The first active member is the admin; the circle
+// colour scheme is stored on the circle with a short change log.
+check(
+  'admin dashboard is owner-only and saves the circle colour scheme',
+  squashedApp.includes("S.members[0]?.id === S.me.id") &&
+    squashedApp.includes('openAdmin()') &&
+    squashedApp.includes("'Admin dashboard'") &&
+    squashedApp.includes("'/api/admin'") &&
+    squashedApp.includes('body: { atmo: key }') &&
+    squashedApp.includes('el(\'div\', { class: \'field\' }, el(\'label\', {}, \'Circle colour\'), row, note)') &&
+    squashedApp.includes("toast('Circle colour saved.')") &&
+    squashedWorker.includes("ORDER BY created_at ASC LIMIT 1") &&
+    squashedWorker.includes("if (first?.id !== member.id) return fail('not_admin', 403)") &&
+    squashedWorker.includes("if (!ATMO_KEYS.includes(atmo)) return fail('invalid_atmo')") &&
+    squashedWorker.includes("UPDATE circles SET admin = ? WHERE id = ?") &&
+    squashedWorker.includes("publish(env, ctx, circle.id, 'circle', { atmo })"),
+  'Settings entry for the first member only; /api/admin checks role, scheme and logs every change; live circle event',
+)
+check(
+  'circle colour is the default and each device can still override Atmosphere',
+  squashedApp.includes("localStorage.getItem(LS.atmos) || S.circle?.atmo || 'midnight'") &&
+    squashedApp.includes('markAtmo(atmoRow, local || S.circle?.atmo || \'midnight\')') &&
+    squashedApp.includes("'Use circle'") &&
+    squashedApp.includes("atmoNote.textContent = local ? `Your pick. Circle: ${name}.` : `Circle colour: ${name}.`") &&
+    squashedApp.includes("case 'circle':") &&
+    (squashedWorker.match(/atmo: adminState\(circle\.admin\)\.atmo/g) || []).length === 2,
+  'local pick wins, circle scheme is default, Use circle clears the override; boot and me carry atmo',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++

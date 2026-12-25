@@ -679,6 +679,7 @@ type CircleRow = {
   code: string
   name: string
   created_at: number
+  admin?: string | null
   rt_room?: string | null
   rt_pending?: number
   rt_wave_at?: number | null
@@ -690,6 +691,7 @@ type AuthRow = MemberRow & {
   circle_code: string
   circle_name: string
   circle_created_at: number
+  circle_admin?: string | null
   circle_rt_room?: string | null
   circle_rt_pending?: number | null
   circle_rt_wave_at?: number | null
@@ -700,11 +702,21 @@ type TokenRef = { token: string; hash: string }
 // Auth, circle lookup and rate-limit statements all live in one D1 batch per
 // request. Each query repeats the indexed token lookup instead of paying a
 // separate round trip to pass an id from one query to the next.
-const AUTH_SQL = `SELECT m.*, s.created_at AS session_at, s.id AS session_id, s.last_seen_at AS session_last_seen, c.code AS circle_code, c.name AS circle_name, c.created_at AS circle_created_at, c.rt_room AS circle_rt_room, c.rt_pending AS circle_rt_pending, c.rt_wave_at AS circle_rt_wave_at
+const AUTH_SQL = `SELECT m.*, s.created_at AS session_at, s.id AS session_id, s.last_seen_at AS session_last_seen, c.code AS circle_code, c.name AS circle_name, c.created_at AS circle_created_at, c.admin AS circle_admin, c.rt_room AS circle_rt_room, c.rt_pending AS circle_rt_pending, c.rt_wave_at AS circle_rt_wave_at
   FROM sessions s JOIN members m ON m.id = s.member_id JOIN circles c ON c.id = m.circle_id
   WHERE s.token_hash = ? AND m.removed_at IS NULL`
 const CIRCLE_BY_SESSION = `(SELECT m.circle_id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND m.removed_at IS NULL)`
 const MEMBER_BY_SESSION = `(SELECT m.id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL)`
+
+const ATMO_KEYS = ['midnight', 'dawn', 'grove', 'tide']
+function adminState(raw: unknown) {
+  try {
+    const s = JSON.parse(String(raw || ''))
+    return { atmo: ATMO_KEYS.includes(s?.atmo) ? String(s.atmo) : 'midnight', log: Array.isArray(s?.log) ? s.log : [] }
+  } catch {
+    return { atmo: 'midnight', log: [] }
+  }
+}
 
 function resultRows<T>(part: D1Result | undefined): T[] {
   return ((part?.results || []) as unknown as T[])
@@ -760,6 +772,7 @@ function toSession(row: AuthRow): Session {
       code: row.circle_code,
       name: row.circle_name,
       created_at: row.circle_created_at,
+      admin: row.circle_admin ?? null,
       rt_room: row.circle_rt_room ?? null,
       rt_pending: Number(row.circle_rt_pending || 0),
       rt_wave_at: row.circle_rt_wave_at ?? null,
@@ -1405,13 +1418,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       : ''
     statements.push(
       env.DB.prepare(
-        `INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq, recovery_hash)
-         SELECT ?, ?, ?,
-           CASE (SELECT COUNT(*) ${from})
-             WHEN 0 THEN ${HUES[0]} WHEN 1 THEN ${HUES[1]} WHEN 2 THEN ${HUES[2]}
-             WHEN 3 THEN ${HUES[3]} WHEN 4 THEN ${HUES[4]} ELSE ${HUES[5]} END,
-           ?, ?, 0, ?
-         WHERE EXISTS (SELECT 1 FROM circles WHERE id = ?) AND ${seatFree} AND ${nameFree} ${memberGuard}`,
+        `INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq, recovery_hash) SELECT ?, ?, ?, CASE (SELECT COUNT(*) ${from}) WHEN 0 THEN ${HUES[0]} WHEN 1 THEN ${HUES[1]} WHEN 2 THEN ${HUES[2]} WHEN 3 THEN ${HUES[3]} WHEN 4 THEN ${HUES[4]} ELSE ${HUES[5]} END, ?, ?, 0, ? WHERE EXISTS (SELECT 1 FROM circles WHERE id = ?) AND ${seatFree} AND ${nameFree} ${memberGuard}`,
       ).bind(
         memberId,
         circleId,
@@ -1649,7 +1656,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const { member, circle } = session
     return json({
       me: selfOut(member),
-      circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+      circle: {
+        id: circle.id,
+        name: circle.name,
+        code: circle.code,
+        createdAt: circle.created_at,
+        atmo: adminState(circle.admin).atmo,
+      },
       members: withPlaces(member, resultRows<MemberRow>(parts[1])),
       reserved: reservedOut(resultRows<ReservedRow>(parts[2])),
     })
@@ -1700,7 +1713,13 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const countRow = (resultRows<Record<string, unknown>>(parts[5])[0] || {}) as Record<string, unknown>
     return json({
       me: selfOut(member),
-      circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
+      circle: {
+        id: circle.id,
+        name: circle.name,
+        code: circle.code,
+        createdAt: circle.created_at,
+        atmo: adminState(circle.admin).atmo,
+      },
       members: withPlaces(member, resultRows<MemberRow>(parts[1])),
       messages: await Promise.all(rows.map((r) => messageOut(env, origin, r))),
       pinned: pinnedRow ? await messageOut(env, origin, pinnedRow) : null,
@@ -1840,13 +1859,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       binds.push(targetId)
     }
     const insert = env.DB.prepare(
-      `INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at)
-       SELECT ?, m.circle_id, (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE circle_id = m.circle_id),
-              m.id, ?, ?, ?, ?, ?, ?
-       FROM sessions s JOIN members m ON m.id = s.member_id
-       WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL
-         AND ${conditions.join(' AND ')}
-       RETURNING *`,
+      `INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at) SELECT ?, m.circle_id, (SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE circle_id = m.circle_id), m.id, ?, ?, ?, ?, ?, ? FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL AND ${conditions.join(' AND ')} RETURNING *`,
     ).bind(...binds)
     let parts: D1Result[]
     try {
@@ -2000,14 +2013,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const update =
       method === 'POST'
         ? env.DB.prepare(
-            `UPDATE members SET place_lat = ?, place_lng = ?, place_acc = ?, place_at = ?, place_label = ?
-             WHERE id = ${MEMBER_BY_SESSION}
-               AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'place:' || members.id AND reset_at > ? AND n >= ?)`,
+            `UPDATE members SET place_lat = ?, place_lng = ?, place_acc = ?, place_at = ?, place_label = ? WHERE id = ${MEMBER_BY_SESSION} AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'place:' || members.id AND reset_at > ? AND n >= ?)`,
           ).bind(Math.round(lat * 1000) / 1000, Math.round(lng * 1000) / 1000, acc, now, label, ref.hash, cutoff, now, 180)
         : env.DB.prepare(
-            `UPDATE members SET place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
-             WHERE id = ${MEMBER_BY_SESSION}
-               AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'place:' || members.id AND reset_at > ? AND n >= ?)`,
+            `UPDATE members SET place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL WHERE id = ${MEMBER_BY_SESSION} AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'place:' || members.id AND reset_at > ? AND n >= ?)`,
           ).bind(ref.hash, cutoff, now, 180)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
@@ -2098,11 +2107,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       return fail('invalid_name')
     }
     const update = env.DB.prepare(
-      `UPDATE members SET name = ?
-       WHERE id = ${MEMBER_BY_SESSION}
-         AND NOT EXISTS (SELECT 1 FROM members x WHERE x.circle_id = members.circle_id AND x.id != members.id
-           AND lower(x.name) = lower(?) AND (x.removed_at IS NULL OR x.removed_at > ?))
-         AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'name:' || members.id AND reset_at > ? AND n >= ?)`,
+      `UPDATE members SET name = ? WHERE id = ${MEMBER_BY_SESSION} AND NOT EXISTS (SELECT 1 FROM members x WHERE x.circle_id = members.circle_id AND x.id != members.id AND lower(x.name) = lower(?) AND (x.removed_at IS NULL OR x.removed_at > ?)) AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'name:' || members.id AND reset_at > ? AND n >= ?)`,
     ).bind(name, ref.hash, cutoff, name, now - RESERVE_TTL, now, 20)
     const freshStmt = env.DB.prepare(`SELECT * FROM members WHERE id = ${MEMBER_BY_SESSION}`).bind(ref.hash, cutoff)
     const parts = await env.DB.batch([authStmt, update, allowStmt, freshStmt])
@@ -2145,19 +2150,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           env.DB.prepare(AUTH_SQL).bind(ref.hash),
           rowStmt,
           env.DB.prepare(
-            `WITH actor AS (
-               SELECT mem.id AS member_id, mem.circle_id AS circle_id
-               FROM sessions s JOIN members mem ON mem.id = s.member_id
-               WHERE s.token_hash = ? AND s.created_at >= ? AND mem.removed_at IS NULL
-             )
-             UPDATE messages SET meta = CASE
-               WHEN json_extract(${base}, '$.reactions.' || ${actor}) = ?
-                 THEN json_remove(${base}, '$.reactions.' || ${actor})
-               ELSE json_set(${base}, '$.reactions.' || ${actor}, ?)
-             END
-             WHERE id = ? AND circle_id = (SELECT circle_id FROM actor)
-               AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'react:' || ${actor} AND reset_at > ? AND n >= ?)
-             RETURNING meta`,
+            `WITH actor AS (SELECT mem.id AS member_id, mem.circle_id AS circle_id FROM sessions s JOIN members mem ON mem.id = s.member_id WHERE s.token_hash = ? AND s.created_at >= ? AND mem.removed_at IS NULL) UPDATE messages SET meta = CASE WHEN json_extract(${base}, '$.reactions.' || ${actor}) = ? THEN json_remove(${base}, '$.reactions.' || ${actor}) ELSE json_set(${base}, '$.reactions.' || ${actor}, ?) END WHERE id = ? AND circle_id = (SELECT circle_id FROM actor) AND NOT EXISTS (SELECT 1 FROM attempts WHERE k = 'react:' || ${actor} AND reset_at > ? AND n >= ?) RETURNING meta`,
           ).bind(ref.hash, cutoff, emoji, emoji, id, now, 120),
           allowStmt,
         ])
@@ -2268,16 +2261,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       `SELECT COUNT(*) AS n FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NULL`,
     ).bind(ref.hash)
     const mediaStmt = env.DB.prepare(
-      `SELECT media_key FROM messages
-       WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL
-         AND (member_id = (SELECT member_id FROM sessions WHERE token_hash = ?)
-           OR (SELECT COUNT(*) FROM members WHERE circle_id = messages.circle_id AND removed_at IS NULL) <= 1)`,
+      `SELECT media_key FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND media_key IS NOT NULL AND (member_id = (SELECT member_id FROM sessions WHERE token_hash = ?) OR (SELECT COUNT(*) FROM members WHERE circle_id = messages.circle_id AND removed_at IS NULL) <= 1)`,
     ).bind(ref.hash, ref.hash)
     const reactionsStmt = env.DB.prepare(
-      `SELECT id, seq, meta FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION}
-        AND member_id != (SELECT member_id FROM sessions WHERE token_hash = ?)
-        AND meta LIKE '%"reactions"%'
-        AND meta LIKE '%' || (SELECT member_id FROM sessions WHERE token_hash = ?) || '%'`,
+      `SELECT id, seq, meta FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND member_id != (SELECT member_id FROM sessions WHERE token_hash = ?) AND meta LIKE '%"reactions"%' AND meta LIKE '%' || (SELECT member_id FROM sessions WHERE token_hash = ?) || '%'`,
     ).bind(ref.hash, ref.hash, ref.hash)
     const parts = await env.DB.batch([
       authStmt,
@@ -2637,10 +2624,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const readme = [
       'Orbit export',
       '',
-      'export.json holds your profile, circle, members, moments and messages.',
-      'media/ holds photos and voice notes from those messages.',
-      'Keep this zip private: it holds your circle history.',
-      '',
+      'export.json: profile, circle, members, moments, messages.',
+      'media/: photos and voice notes.',
+      'Keep this zip private.',
     ].join('\n')
     const today = new Date(now).toISOString().slice(0, 10)
     const safe = circle.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'circle'
@@ -2750,6 +2736,30 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     return json({ signInKey })
   }
 
+  // Admin dashboard: the circle's first active member is the admin. One JSON
+  // column holds the circle colour scheme and a short log of every change.
+  if (path === '/api/admin' && (method === 'GET' || method === 'POST')) {
+    const first = await env.DB.prepare(
+      'SELECT id FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 1',
+    )
+      .bind(circle.id)
+      .first<{ id: string }>()
+    if (first?.id !== member.id) return fail('not_admin', 403)
+    let state = adminState(circle.admin)
+    if (method === 'POST') {
+      if (!(await allow(env, `admin:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+      const body = (await req.json().catch(() => null)) as any
+      const atmo = String(body?.atmo || '')
+      if (!ATMO_KEYS.includes(atmo)) return fail('invalid_atmo')
+      if (atmo !== state.atmo) {
+        state = { atmo, log: [[atmo, member.name, Date.now()], ...state.log].slice(0, 8) }
+        await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?').bind(JSON.stringify(state), circle.id).run()
+        publish(env, ctx, circle.id, 'circle', { atmo })
+      }
+    }
+    return json(state)
+  }
+
   if (path === '/api/invite' && method === 'POST') {
     if (!(await allow(env, `invite:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
     let code = newCode()
@@ -2839,18 +2849,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const liveWave = '(rt_pending > 0 AND (rt_wave_at IS NULL OR rt_wave_at > ?))'
       const joinWave = '(rt_wave_at IS NOT NULL AND rt_wave_at > ? AND rt_base IS NOT NULL)'
       const registered = await env.DB.prepare(
-        `UPDATE circles
-         SET rt_pending = CASE
-               WHEN ${liveWave} THEN rt_pending + 1
-               ELSE 1 END,
-             rt_base = CASE
-               WHEN ${liveWave} OR ${joinWave} THEN rt_base
-               ELSE rt_room END,
-             rt_wave_at = CASE
-               WHEN ${liveWave} OR ${joinWave} THEN rt_wave_at
-               ELSE ? END
-         WHERE id = ?
-         RETURNING rt_room, rt_base, rt_pending, rt_wave_at`,
+        `UPDATE circles SET rt_pending = CASE WHEN ${liveWave} THEN rt_pending + 1 ELSE 1 END, rt_base = CASE WHEN ${liveWave} OR ${joinWave} THEN rt_base ELSE rt_room END, rt_wave_at = CASE WHEN ${liveWave} OR ${joinWave} THEN rt_wave_at ELSE ? END WHERE id = ? RETURNING rt_room, rt_base, rt_pending, rt_wave_at`,
       )
         .bind(waveCutoff, waveCutoff, joinCutoff, waveCutoff, joinCutoff, now, circle.id)
         .first<{ rt_room?: string | null; rt_base?: string | null; rt_pending?: number; rt_wave_at?: number | null }>()
@@ -2890,11 +2889,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
             `%${target.id}%`,
           ),
           env.DB.prepare(
-            `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL,
-               token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL,
-               place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL
-             WHERE id = ? AND circle_id = ? AND removed_at IS NULL
-             RETURNING *`,
+            `UPDATE members SET removed_at = ?, removed_by = ?, recovery_hash = NULL, rejoin_hash = NULL, token_hash = ?, phone = NULL, note = NULL, state = NULL, state_at = NULL, place_lat = NULL, place_lng = NULL, place_acc = NULL, place_at = NULL, place_label = NULL WHERE id = ? AND circle_id = ? AND removed_at IS NULL RETURNING *`,
           ).bind(now, member.id, claimHash, target.id, circle.id),
         ])
         const staleReactions = stripReactionsFromRows(
@@ -3121,10 +3116,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!text) return fail('empty')
     const model = env.TONE_MODEL || 'deepseek-v4-flash'
     const system =
-      'Rewrite short messages for a private chat between close friends and partners. ' +
-      'Rewrite the message in the requested tone. Reply with ONLY the rewritten message: ' +
-      'no quotes, explanation, preamble or signature. Keep emoji only if already there. ' +
-      'Keep it under 300 characters in the same language.'
+      'Rewrite a short private chat message in the requested tone. Reply with ONLY the rewrite, no quotes or notes. Keep emoji and language. Max 300 characters.'
     try {
       const res = await fetch('https://freebuff.com/api/v1/paid/chat/completions', {
         method: 'POST',
@@ -3143,10 +3135,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         }),
         signal: AbortSignal.timeout(20000),
       })
-      if (!res.ok) {
-        console.warn('tone upstream', res.status, (await res.text().catch(() => '')).slice(0, 200))
-        return fail('ai_unavailable', 502)
-      }
+      if (!res.ok) return fail('ai_unavailable', 502)
       const data = (await res.json()) as any
       let out = String(data?.choices?.[0]?.message?.content || '').trim()
       out = out.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()

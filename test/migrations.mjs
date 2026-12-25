@@ -94,16 +94,17 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const oldRows = migrationRows(oldDb)
   check(
     'old database upgrades to the current schema version',
-    oldVersion === SCHEMA_VERSION && oldVersion === 3,
+    oldVersion === SCHEMA_VERSION && oldVersion === 4,
     oldVersion,
   )
   check(
     'schema_migrations records each applied step',
-    oldRows.length === 3 &&
+    oldRows.length === 4 &&
       oldRows.every((row, i) => row.version === MIGRATIONS[i].version && row.name === MIGRATIONS[i].name) &&
       Number(oldRows[0].applied_at) > 0 &&
       Number(oldRows[1].applied_at) > 0 &&
-      Number(oldRows[2].applied_at) > 0,
+      Number(oldRows[2].applied_at) > 0 &&
+      Number(oldRows[3].applied_at) > 0,
     oldRows,
   )
   const memberCols = cols(oldDb, 'members')
@@ -112,7 +113,7 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   check(
     'old tables gain later columns, tables and indexes',
     ['state', 'phone', 'recovery_hash', 'removed_at', 'rejoin_hash'].every((c) => memberCols.includes(c)) &&
-      ['rt_room', 'rt_pending', 'rt_base', 'rt_wave_at'].every((c) => circleCols.includes(c)) &&
+      ['rt_room', 'rt_pending', 'rt_base', 'rt_wave_at', 'admin'].every((c) => circleCols.includes(c)) &&
       ['sessions', 'invites', 'schema_migrations', 'members_recovery', 'members_rejoin', 'sessions_member', 'invites_circle', 'sessions_id', 'subs_session'].every((n) =>
         names.includes(n),
       ),
@@ -132,7 +133,7 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const oldRowsAgain = migrationRows(oldDb)
   check(
     'a second run is a no-op',
-    oldAgain === 3 && oldRowsAgain.length === 3 && oldRowsAgain[0].applied_at === appliedBefore,
+    oldAgain === 4 && oldRowsAgain.length === 4 && oldRowsAgain[0].applied_at === appliedBefore,
     { oldAgain, oldRowsAgain },
   )
   // A lost version row (crash after the DDL, before the insert) must not break
@@ -143,11 +144,12 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const sessionCount = oldDb.query('SELECT COUNT(*) AS n FROM sessions').get().n
   check(
     'lost version record is re-adopted and re-recorded safely',
-    oldRecovered === 3 &&
-      oldRowsRecovered.length === 3 &&
+    oldRecovered === 4 &&
+      oldRowsRecovered.length === 4 &&
       oldRowsRecovered[0].version === 1 &&
       oldRowsRecovered[1].version === 2 &&
       oldRowsRecovered[2].version === 3 &&
+      oldRowsRecovered[3].version === 4 &&
       sessionCount === 2,
     { oldRecovered, oldRowsRecovered, sessionCount },
   )
@@ -213,12 +215,14 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const prodSessions = prodDb.query('SELECT token_hash, member_id FROM sessions').all()
   check(
     'v0.9.0 database without the version table is adopted once',
-    prodVersion === 3 &&
-      prodRows.length === 3 &&
+    prodVersion === 4 &&
+      prodRows.length === 4 &&
       prodRows[0].version === 1 &&
       prodRows[1].version === 2 &&
       prodRows[2].version === 3 &&
-      objects(prodDb).includes('invites'),
+      prodRows[3].version === 4 &&
+      objects(prodDb).includes('invites') &&
+      cols(prodDb, 'circles').includes('admin'),
     { prodVersion, prodRows },
   )
   const signedOutProd = prodDb.query('SELECT id FROM members WHERE token_hash = ?').get(prodSignedOutHash)
@@ -239,7 +243,7 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const futureRows = migrationRows(prodDb)
   check(
     'a recorded newer version stops older code from running steps',
-    future === 5 && futureRows.length === 4 && futureRows[3].version === 5,
+    future === 5 && futureRows.length === 5 && futureRows[4].version === 5,
     { future, futureRows },
   )
   prodDb.close()
@@ -253,12 +257,13 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const freshNames = objects(freshDb)
   check(
     'concurrent first boots both reach the current version with one row per step',
-    freshA === 3 &&
-      freshB === 3 &&
-      freshRows.length === 3 &&
+    freshA === 4 &&
+      freshB === 4 &&
+      freshRows.length === 4 &&
       freshRows[0].version === 1 &&
       freshRows[1].version === 2 &&
-      freshRows[2].version === 3,
+      freshRows[2].version === 3 &&
+      freshRows[3].version === 4,
     { freshA, freshB, freshRows },
   )
   check(
@@ -270,6 +275,7 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
         freshNames.includes(n),
       ) &&
       ['state', 'removed_at', 'rejoin_hash'].every((c) => cols(freshDb, 'members').includes(c)) &&
+      cols(freshDb, 'circles').includes('admin') &&
       ['expires_at', 'one_time', 'used_at', 'used_by'].every((c) => cols(freshDb, 'invites').includes(c)) &&
       ['id', 'label', 'client', 'last_seen_at'].every((c) => cols(freshDb, 'sessions').includes(c)) &&
       cols(freshDb, 'sessions').length === 7 &&
@@ -316,8 +322,13 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const sessionRows = db2.query('SELECT token_hash, member_id, created_at, id, label, client, last_seen_at FROM sessions ORDER BY created_at').all()
   const names3 = objects(db2)
   check(
-    'step 3 records version 3 with name device sessions',
-    v3 === 3 && rows3.length === 3 && rows3[2].version === 3 && rows3[2].name === 'device sessions',
+    'steps 3 and 4 record device sessions then admin dashboard',
+    v3 === 4 &&
+      rows3.length === 4 &&
+      rows3[2].version === 3 &&
+      rows3[2].name === 'device sessions' &&
+      rows3[3].version === 4 &&
+      rows3[3].name === 'admin dashboard',
     { v3, rows3 },
   )
   check(
@@ -342,6 +353,12 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
       new Set(sessionRows.map((r) => r.id)).size === 2,
     sessionRows,
   )
+  check(
+    'step 4 adds the circle admin column and keeps existing circles',
+    cols(db2, 'circles').includes('admin') &&
+      db2.query('SELECT admin FROM circles WHERE id = ?').get('c_step2')?.admin === null,
+    { circleCols: cols(db2, 'circles') },
+  )
   const oldSub = db2.query('SELECT session_id FROM subs WHERE endpoint = ?').get('https://push.example/old')
   check('old push subscription keeps a null session link', oldSub && oldSub.session_id === null, oldSub ?? null)
   let duplicateRejected = false
@@ -357,8 +374,8 @@ const addMember = (db, id, circleId, name, hue, tokenHash, createdAt) =>
   const afterRows = db2.query('SELECT id, last_seen_at FROM sessions ORDER BY created_at').all()
   check(
     'step 3 rerun is a no-op and keeps existing ids',
-    oldAgain === 3 &&
-      migrationRows(db2).length === 3 &&
+    oldAgain === 4 &&
+      migrationRows(db2).length === 4 &&
       afterRows.length === 2 &&
       afterRows[0].id === sessionRows[0].id &&
       afterRows[1].id === sessionRows[1].id,

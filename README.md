@@ -90,7 +90,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 425 checks
+bun run check              # typecheck, build, server, reset, 436 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -102,9 +102,9 @@ with `bun run local`:
 ```bash
 bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
-bun run test:migrations    # 19 schema-migration checks (no server needed)
-bun run test               # migrations + 406 checks against the local server
-bun run test:e2e           # build, server, reset, 13 flows in Chromium, Firefox and WebKit
+bun run test:migrations    # 20 schema-migration checks (no server needed)
+bun run test               # migrations + 416 checks against the local server
+bun run test:e2e           # build, server, reset, 14 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
@@ -121,14 +121,15 @@ The migration suite uses in-memory SQLite copies; the other suites create real
 circles over HTTP and assert on the responses, then leave them in the local
 database.
 
-- `test/migrations.mjs` — 19 checks on in-memory SQLite copies: an old schema
+- `test/migrations.mjs` — 20 checks on in-memory SQLite copies: an old schema
   upgrades to version 1, the fixed v0.9.0 schema without a version table is
   adopted once, `schema_migrations` records version, name and applied time, an
   active legacy token gets a session row while a signed-out legacy token stays
   invalid, a rerun is a no-op, a lost version record is re-adopted safely, a
   recorded newer version stops older code, concurrent first boots record one
-  row, and a fresh database has every table, column and index.
-- `test/features.mjs` — 210 checks: states, places and TTL,
+  row, a fresh database has every table, column and index, and step 4 adds the
+  circle admin column and keeps existing circles.
+- `test/features.mjs` — 218 checks: states, places and TTL,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
@@ -141,7 +142,9 @@ database.
   one-time re-admit links, early seat release, expired seats and links (aged
   in the local D1 file by a test helper), react meta normalization, react
   rate-limit atomicity and ordering, last-leave cleanup of reserved seats and
-  links, and a `429` check for every mutating route.
+  links, the admin role and circle colour scheme (non-admins get 403, bad
+  schemes 400, rate limit, log order, admin passes to the next active member),
+  and a `429` check for every mutating route.
 - `test/smoke.mjs` — 153 checks: strict CSP and baseline security headers on
   the shell, mini, bundles, manifest, static privacy page and its CSS, signed
   media and API; HSTS on HTTPS; a `/privacy` page with no scripts that shares
@@ -162,7 +165,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 11 checks (43 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 13 checks (45 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -176,17 +179,19 @@ binaries once with `bun run playwright install chromium firefox webkit`.
 
 Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
 failed, skipped (with reason) and time, for example:
-`firefox: passed 13, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+`firefox: passed 14, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
 browser context and its own test circle, then removes that circle in its
-fixture and checks that the old session and sign-in key stop working. The 13
+fixture and checks that the old session and sign-in key stop working. The 14
 flows cover: sign in with a key and open the room, send a message, edit it,
 react, add a moment, copy an invite link and join with it, open the settings
 sheets (devices, self-check, privacy note, install, mute and quiet hours),
 open the keyboard menu on a message, close sheets with the back gesture,
 reload in airplane mode with the cached chat, leave a circle (the leaver is
 the browser user), keep toasts short, above the composer and at most two at
-once, and open the right target on a notification tap (the room, the where
-cue, Play and the Reply composer). One
+once, open the right target on a notification tap (the room, the where
+cue, Play and the Reply composer), and set the circle colour in the admin
+dashboard (the admin sees the sheet and change log; a member has no entry and
+gets 403; both can override Atmosphere and return with Use circle). One
 browser takes about 10–30 seconds including build and local server; the
 default three-browser run takes about 60–90 seconds. `--no-build` with the
 server already up is faster.
@@ -394,7 +399,10 @@ device** stays blocked.
 **Make it yours:** Settings → Accent has the six circle colours (including the
 new Citrus) and a custom colour well. Settings → Atmosphere adds four subtle
 sky presets (Midnight, Dawn, Grove and Tide) without changing the accent or
-anyone else's device. The accent flows through primary actions, own-message
+anyone else's device. The circle's first active member is the admin: Settings →
+**Admin dashboard** sets the circle colour for everyone (applied live and as
+the launch default) and shows the short change log; each member can still
+override Atmosphere on their own device or tap **Use circle**. The accent flows through primary actions, own-message
 bubbles, focus rings, the install call-to-action and the Orbit Now surface.
 `favicon.svg` and the generated app icons carry the same orbital mark.
 

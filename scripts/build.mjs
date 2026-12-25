@@ -58,7 +58,35 @@ function buildSprite(source) {
       "const EMPTY_ORBIT = document.getElementById('empty-orbit')?.innerHTML || ''",
     )
   }
-  sprite.html = iconSprite + deckTemplate + artTemplate
+  // Static look-up tables (quick pulses, accents, atmospheres) ride in the
+  // cached HTML shell too instead of app.js.
+  const lookBlock = next.match(
+    /const PULSES = \[[\s\S]*?\n\]\n\nconst ACCENTS = \[[\s\S]*?\n\]\n\nconst ATMOS = \[[\s\S]*?\n\]/,
+  )
+  let lookTemplate = ''
+  if (lookBlock) {
+    const pulses = [...lookBlock[0].matchAll(/\{ emoji: '([^']*)', label: '([^']*)', icon: '([^']*)' \}/g)].map(
+      ([, emoji, label, icon]) => ({ emoji, label, icon }),
+    )
+    const accents = [...lookBlock[0].matchAll(/\{ key: '([^']*)', name: '([^']*)', a: '([^']*)', g: '([^']*)' \}/g)].map(
+      ([, key, name, a, g]) => ({ key, name, a, g }),
+    )
+    const atmo = [
+      ...lookBlock[0].matchAll(
+        /\{ key: '([^']*)', name: '([^']*)', note: '([^']*)', colors: \['([^']*)', '([^']*)', '([^']*)'\] \}/g,
+      ),
+    ].map(([, key, name, note, c0, c1, c2]) => ({ key, name, note, colors: [c0, c1, c2] }))
+    if (!pulses.length || !accents.length || !atmo.length) throw new Error('look tables could not be lifted')
+    lookTemplate = `<template id="look">${JSON.stringify({ pulses, accents, atmo }).replace(/</g, '\\u003c')}</template>`
+    next = next.replace(
+      lookBlock[0],
+      `const LOOK = JSON.parse(document.getElementById('look')?.content?.textContent || '{"pulses":[],"accents":[],"atmo":[]}')
+const PULSES: Array<{ emoji: string; label: string; icon: string }> = LOOK.pulses
+const ACCENTS: Array<{ key: string; name: string; a: string; g: string }> = LOOK.accents
+const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }> = LOOK.atmo`,
+    )
+  }
+  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate
   return next
 }
 
@@ -270,7 +298,14 @@ async function copyStatic() {
   const version = await stampVersion()
   for (const f of ['index.html', 'mini.html', 'offline.html', 'sw.js']) {
     let text = await readFile(path.join(root, 'src/client', f), 'utf8')
-    if (f === 'index.html') text = text.replace('<!--ICONS-->', sprite.html)
+    if (f === 'index.html') {
+      text = text
+        .replace('<!--ICONS-->', sprite.html)
+        // Comments and indentation between tags cost gzip bytes; the inline
+        // style block and the templates carry no HTML comments or `<` runs.
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/>\s+</g, '><')
+    }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
   // A static page, readable without JavaScript; the Worker serves it at /privacy.

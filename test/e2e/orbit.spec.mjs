@@ -330,3 +330,53 @@ test('notification taps open the right target', async ({ page, circle }) => {
   await expect(page.locator('.sheet')).toHaveCount(0)
   await expect(page.locator('.composer textarea')).toBeFocused()
 })
+
+test('admin dashboard sets the circle colour and members can override', async ({ page, circle, browser }) => {
+  const ava = await circle.addMember('Ava')
+  await enterRoom(page, circle)
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Settings')
+  await visibleSheet(page).getByRole('button', { name: 'Admin dashboard' }).click()
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Admin dashboard')
+  await expect(visibleSheet(page).getByText('No changes yet.')).toBeVisible()
+  await expect(visibleSheet(page).getByText('Circle colour: Midnight. Members can override.')).toBeVisible()
+  await visibleSheet(page).getByRole('button', { name: 'Dawn atmosphere' }).click()
+  await expect(page.locator('.toast').filter({ hasText: 'Circle colour saved.' })).toBeVisible()
+  await expect(visibleSheet(page).getByText('Circle colour: Dawn. Members can override.')).toBeVisible()
+  await expect(visibleSheet(page).locator('.privacy-list li').first()).toContainText('Dawn · E2E Owner ·')
+  await expect(page.locator('html')).toHaveAttribute('data-atmos', 'dawn')
+  const boot = await request('GET', '/api/boot', { token: circle.owner.token })
+  expect(boot.data?.circle?.atmo).toBe('dawn')
+
+  // The admin device can still pick its own Atmosphere and return to the circle scheme.
+  await visibleSheet(page).locator('.close').click()
+  await expect(page.locator('.sheet')).toHaveCount(0)
+  await openView(page, 'settings')
+  await expect(visibleSheet(page).getByText('Circle colour: Dawn.')).toBeVisible()
+  await visibleSheet(page).getByRole('button', { name: 'Tide atmosphere' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-atmos', 'tide')
+  await expect(visibleSheet(page).getByText('Your pick. Circle: Dawn.')).toBeVisible()
+  await visibleSheet(page).getByRole('button', { name: 'Use circle' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-atmos', 'dawn')
+  await expect(visibleSheet(page).getByText('Circle colour: Dawn.')).toBeVisible()
+  await expect(visibleSheet(page).getByRole('button', { name: 'Use circle' })).toBeHidden()
+
+  // A member sees no admin entry, gets 403, follows the circle colour and can override it.
+  const ctx = await browser.newContext()
+  const memberPage = await ctx.newPage()
+  try {
+    const denied = await request('GET', '/api/admin', { token: ava.token })
+    expect(denied.status).toBe(403)
+    await enterRoom(memberPage, circle, ava.token)
+    await expect(memberPage.locator('html')).toHaveAttribute('data-atmos', 'dawn')
+    await openView(memberPage, 'settings')
+    await expect(visibleSheet(memberPage).locator('h2')).toHaveText('Settings')
+    await expect(visibleSheet(memberPage).getByRole('button', { name: 'Admin dashboard' })).toHaveCount(0)
+    await expect(visibleSheet(memberPage).getByText('Circle colour: Dawn.')).toBeVisible()
+    await visibleSheet(memberPage).getByRole('button', { name: 'Grove atmosphere' }).click()
+    await expect(memberPage.locator('html')).toHaveAttribute('data-atmos', 'grove')
+    await expect(visibleSheet(memberPage).getByText('Your pick. Circle: Dawn.')).toBeVisible()
+  } finally {
+    await ctx.close()
+  }
+})
