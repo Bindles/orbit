@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.11] — 2026-12-25
+
+Locate cards (M7 T32), local build `294cf98fe6`; not deployed.
+
+- **Locate sheet**: the where row adds a **Locate** button and the command palette adds **Locate** (last shared spots). The sheet lists one small card per fresh shared spot, newest first, with the spot label (or **Shared spot**), the person, the updated time and a **Map** link (Google Maps destination).
+- **Reciprocal, fresh, no trail**: cards show only while the member's own sharing is on; spots older than 30 minutes are hidden, and each member has one latest spot only. When sharing is off the sheet says **Sharing is off.** with a **Share my spot** button; with sharing on and no spots it says **No spots yet.**
+- **Spot labels**: the member's own card has a **Spot label** field (40 characters at most) and **Save**. `POST /api/place` now trims and caps the label at 40 characters; a blank label stores null; a new position keeps the saved label; clearing the spot clears the label.
+- **Size**: esbuild target `esnext`, icon markup read from the DOM sprite plus `.ico` CSS defaults, minified boot style, utility CSS classes instead of repeated inline styles, compact label send and copy trims keep every cap: app gzip 49,580 B / 51,200 B (1,620 B under; 84 B above the 1,536 B proof floor), client total 76,712 B (88 B under 76,800 B), Worker 29,362 B (1,358 B under 30,720 B).
+- **Tests**: `test/features.mjs` adds 6 checks (235: label trim/cap, member reads label, blank label null, stale spot hidden, clear label); `test/m7.mjs` adds 2 checks (17); a new e2e flow checks the off state, Share my spot, own label save, newest-first order and Map links (16 flows).
+- **Checks (local)**: typecheck and build pass; 21 migration, 235 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17 and M7 17/17 checks (458 total); proof 6/6; 16/16 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (44 cards).
+
 ## [1.3.10] — 2026-12-25
 
 Device checkup cards (M7 T31), local build `c9b6edb739`; not deployed.
@@ -161,7 +172,7 @@ native fallback decision.
   two shortcuts with session-ready gating, and badge count/clear. Local
   production rehearsal printed build `f6c4ccda82`: `bun run typecheck` pass,
   build pass, 19 migration, 179 feature, 148 smoke, M5.1 8/8, M5.2 2/2, M5.3
-  5/5 and M6 11/11 checks pass, and proof 6/6 pass. App gzip is 49,397 B /
+  5/5 and M6 11/11 checks pass, and proof 6/6 pass. App gzip is 49,384 B /
   51,200 B (1,803 B under; 101 B growth), client total 74.3 kB, Worker
   29.2 kB. Local post-checks returned build `f6c4ccda82` on `/api/health` and
   `/api/config` (`pushKey: null` locally without VAPID) and

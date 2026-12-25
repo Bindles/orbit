@@ -487,3 +487,82 @@ test('device checkup cards ask consent and show admin and own cards', async ({ p
     await ctx.close()
   }
 })
+
+test('locate cards list shared spots with labels and turn off', async ({ page, circle }) => {
+  // Deterministic geolocation for every browser.
+  await page.addInitScript(() => {
+    const pos = { coords: { latitude: 52.3676, longitude: 4.9041, accuracy: 20 }, timestamp: Date.now() }
+    const geo = {
+      watchPosition(ok) {
+        setTimeout(() => ok(pos), 20)
+        return 1
+      },
+      clearWatch() {},
+      getCurrentPosition(ok) {
+        setTimeout(() => ok(pos), 20)
+      },
+    }
+    Object.defineProperty(navigator, 'geolocation', { value: geo, configurable: true })
+  })
+  const ava = await circle.addMember('Ava')
+  await enterRoom(page, circle)
+
+  // Sharing off: Locate shows the off state and no spot cards.
+  await page.locator('.where').getByRole('button', { name: 'Locate' }).click()
+  await expect(visibleSheet(page).locator('h2')).toHaveText('Locate')
+  await expect(visibleSheet(page).getByText('Sharing is off.')).toBeVisible()
+  await expect(visibleSheet(page).locator('.spot-card')).toHaveCount(0)
+
+  // Start sharing from Locate; the stub fix posts the owner's spot.
+  const ownPost = page.waitForResponse((res) => res.url() === BASE + '/api/place' && res.request().method() === 'POST')
+  const ownRefresh = page.waitForResponse((res) => res.url() === BASE + '/api/me' && res.request().method() === 'GET')
+  await visibleSheet(page).getByRole('button', { name: 'Share my spot' }).click()
+  expect((await ownPost).status()).toBe(200)
+  await ownRefresh
+  await expect(page.locator('.sheet')).toHaveCount(0)
+
+  await page.locator('.where').getByRole('button', { name: 'Locate' }).click()
+  await expect(visibleSheet(page).locator('.spot-card')).toHaveCount(1)
+  const ownCard = visibleSheet(page).locator('.spot-card').first()
+  await expect(ownCard).toContainText('Shared spot')
+  await expect(ownCard).toContainText('Person: You')
+  await expect(ownCard).toContainText('Updated')
+  await expect(ownCard.locator('a')).toHaveAttribute('href', /destination=52\.36/)
+
+  // Name the owner's spot; the card and the server both keep the label.
+  await visibleSheet(page).getByLabel('Spot label').fill('Corner cafe')
+  const savePost = page.waitForResponse((res) => res.url() === BASE + '/api/place' && res.request().method() === 'POST')
+  await visibleSheet(page).getByRole('button', { name: 'Save' }).click()
+  expect((await savePost).status()).toBe(200)
+  await expect(visibleSheet(page).locator('.spot-card').filter({ hasText: 'Corner cafe' })).toContainText('Person: You')
+  const savedMe = await request('GET', '/api/me', { token: circle.owner.token })
+  expect(savedMe.data.me.place.label).toBe('Corner cafe')
+
+  // A newer spot from Ava appears first; cards order newest first.
+  const avaSeen = page.waitForResponse(async (res) => {
+    if (res.url() !== BASE + '/api/me' || res.request().method() !== 'GET') return false
+    const body = await res.json().catch(() => null)
+    return body?.members?.find((m) => m.id === ava.me.id)?.place?.label === 'Park bench'
+  })
+  await request('POST', '/api/place', { token: ava.token, body: { lat: 52.36, lng: 4.9, label: 'Park bench' } })
+  await avaSeen
+  await visibleSheet(page).locator('.close').click()
+  await expect(page.locator('.sheet')).toHaveCount(0)
+  await page.locator('.where').getByRole('button', { name: 'Locate' }).click()
+  const cards = visibleSheet(page).locator('.spot-card')
+  await expect(cards).toHaveCount(2)
+  await expect(cards.nth(0)).toContainText('Park bench')
+  await expect(cards.nth(0)).toContainText('Person: Ava')
+  await expect(cards.nth(0).locator('a')).toHaveAttribute('href', /destination=52\.36,4\.9/)
+  await expect(cards.nth(1)).toContainText('Corner cafe')
+  await expect(cards.nth(1)).toContainText('Person: You')
+
+  // Turning sharing off hides every spot and clears the server copy.
+  await visibleSheet(page).locator('.close').click()
+  const ownDel = page.waitForResponse((res) => res.url() === BASE + '/api/place' && res.request().method() === 'DELETE')
+  await page.locator('.where').getByRole('button', { name: 'Sharing my spot' }).click()
+  expect((await ownDel).status()).toBe(200)
+  await page.locator('.where').getByRole('button', { name: 'Locate' }).click()
+  await expect(visibleSheet(page).getByText('Sharing is off.')).toBeVisible()
+  await expect(visibleSheet(page).locator('.spot-card')).toHaveCount(0)
+})

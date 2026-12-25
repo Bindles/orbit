@@ -1993,7 +1993,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         valid = false
       } else {
         acc = Math.max(0, Math.min(50000, Number(body?.acc) || 0))
-        label = typeof body?.label === 'string' ? body.label.slice(0, 40) : null
+        label = typeof body?.label === 'string' ? body.label.trim().slice(0, 40) || null : null
       }
     }
     const now = Date.now()

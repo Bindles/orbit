@@ -1,6 +1,6 @@
 # Orbit — Roadmap to 1.0
 
-Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,397 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed); T29 notification routing and controls done 25 December 2026 in local build `fe6db59580` (tap routing to room, where cue, Play and Reply composer; Mute this room; Quiet hours off by default 22:00–07:00 device time; not deployed); T30 admin dashboard done 25 December 2026 in local build `54334b7b97` (first active member is admin; circle colour presets with live apply and change log; member override; not deployed); T31 device checkup cards done 25 December 2026 in local build `c9b6edb739` (opt-in Device checkup switch off by default with consent sheet; own card in This device; admin Device cards; migration step 5 adds members.device; not deployed).
+Status: 24 December 2026; roadmap decisions reviewed 20 December 2026; T9 and T2 done 21 December 2026; browser pass and service-worker CSP fix 22 December 2026; polish and speed pass 22 December 2026; T10 done 22 December 2026; Worker-path `/sw.js` CSP smoke checks 22 December 2026; M4 device control (T11–T14) done 24 December 2026 in local build `e6e247a0b7`, not deployed; M5 Android feel (T15–T19) done 24 December 2026 in local build `f7a60f52c9` (M5 done; local commits done `d3507aa`–`8b640b7`, deploy pending; phone acceptance pending); M5.1 polish done 24 December 2026 in local build `30eb29fdef` (local commit `8dd034b`); M5.2 slow-link robustness done 24 December 2026 in local build `49494bd6a7` (app gzip 50,848 B / 51,200 B; local commit `72cbef9`; deploy pending; real phone check still pending); M5.3 reliability and room to grow done 24 December 2026 in local build `1444ffb66c` (app gzip 49,263 B / 51,200 B, 1,937 B under budget; local commit `5109036`; M5 local commits done, deploy pending); M6 spec committed 24 December 2026 in `9f3f9b6`; T24 back/overscroll (`384825e`), T25 cached offline page/cold start (`ac5ad9b`), T22 share target fields/edge cases (`e45e92e`) and T23 shortcuts/badge (`82a2a2d`) committed 24 December 2026; T26 phone-run prep (rewritten `docs/PHONE_TEST.md`, new `docs/DEPLOY.md`, local build rehearsal) done 24 December 2026 in local build `f6c4ccda82` (app gzip 49,384 B / 51,200 B, 1,803 B under; cold start median 58.6 ms; no deploy; preview deploy and phone run still pending); next milestone M6 — Native fallback decision; M7 started 25 December 2026: T28 unified toasts done in local build `b6d03c390e` (one style, 48-character text, above the composer and keyboard, at most two; not deployed); push action copy in Settings and its tests now match README per platform in local build `d9c12c20ca` (not deployed); `29486ae` boots the local Worker before `test:reset` so CI works on a fresh database, and GitHub `Check` run `51735578325` passed on `29486ae` (25 December 2026); U8 honest platform docs done 25 December 2026 (README baseline, push limits per platform, preview-only Windows shell; no app change, build stays `d9c12c20ca`; not deployed); T29 notification routing and controls done 25 December 2026 in local build `fe6db59580` (tap routing to room, where cue, Play and Reply composer; Mute this room; Quiet hours off by default 22:00–07:00 device time; not deployed); T30 admin dashboard done 25 December 2026 in local build `54334b7b97` (first active member is admin; circle colour presets with live apply and change log; member override; not deployed); T31 device checkup cards done 25 December 2026 in local build `c9b6edb739` (opt-in Device checkup switch off by default with consent sheet; own card in This device; admin Device cards; migration step 5 adds members.device; not deployed); T32 locate cards done 25 December 2026 in local build `294cf98fe6` (Locate button and sheet show fresh reciprocal spots as cards with label, person, updated time and Map link; optional own spot label; off state; not deployed).
 Production runs `b636be1c3a` (version `0.9.0`, built
 from `136bb4f`). Preview runs `8b55878a5b` (published 22 December at 23:44 UTC;
 built from HEAD `3829152` plus uncommitted changes). Local build `f8cbf423df`
@@ -106,7 +106,7 @@ shortcuts on a fresh server boot so they cannot open from a stale snapshot,
 and keep the badge count/clear rule. T26 prep (24 December 2026) rewrites
 `docs/PHONE_TEST.md` as a 12-step numbered run sheet with results, env-safe
 `docs/DEPLOY.md` as the preview deploy runbook, and rehearses the build
-locally: build `f6c4ccda82`, `test/m6.mjs` 11 checks, app gzip 49,397 B /
+locally: build `f6c4ccda82`, `test/m6.mjs` 11 checks, app gzip 49,384 B /
 51,200 B (1,803 B under), client total 74.3 kB, Worker 29.2 kB, typecheck,
 build, all tests and proof pass. Local post-checks match build `f6c4ccda82` on
 `/api/health`, `/api/config` and `/sw.js`. The M6 spec is committed in
@@ -815,8 +815,28 @@ smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17, M7 15/15 (450 total), proof 6/6,
 board check (44 cards) and 15/15 e2e flows in Chromium, Firefox and WebKit pass.
 App gzip 49,615 B / 51,200 B (1,585 B under; proof floor 1,536 B under, 49 B
 spare), client total 76,654 B (146 B under 76,800 B), Worker 29,360 B (1,360 B
-under 30,720 B). Next card: T32 locate in small cards from `docs/SPEC.md`
-section 7.
+under 30,720 B).
+
+T32 locate cards done on 25 December 2026 in local build `294cf98fe6` (not
+deployed). The where row adds a **Locate** button and the command palette adds
+**Locate**; the sheet lists one small card per fresh reciprocal spot, newest
+first, with the spot label (or **Shared spot**), the person, the updated time
+and a **Map** link. Spots older than 30 minutes are hidden; sharing off hides
+all cards and offers **Share my spot**; only the latest spot per member is kept
+(no trail). On the member's own card, a **Spot label** field of up to 40
+characters and **Save** post `POST /api/place` with the label; the Worker trims
+and caps labels, blank labels store null, and a new position keeps the saved
+label. `test/features.mjs` adds 6 checks (235), `test/m7.mjs` adds 2 checks (17)
+and a new e2e flow covers the off state, own label, order, Map links and
+turning sharing off (16 flows). To fit the unchanged caps, the client builds
+for `esnext`, icon markup reads the sprite symbols from the DOM with `.ico` CSS
+defaults, the boot style is minified, utility CSS classes replace repeated
+inline styles, the label send is compact and copy is trimmed. Typecheck, build,
+21 migration, 235 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 17/17, M7
+17/17 (458 total), proof 6/6, board check (44 cards) and 16/16 e2e flows in
+Chromium, Firefox and WebKit pass. App gzip 49,580 B / 51,200 B (1,620 B under;
+proof floor 1,536 B under, 84 B spare), client total 76,712 B (88 B under
+76,800 B), Worker 29,362 B (1,358 B under 30,720 B).
 
 ## 1.0 release gate
 

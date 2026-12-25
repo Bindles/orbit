@@ -238,6 +238,39 @@ check(
   'step 5 column; GET shows only own card unless admin; POST bounds each field; 30/hour on POST and DELETE; removal clears device',
 )
 
+// T32: locate cards list consenting, fresh spots newest first with label,
+// person, updated time and the existing map link; sharing off hides them.
+check(
+  'locate cards show label, person, updated time and a map link',
+  squashedApp.includes("icon: 'spot'") &&
+    squashedApp.includes("openLocate()") &&
+    squashedApp.includes("el('h2', {}, 'Locate')") &&
+    squashedApp.includes("class: 'device-row spot-card'") &&
+    squashedApp.includes("p.label || 'Shared spot'") &&
+    squashedApp.includes("`Person: ${name}`") &&
+    squashedApp.includes("`Updated ${seenText(p.at)}`") &&
+    squashedApp.includes('href: mapsHref(p)') &&
+    squashedApp.includes("'Spot label'") &&
+    squashedApp.includes("toast('Spot saved')") &&
+    squashedWorker.includes('body.label.trim().slice(0, 40) || null'),
+  'label fallback, person, updated time, Map link, own label save; worker trims and caps labels',
+)
+check(
+  'locate cards stay reciprocal, hide stale spots and show an off state',
+  squashedApp.includes('const SPOT_MS = 1800000') &&
+    squashedApp.includes('const freshPlace = (p?: Place | null): p is Place => !!p && Date.now() - p.at < SPOT_MS') &&
+    squashedApp.includes('const own = S.sharing ? S.myPlace || S.me?.place : null') &&
+    squashedApp.includes("if (!S.sharing) {") &&
+    squashedApp.includes("'Sharing is off.'") &&
+    squashedApp.includes("if (m.id !== S.me?.id && freshPlace(m.place)) spots.push([m.name, m.place, false])") &&
+    squashedApp.includes('spots.sort((a, b) => b[1].at - a[1].at)') &&
+    squashedApp.includes("method: 'POST', body: { lat: p.lat, lng: p.lng, acc: p.acc, label: input.value }") &&
+    squashedWorker.includes('body.label.trim().slice(0, 40) || null') &&
+    !squashedApp.includes('placeHistory') &&
+    !squashedApp.includes('spotTrail'),
+  'off hides cards, only fresh reciprocal spots show, newest first, single spot per member (no trail)',
+)
+
 let failed = 0
 for (const item of checks) {
   if (!item.pass) failed++

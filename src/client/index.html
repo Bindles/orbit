@@ -49,15 +49,7 @@
     <meta name="apple-mobile-web-app-title" content="Orbit" />
     <!-- The shell paints before the stylesheet lands, so a slow phone never
          shows a white flash on the way in. styles.css takes over from here. -->
-    <style>
-      html { background: #07060c; color-scheme: dark; }
-      body { margin: 0; background: #07060c; color: #f8f6ff; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-      .boot { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; display: grid; place-content: center; justify-items: center; gap: 20px; background: #07060c; }
-      .boot-mark { width: 76px; height: 76px; border-radius: 50%; border: 1.5px solid #ffb86b; display: grid; place-items: center; background: radial-gradient(circle, rgba(255, 184, 107, 0.16), transparent 68%); }
-      .boot-mark img { width: 60px; height: 60px; border-radius: 16px; display: block; }
-      .boot-word { font-size: 15px; letter-spacing: 0.32em; text-transform: uppercase; color: #a79ec2; }
-      .noscript-note { padding: 2rem; color: #f6f3ff; }
-    </style>
+    <style>html{background:#07060c;color-scheme:dark}body{margin:0;background:#07060c;color:#f8f6ff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}.boot{position:fixed;inset:0;z-index:60;display:grid;place-content:center;justify-items:center;gap:20px;background:#07060c}.boot-mark{width:76px;height:76px;border-radius:50%;border:1.5px solid #ffb86b;display:grid;place-items:center;background:radial-gradient(circle,rgba(255,184,107,.16),transparent 68%)}.boot-mark img{width:60px;height:60px;border-radius:16px;display:block}.boot-word{font-size:15px;letter-spacing:.32em;text-transform:uppercase;color:#a79ec2}.noscript-note{padding:2rem;color:#f6f3ff}</style>
     <link rel="modulepreload" href="/app.js?v=__V__" />
     <link rel="stylesheet" href="/styles.css?v=__V__" />
   </head>

@@ -15,7 +15,7 @@ in [Run it locally](#run-it-locally) and [Checks](#checks) below.
 Orbit is a private circle for up to six people: presence, messages, voice notes,
 photos, one-tap signals, a shared calendar, sparks and little games, phone
 numbers with one-tap calling, one personal sign-in key, a toggleable "where are
-you", push notifications, opt-in device checkup cards for the circle admin,
+you", push notifications, locate cards for fresh shared spots, opt-in device checkup cards for the circle admin,
 member removal with reserved seats and one-time invite-back links — installable
 on iPhone, Android and the browser, with a preview-only Windows shell.
 
@@ -91,7 +91,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 450 checks
+bun run check              # typecheck, build, server, reset, 458 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -105,7 +105,7 @@ bun run typecheck          # tsc --noEmit
 bun run test:reset         # clears the local rate-limit table
 bun run test:migrations    # 21 schema-migration checks (no server needed)
 bun run test               # migrations + 429 checks against the local server
-bun run test:e2e           # build, server, reset, 15 flows in Chromium, Firefox and WebKit
+bun run test:e2e           # build, server, reset, 16 flows in Chromium, Firefox and WebKit
 bun run test:e2e -- --browser firefox        # one browser: chromium, firefox or webkit
 bun run test:e2e -- --only "keyboard menu"   # one flow in its own fresh test circle
 bun run test:e2e -- --no-build               # reuse the last build
@@ -131,7 +131,7 @@ database.
   row, a fresh database has every table, column and index, step 4 adds the circle
   admin column and keeps existing circles, and step 5 adds the member device
   column and keeps existing members.
-- `test/features.mjs` — 229 checks: states, places and TTL,
+- `test/features.mjs` — 235 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear),
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
@@ -169,7 +169,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 15 checks (47 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 17 checks (49 more).
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
@@ -183,9 +183,9 @@ binaries once with `bun run playwright install chromium firefox webkit`.
 
 Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
 failed, skipped (with reason) and time, for example:
-`firefox: passed 15, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+`firefox: passed 16, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
 browser context and its own test circle, then removes that circle in its
-fixture and checks that the old session and sign-in key stop working. The 15
+fixture and checks that the old session and sign-in key stop working. The 16
 flows cover: sign in with a key and open the room, send a message, edit it,
 react, add a moment, copy an invite link and join with it, open the settings
 sheets (devices, self-check, privacy note, install, mute and quiet hours),
@@ -197,7 +197,8 @@ cue, Play and the Reply composer), set the circle colour in the admin
 dashboard (the admin sees the sheet and change log; a member has no entry and
 gets 403; both can override Atmosphere and return with Use circle), and share
 a device checkup card (off by default, consent, own card, admin Device cards,
-member visibility and clearing). One
+member visibility and clearing), and open Locate cards (off state, Share my
+spot, own label save, newest-first order and Map links). One
 browser takes about 10–30 seconds including build and local server; the
 default three-browser run takes about 60–90 seconds. `--no-build` with the
 server already up is faster.
@@ -503,6 +504,14 @@ the number, save a vCard, share it through the native share sheet, and open
 directions to a spot they are sharing. **People → Save circle contacts** exports
 everyone with a number as one `.vcf`; a dated moment has a calendar button that
 saves an `.ics` event to the phone's calendar.
+
+**Locate.** The **Locate** button in the where row, or **Locate** in the command
+palette, opens a sheet of small cards for fresh shared spots: the spot label (or
+**Shared spot**), the person, the updated time and a **Map** link. Spots are
+reciprocal and show only while your own sharing is on; spots older than 30
+minutes are hidden, each member has one latest spot (no trail), and the newest
+comes first. When sharing is off, the sheet offers **Share my spot**. Your own
+card can save a **Spot label** of up to 40 characters.
 
 ## Desktop (Windows)
 

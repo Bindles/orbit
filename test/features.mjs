@@ -276,6 +276,22 @@ check(
   meAfter.me && meAfter.me.place,
 )
 
+// locate cards: place labels round-trip while sharing, and stale spots hide.
+const labTrim = await post('/api/place', { lat: 52.3676, lng: 4.9041, label: '  Corner cafe  ' }, owner.token).then((r) => r.json())
+check('place label is stored and trimmed', labTrim.me?.place?.label === 'Corner cafe', labTrim.me?.place)
+const labLong = await post('/api/place', { lat: 52.3676, lng: 4.9041, label: 'x'.repeat(60) }, owner.token).then((r) => r.json())
+check('place label is capped at 40 chars', labLong.me?.place?.label === 'x'.repeat(40), labLong.me?.place)
+const labSeen = await get('/api/me', a.token).then((r) => r.json())
+const labRow = labSeen.members.find((m) => m.id === owner.me.id)
+check('sharing member reads the place label', !!(labRow?.place && labRow.place.label === 'x'.repeat(40)), labRow?.place)
+const labBlank = await post('/api/place', { lat: 52.3676, lng: 4.9041, label: '   ' }, owner.token).then((r) => r.json())
+check('blank place label stores null', !!labBlank.me?.place && labBlank.me.place.label === null, labBlank.me?.place)
+await post('/api/place', { lat: 52.36, lng: 4.9, label: 'Ava spot' }, a.token)
+await localDb((db) => db.query('UPDATE members SET place_at = ? WHERE id = ?').run(Date.now() - 31 * 60 * 1000, a.me.id).changes > 0)
+const staleSeen = await get('/api/me', owner.token).then((r) => r.json())
+const staleRow = staleSeen.members.find((m) => m.id === a.me.id)
+check('stale spot and label are hidden', !!(staleRow && staleRow.place === null && staleRow.hasPlace === false), staleRow)
+
 // single boot payload
 const boot = await get('/api/boot?limit=20', a.token).then((r) => r.json())
 check('boot returns everything', !!(boot.me && boot.circle && Array.isArray(boot.messages) && Array.isArray(boot.members) && boot.config && boot.config.capacity === 6), Object.keys(boot).join(','))
@@ -295,6 +311,8 @@ check('boot honours an explicit small limit', bootSmall.messages.length <= 10, b
 // place clear
 const del = await fetch(BASE + '/api/place', { method: 'DELETE', headers: H(owner.token) }).then((r) => r.json())
 check('place cleared', del.me && del.me.place === null, del.me && del.me.place)
+const labelGone = await localDb((db) => db.query('SELECT place_label FROM members WHERE id = ?').get(owner.me.id))
+check('place clear also clears its label', !!labelGone && labelGone.place_label === null, labelGone)
 
 // sign-in key: one key, many devices, no email
 const keyShape = /^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/

@@ -2042,6 +2042,14 @@ button[aria-disabled='true'] {
   overflow: hidden;
 }
 
+.ico {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .fault {
   position: fixed;
   left: 12px;
@@ -4964,4 +4972,14 @@ body {
     transition: none;
   }
 }
+
+.wide { width: 100%; }
+.mb8 { margin-bottom: 8px; }
+.mb10 { margin-bottom: 10px; }
+.mt6 { margin-top: 6px; }
+.mt8 { margin-top: 8px; }
+.mt10 { margin-top: 10px; }
+.mt12 { margin-top: 12px; }
+.mt14 { margin-top: 14px; }
+.mt16 { margin-top: 16px; }
 

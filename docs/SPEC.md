@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-25 for T31 device checkup cards; numbers filled from local build `c9b6edb739`.
+Last updated: 2026-12-25 for T32 locate cards; numbers filled from local build `294cf98fe6`.
 
 ## 1. What Orbit is
 
@@ -45,17 +45,17 @@ Nick, his girlfriend, and her family. A small closed circle of real people who t
 ## 6. Current state (2026-12-25)
 
 - Milestones M1 to M6 are built, committed and pushed to GitHub `Bindles/orbit` (branch `main`).
-- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow; 13 with the T29 routing flow; 14 with the T30 admin flow; 15 with the T31 checkup flow), cold launch performance work, and a trim pass.
-- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time). T30 admin dashboard is done in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings → **Admin dashboard** sets the circle colour scheme (Midnight, Dawn, Grove and Tide) with a short change log, applies it live and as the launch default, and members can still override Atmosphere or use the circle scheme. T31 device checkup cards is done in local build `c9b6edb739` (not deployed): Settings → **Privacy** has a **Device checkup** switch off by default with a consent sheet, Settings → This device → **Device checkup** opens the member's own card, settings save battery level, charging, free storage, connection type, app version, server last-seen time and notification permission, and the admin dashboard lists **Device cards** for active members with **Not shared** when off.
+- M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow; 13 with the T29 routing flow; 14 with the T30 admin flow; 15 with the T31 checkup flow; 16 with the T32 locate flow), cold launch performance work, and a trim pass.
+- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time). T30 admin dashboard is done in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings → **Admin dashboard** sets the circle colour scheme (Midnight, Dawn, Grove and Tide) with a short change log, applies it live and as the launch default, and members can still override Atmosphere or use the circle scheme. T31 device checkup cards is done in local build `c9b6edb739` (not deployed): Settings → **Privacy** has a **Device checkup** switch off by default with a consent sheet, Settings → This device → **Device checkup** opens the member's own card, settings save battery level, charging, free storage, connection type, app version, server last-seen time and notification permission, and the admin dashboard lists **Device cards** for active members with **Not shared** when off. T32 locate cards is done in local build `294cf98fe6` (not deployed): the **Locate** button in the where row and the **Locate** palette action open a sheet of small cards for fresh shared spots (label or **Shared spot**, person, updated time and a **Map** link), newest first, one spot per member, only while sharing is on and the spot is under 30 minutes old; the member's own card saves a spot label of up to 40 characters, and the off state offers **Share my spot**.
 - Preview and production both run build `32a06ac0f2` (version `0.9.0`).
   Live: https://orbit-1e0esj.freebuff.site/ . Preview: https://orbit-1e0esj-preview.freebuff.site/ .
 - U8 honest platform docs done (25 December 2026): README states the browser baseline (current and previous major Chrome, Edge and Safari; iOS/iPadOS 16.4+ for push; Firefox is not supported), the push actions and limits for iPhone/iPad, Android and desktop, and the preview-only Windows shell. The real-device matrix (U7) and the phone run are still pending (see `docs/PHONE_TEST.md`).
 - The one open scope question is the meaning of "initiate": it still needs Nick's word (see sections 8 and 13).
 
-Measured on local build `c9b6edb739` (launch numbers last measured on `b6d03c390e`; not re-measured for T31):
-- App bundle: **49,615 B gzip / 51,200 B cap** (1,585 B under; proof floor is 1,536 B under, so 49 B spare). Client total **76,654 B gzip** (146 B under the 76,800 B cap); Worker **29,360 B gzip** (1,360 B under the 30,720 B cap).
+Measured on local build `294cf98fe6` (launch numbers last measured on `b6d03c390e`; not re-measured for T32):
+- App bundle: **49,580 B gzip / 51,200 B cap** (1,620 B under; proof floor is 1,536 B under, so 84 B spare). Client total **76,712 B gzip** (88 B under the 76,800 B cap); Worker **29,362 B gzip** (1,358 B under the 30,720 B cap).
 - Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`, build `b6d03c390e`): first paint **140 ms**; first room open **375.2 ms**; usable room **375.6 ms**; send and see the message **63.4 ms**; back to the list **23.4 ms**. The deployed build `32a06ac0f2` measured 132 / 357.2 / 357.5 / 62.8 / 23.6 ms; the difference is run noise.
-- Checks: typecheck and build pass; **21** migration, **229** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **17/17** and M7 **15/15** unit checks (450 total); proof **6/6**; board check (44 cards); e2e **15/15** flows in Chromium, Firefox and WebKit.
+- Checks: typecheck and build pass; **21** migration, **235** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **17/17** and M7 **17/17** unit checks (458 total); proof **6/6**; board check (44 cards); e2e **16/16** flows in Chromium, Firefox and WebKit.
 
 ## 7. Next milestone (M7): native feel and administration
 
@@ -88,7 +88,27 @@ The mini pulse art and icons move into an inline sprite in `mini.html`, the erro
 map and notice copy move into the cached HTML shell, `keep_names` is off in the
 Worker bundle, and copy trims keep the caps: app gzip 49,615 B / 51,200 B
 (1,585 B under; 49 B above the 1,536 B proof floor), client total 76,654 B,
-Worker 29,360 B. Next card: T32 locate in small cards from section 7.
+Worker 29,360 B.
+
+T32 locate cards is done in local build `294cf98fe6` (not deployed). The where row
+adds a **Locate** button and the command palette adds **Locate**; the sheet lists
+one small card per fresh reciprocal spot, newest first: the spot label (or
+**Shared spot**), the person, the updated time and a **Map** link. Spots older
+than 30 minutes are hidden; sharing off hides all cards and offers **Share my
+spot**; only the latest spot per member is kept (no trail). On the member's own
+card, **Spot label** and **Save** post `POST /api/place` with a label of up to 40
+characters; the Worker trims and caps labels, blank labels store null, and a new
+position keeps the saved label. `test/features.mjs` adds 6 checks (235),
+`test/m7.mjs` adds 2 checks (17) and a new e2e flow covers the off state, own
+label, order, Map links and turning sharing off (16 flows). To fit the unchanged
+caps, the client builds for `esnext`, icon markup reads the sprite symbols from
+the DOM with `.ico` CSS defaults, the boot style is minified, utility CSS classes
+replace repeated inline styles, the label send is compact and copy is trimmed.
+Typecheck, build, 21 migration, 235 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3
+5/5, M6 17/17, M7 17/17 (458 total), proof 6/6, board check (44 cards) and 16/16
+e2e flows in Chromium, Firefox and WebKit pass. App gzip 49,580 B / 51,200 B
+(1,620 B under; proof floor 1,536 B under, 84 B spare), client total 76,712 B
+(88 B under 76,800 B), Worker 29,362 B (1,358 B under 30,720 B).
 
 ## 8. Feature scope
 
@@ -100,6 +120,8 @@ Already built. Keep fast and reliable. Rooms, direct messages, edit, react, mome
 - The circle can see the last known location on a map or list with the time it was last updated.
 - Location sharing can be turned off at any time, and the app shows clearly when it is on.
 - No historical location trails unless Nick later asks for them.
+
+Built in T32: the where row has a **Locate** button (and the command palette has **Locate**). The Locate sheet lists one small card per fresh reciprocal spot, newest first, with the spot label (or **Shared spot**), the person, the updated time and a **Map** link. Spots older than 30 minutes are hidden, sharing off hides all cards and offers **Share my spot**, and only the latest spot per member is kept. The member's own card saves a **Spot label** of up to 40 characters; blank labels store null, and a new position keeps the saved label.
 
 ### Initiate
 Needs Nick's word. Candidate meanings to decide between:
@@ -162,6 +184,7 @@ Built in T30: the admin is the circle's first active member (Nick as creator; if
 - 2026-12-25: T29 notifications routing and controls: tap routing, Mute this room and Quiet hours off by default (22:00–07:00 device time; asks and test sends still arrive). (M7 gate in section 7; quiet-hours default from section 13 question 6)
 - 2026-12-25: T30 admin dashboard: the circle's first active member is the admin (Nick as creator); the circle colour is one of the Midnight, Dawn, Grove and Tide presets with a short change log, and members can override Atmosphere on their own device. (M7 gate in section 7; defaults from section 13 questions 2 and 4)
 - 2026-12-25: T31 device checkup cards: opt-in per device (off by default, consent sheet); member and admin see shared cards, the admin's dashboard lists all active members' cards with Not shared when off; missing browser fields show Not readable and are stored empty. (M7 gate in section 7; section 8 Checkup)
+- 2026-12-25: T32 locate cards: Locate lists fresh shared spots as small cards (label or Shared spot, person, updated time, Map link), newest first, one spot per member and no trail; cards need sharing on and hide after 30 minutes; own spot label up to 40 characters; blank labels store null. (M7 gate in section 7; section 8 Locate)
 - Pending: scope of "initiate". (Nick to decide)
 
 ## 13. Open questions for Nick

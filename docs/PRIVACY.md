@@ -6,7 +6,7 @@ Orbit is a private circle, not an encrypted vault. This plain-language note expl
 
 ## What Orbit stores
 
-For each member: name, colour, phone number (optional), status note (optional), shared spot while it is fresh (optional), the hashed sign-in key, and — only while **Device checkup** sharing is on — a small device card: battery level, charging, free storage, connection type, app version, last seen time and notification permission. A web app cannot read all of these on every browser; missing fields are stored as empty, not guessed.
+For each member: name, colour, phone number (optional), status note (optional), shared spot (and its optional label) while it is fresh, the hashed sign-in key, and — only while **Device checkup** sharing is on — a small device card: battery level, charging, free storage, connection type, app version, last seen time and notification permission. A web app cannot read all of these on every browser; missing fields are stored as empty, not guessed.
 
 For each signed-in device (session): a public session id (not a credential), a short device label (for example `Windows · Edge`), the client kind (`web`, `mini` or `desktop`), the sign-in time and the last-seen time. The raw session token is never stored, only its SHA-256 hash. The member's Settings → **Signed-in devices** sheet shows this list to them alone.
 

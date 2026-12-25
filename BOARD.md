@@ -22,13 +22,6 @@ Columns: Backlog → Ready → Doing → Review → Done.
 
 ## Ready
 
-### T32 — Locate cards
-- milestone: M7
-- priority: P1
-- size: S
-- done-when: Locate lists consenting members' last known spots as small cards with the label, person and updated time, alongside the existing map pin; spots stay reciprocal, hide when sharing is off or the spot is stale, and never show a trail. Unit, API and browser checks cover the cards, order, labels and off state.
-- next: Build after T31.
-
 ### T20 — Native fallback decision
 - milestone: M6
 - priority: P0
@@ -188,6 +181,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### T32 — Locate cards
+- milestone: M7
+- priority: P1
+- size: S
+- done-when: Locate lists consenting members' last known spots as small cards with the label, person and updated time, alongside the existing map pin; spots stay reciprocal, hide when sharing is off or the spot is stale, and never show a trail. Unit, API and browser checks cover the cards, order, labels and off state.
+- note: Done in local build `294cf98fe6` (not deployed). Locate button and sheet lists fresh reciprocal spots as cards with label, person, updated time and Map link; own spot label save; off state; 235 feature, 17 M7 checks, proof and 16 e2e flows pass.
 
 ### T31 — Device checkup cards
 - milestone: M7

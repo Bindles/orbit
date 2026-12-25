@@ -55,7 +55,7 @@ function buildSprite(source) {
     .join('')
   const iconSprite = `<svg class="icons" aria-hidden="true">${symbols}</svg>`
   sprite.names = entries.length
-  const compact = `const ICON: Record<string, string> = {}\nfor (const n of '${entries.map((e) => e[1]).join(' ')}'.split(' ')) ICON[n] = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-' + n + '"></use></svg>'`
+  const compact = `const ICON: Record<string, string> = {}\nfor (const s of document.querySelectorAll<SVGElement>('.icons symbol')) { const n = s.id.slice(2); ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>' }`
   let next = source.replace(block[0], compact)
 
   // Static prompt decks ride in the cached HTML shell instead of app.js.
@@ -316,9 +316,9 @@ const PRIVACY = await readPrivacy()
 
 const CLIENT = {
   // D5 browser baseline: current and previous major Chrome, Edge and Safari,
-  // iOS 16.4+ for push. es2020 keeps optional chaining and nullish coalescing
-  // native, which fits the baseline and keeps app.js inside its 50 kB budget.
-  target: 'es2020',
+  // iOS 16.4+ for push. The baseline supports current syntax, and esnext lets
+  // esbuild skip older-syntax lowering so app.js stays under its 50 kB budget.
+  target: 'esnext',
   format: 'esm',
   bundle: true,
   minify: !watch,
