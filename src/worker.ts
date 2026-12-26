@@ -4,10 +4,9 @@
 
 import { pushSkip, sendPush, vapidPublicKey, type PushSub } from './push'
 import { THUMB_WIDTHS, makeThumbnails, storeThumbs, thumbCirclePrefix, thumbKey } from './thumbs'
-import { migrate } from './migrations'
-import { privacyPage } from './privacy'
+import { migrateWithData, type MigrationData } from './migrate-run'
 import { appCsp, secure as secureResponse } from './security'
-import { zipResponse, type ZipEntry } from './zip'
+import { zipResponse } from './zip'
 
 
 type Env = {
@@ -69,6 +68,9 @@ const json = (value: unknown, status = 200): Response =>
   })
 
 const fail = (error: string, status = 400): Response => json({ error }, status)
+const nf = (): Response => fail('not_found', 404)
+const rl = (): Response => fail('rate_limited', 429)
+const unauth = (): Response => fail('unauthorized', 401)
 
 /* ------------------------------------------------------------------ */
 /* small utilities                                                    */
@@ -170,10 +172,9 @@ const SESSION_ID_RE = /^[A-Za-z0-9_-]{22}$/
 // A renamed label is rejected, not fixed up, when it is empty, too long or
 // holds control characters or angle brackets.
 function validSessionLabel(raw: unknown): string | null {
-  if (typeof raw !== 'string' || /[\u0000-\u001f\u007f<>]/.test(raw)) return null
+  if (typeof raw !== 'string' || BAD_TEXT.test(raw)) return null
   const label = raw.trim()
-  if (!label || label.length > DEVICE_LABEL_MAX) return null
-  return label
+  return label && label.length <= DEVICE_LABEL_MAX ? label : null
 }
 
 type DeviceSessionRow = {
@@ -319,13 +320,29 @@ async function sweepExpired(env: Env): Promise<void> {
   }
 }
 
+let migrationData: Promise<MigrationData> | null = null
+function loadMigrationData(env: Env): Promise<MigrationData> {
+  if (!migrationData) {
+    migrationData = env.ASSETS.fetch(new Request('https://orbit.invalid/migrations.json'))
+      .then((res) => {
+        if (!res.ok) throw new Error('migrations asset missing')
+        return res.json() as Promise<MigrationData>
+      })
+      .catch((e) => {
+        migrationData = null
+        throw e
+      })
+  }
+  return migrationData
+}
+
 function boot(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!booted) {
     booted = (async () => {
       // Wait only for the schema check the request needs. Expired-session and
       // expired-seat sweeping runs after the response, so the first cold
       // request does not pay an extra serial D1 round trip.
-      await migrate(env.DB)
+      await migrateWithData(env.DB, await loadMigrationData(env))
       ctx.waitUntil(sweepExpired(env))
     })().catch((e) => {
       booted = null
@@ -821,14 +838,6 @@ const CIRCLE_BY_SESSION = `(SELECT m.circle_id FROM sessions s JOIN members m ON
 const MEMBER_BY_SESSION = `(SELECT m.id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL)`
 
 const ATMO_KEYS = ['midnight', 'dawn', 'grove', 'tide']
-async function isOwner(env: Env, circleId: string, memberId: string): Promise<boolean> {
-  const row = await env.DB.prepare(
-    'SELECT id FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 1',
-  )
-    .bind(circleId)
-    .first<{ id: string }>()
-  return row?.id === memberId
-}
 function adminState(raw: unknown) {
   try {
     const s = JSON.parse(String(raw || ''))
@@ -860,19 +869,13 @@ async function readBounded(req: Request, max: number): Promise<{ text?: string; 
   const declared = Number(req.headers.get('content-length') || 0)
   if (declared > max) return { tooLarge: true }
   if (!req.body) return { text: '' }
-  const reader = req.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > max) {
-        await reader.cancel().catch(() => undefined)
-        return { tooLarge: true }
-      }
-      chunks.push(value)
+    for await (const chunk of req.body) {
+      size += chunk.byteLength
+      if (size > max) return { tooLarge: true }
+      chunks.push(chunk)
     }
   } catch {
     return { text: '' }
@@ -883,15 +886,14 @@ async function readBounded(req: Request, max: number): Promise<{ text?: string; 
     bytes.set(chunk, at)
     at += chunk.byteLength
   }
-  return { text: new TextDecoder().decode(bytes) }
+  return { text: dec.decode(bytes) }
 }
 
 /** Read a small JSON body without letting an unauthenticated caller buffer an unbounded stream. */
 async function readJsonLimited(req: Request): Promise<any> {
   const body = await readBounded(req, 4096)
-  if (body.tooLarge || !body.text) return null
   try {
-    return JSON.parse(body.text)
+    return body.tooLarge || !body.text ? null : JSON.parse(body.text)
   } catch {
     return null
   }
@@ -917,27 +919,28 @@ function toSession(row: AuthRow): Session {
 // Record last seen at most once per hour per session, off the request path
 // where a batch already resolved auth. The guarded UPDATE writes nothing when
 // another request just touched the row.
+const touchStmt = (env: Env, hash: string, now = Date.now()) =>
+  env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)').bind(
+    now,
+    hash,
+    now - LAST_SEEN_STEP,
+  )
+const staleSession = (env: Env, sessionId: unknown, hash: string) => [
+  env.DB.prepare('DELETE FROM subs WHERE session_id = ?').bind(sessionId),
+  env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash),
+]
+
 function touchSession(env: Env, ctx: ExecutionContext, ref: TokenRef, lastSeen: number | null | undefined): void {
   const now = Date.now()
   if (lastSeen && now - Number(lastSeen) < LAST_SEEN_STEP) return
-  ctx.waitUntil(
-    env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)')
-      .bind(now, ref.hash, now - LAST_SEEN_STEP)
-      .run()
-      .catch(() => undefined),
-  )
+  ctx.waitUntil(touchStmt(env, ref.hash, now).run().catch(() => undefined))
 }
 
 function resolveAuth(env: Env, ctx: ExecutionContext, ref: TokenRef, part: D1Result | undefined): Session | null {
   const row = resultRows<AuthRow>(part)[0]
   if (!row) return null
   if (row.session_at < Date.now() - SESSION_TTL) {
-    ctx.waitUntil(
-      env.DB.batch([
-        env.DB.prepare('DELETE FROM subs WHERE session_id = ?').bind(row.session_id),
-        env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(ref.hash),
-      ]).catch(() => undefined),
-    )
+    ctx.waitUntil(env.DB.batch(staleSession(env, row.session_id, ref.hash)).catch(() => undefined))
     return null
   }
   touchSession(env, ctx, ref, row.session_last_seen)
@@ -952,12 +955,13 @@ function allowBySessionStmt(
   windowMs: number,
   now = Date.now(),
   guard?: { sql: string; value: unknown },
+  circle = false,
 ) {
   const resetAt = now + windowMs
   const cutoff = now - SESSION_TTL
   return env.DB.prepare(
     `INSERT INTO attempts (k, n, reset_at)
-     SELECT ? || m.id, 1, ?
+     SELECT ? || ${circle ? 'm.circle_id' : 'm.id'}, 1, ?
      FROM sessions s JOIN members m ON m.id = s.member_id
      WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL${guard ? ` AND ${guard.sql}` : ''}
      ${ATTEMPT_UPSERT}`,
@@ -965,26 +969,9 @@ function allowBySessionStmt(
 }
 
 // One counter for the whole circle, so six members cannot each spend a full
-// personal quota at the same time. Counter rows are tiny and expire with the
-// window; circle delete sweeps the row.
-function allowByCircleStmt(
-  env: Env,
-  hash: string,
-  prefix: string,
-  max: number,
-  windowMs: number,
-  now = Date.now(),
-) {
-  const resetAt = now + windowMs
-  const cutoff = now - SESSION_TTL
-  return env.DB.prepare(
-    `INSERT INTO attempts (k, n, reset_at)
-     SELECT ? || m.circle_id, 1, ?
-     FROM sessions s JOIN members m ON m.id = s.member_id
-     WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL
-     ${ATTEMPT_UPSERT}`,
-  ).bind(prefix, resetAt, hash, cutoff, now, now, resetAt, now, max)
-}
+// personal quota at the same time.
+const allowByCircleStmt = (env: Env, hash: string, prefix: string, max: number, windowMs: number, now = Date.now()) =>
+  allowBySessionStmt(env, hash, prefix, max, windowMs, now, undefined, true)
 
 function limitedOutcome(
   env: Env,
@@ -995,9 +982,9 @@ function limitedOutcome(
   max: number,
 ): { ok: true; session: Session } | { ok: false; response: Response } {
   const session = resolveAuth(env, ctx, ref, parts[0])
-  if (!session) return { ok: false, response: fail('unauthorized', 401) }
+  if (!session) return { ok: false, response: unauth() }
   const allowRow = resultRows<{ n: number }>(parts[allowAt])[0]
-  if (!allowRow || allowRow.n > max) return { ok: false, response: fail('rate_limited', 429) }
+  if (!allowRow || allowRow.n > max) return { ok: false, response: rl() }
   return { ok: true, session }
 }
 
@@ -1008,7 +995,7 @@ async function startLimited(
   limit: { prefix: string; max: number; windowMs: number },
 ): Promise<{ ok: true; session: Session; ref: TokenRef } | { ok: false; response: Response }> {
   const ref = await tokenRef(req)
-  if (!ref) return { ok: false, response: fail('unauthorized', 401) }
+  if (!ref) return { ok: false, response: unauth() }
   if (!sameOrigin(req, env)) return { ok: false, response: fail('origin_denied', 403) }
   const parts = await env.DB.batch([
     env.DB.prepare(AUTH_SQL).bind(ref.hash),
@@ -1018,25 +1005,11 @@ async function startLimited(
   return outcome.ok ? { ...outcome, ref } : outcome
 }
 
-async function auth(req: Request, env: Env): Promise<Session | null> {
+async function auth(req: Request, env: Env, ctx: ExecutionContext): Promise<Session | null> {
   const ref = await tokenRef(req)
   if (!ref) return null
   const row = await env.DB.prepare(AUTH_SQL).bind(ref.hash).first<AuthRow>()
-  if (!row) return null
-  if (row.session_at < Date.now() - SESSION_TTL) {
-    await env.DB.batch([
-      env.DB.prepare('DELETE FROM subs WHERE session_id = ?').bind(row.session_id),
-      env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(ref.hash),
-    ])
-    return null
-  }
-  const now = Date.now()
-  if (!row.session_last_seen || now - Number(row.session_last_seen) >= LAST_SEEN_STEP) {
-    await env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ? AND (last_seen_at IS NULL OR last_seen_at < ?)')
-      .bind(now, ref.hash, now - LAST_SEEN_STEP)
-      .run()
-  }
-  return toSession(row)
+  return row ? resolveAuth(env, ctx, ref, { results: [row] } as unknown as D1Result) : null
 }
 
 type WaveStateRow = {
@@ -1253,7 +1226,7 @@ async function checkMedia(
 ): Promise<Response | null> {
   if (!key || !exp || exp < Date.now()) return fail('expired', 403)
   const parts = key.split('/')
-  if (parts.length < 3 || parts[0] !== 'm') return fail('not_found', 404)
+  if (parts.length < 3 || parts[0] !== 'm') return nf()
   const expected = await mediaSignature(env, origin, parts[1], exp)
   if (expected !== sig) return fail('forbidden', 403)
   return null
@@ -1331,215 +1304,156 @@ function publicConfig(env: Env) {
 const BACKUP_FORMAT = 'orbit-backup'
 const BACKUP_MAX = 256 * 1024
 const ROLLBACK_MAX = 64 * 1024
-const ROLLBACK_KEEP = 8
 const ROLLBACK_ID = /^r_[a-z0-9_]{6,36}$/
 const dec = new TextDecoder()
 
-function backupMembers(raw: any) {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > CAPACITY) return null
-  const ids = new Set<string>()
-  const members: any[] = []
-  for (const m of raw) {
-    if (!m || typeof m.id !== 'string' || !m.id || m.id.length > 64 || ids.has(m.id)) return null
-    const name = cleanName(m.name)
-    const hue = Number(m.hue)
-    const created = Number(m.created_at)
-    if (!name || !Number.isInteger(hue) || hue < 0 || hue > 360 || !Number.isFinite(created) || created <= 0) return null
-    ids.add(m.id)
-    members.push({ id: m.id, name, hue, created_at: created })
-  }
-  return { ids, members }
+async function ownerGate(env: Env, circleId: string, memberId: string, key: string, max: number) {
+  const owner = await env.DB.prepare('SELECT id FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 1')
+    .bind(circleId)
+    .first<{ id: string }>()
+  if (owner?.id !== memberId) return fail('not_admin', 403)
+  return (await allow(env, `${key}:${memberId}`, max, 3600_000)) ? null : rl()
 }
 
-function backupContent(raw: any, ids?: Set<string>) {
-  if (!raw || !Array.isArray(raw.messages) || !Array.isArray(raw.moments)) return null
-  if (raw.messages.length > 1000 || raw.moments.length > 200) return null
-  const messages: any[] = []
-  const moments: any[] = []
-  for (const m of raw.messages) {
-    if (!m || typeof m.id !== 'string' || !m.id || !KINDS.has(String(m.kind))) return null
-    if (typeof m.member_id !== 'string' || !m.member_id || (ids && !ids.has(m.member_id))) return null
-    const seq = Number(m.seq)
-    const created = Number(m.created_at)
-    const edited = m.edited_at == null ? null : Number(m.edited_at)
-    if (!Number.isInteger(seq) || seq < 1 || !Number.isFinite(created) || created <= 0) return null
-    if (edited !== null && !Number.isFinite(edited)) return null
-    if (m.body != null && (typeof m.body !== 'string' || m.body.length > MAX_TEXT * 2)) return null
-    if (m.meta != null && typeof m.meta !== 'string') return null
-    messages.push({ ...m, seq, created_at: created, edited_at: edited, meta: m.meta || '{}', pinned: m.pinned ? 1 : 0 })
-  }
-  for (const m of raw.moments) {
-    const title = typeof m?.title === 'string' ? m.title.trim() : ''
-    const created = Number(m?.created_at)
-    const at = m?.at == null ? null : Number(m.at)
-    if (!m || typeof m.id !== 'string' || !m.id || !title || title.length > 120) return null
-    if (!Number.isFinite(created) || created <= 0 || (at !== null && !Number.isFinite(at))) return null
-    if (typeof m.created_by !== 'string' || !m.created_by || (ids && !ids.has(m.created_by))) return null
-    moments.push({
-      ...m,
-      title,
-      created_at: created,
-      at,
-      kind: m.kind === 'note' ? 'note' : 'moment',
-      done: m.done ? 1 : 0,
-    })
-  }
-  return { messages, moments }
+async function runStmts(env: Env, stmts: D1PreparedStatement[]) {
+  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40))
 }
 
-async function writeContent(env: Env, circleId: string, content: any, map?: Map<string, string>) {
+// One validator and planner for restored backups and rollback snapshots.
+function contentPlan(env: Env, circleId: string, raw: any, map?: Map<string, string>) {
+  if (!raw || !Array.isArray(raw.messages) || !Array.isArray(raw.moments) || raw.messages.length > 1000 || raw.moments.length > 200) return null
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circleId),
     env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circleId),
   ]
-  for (const m of content.messages) {
-    const member = map ? map.get(m.member_id) : m.member_id
-    if (!member) return false
+  for (const m of raw.messages) {
+    const member = map ? map.get(m?.member_id) : m?.member_id
+    const seq = Number(m?.seq)
+    const created = Number(m?.created_at)
+    if (!m || typeof m.id !== 'string' || !m.id || typeof member !== 'string' || !member || !KINDS.has(m.kind)) return null
+    if (!Number.isInteger(seq) || seq < 1 || !(created > 0)) return null
     stmts.push(
-      env.DB.prepare(
-        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at, edited_at, deleted, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(
-        map ? `m_${hex(rand(8))}` : m.id,
-        circleId,
-        m.seq,
-        member,
-        m.kind,
-        m.body ?? null,
-        map ? null : (m.media_key ?? null),
-        m.meta,
-        map ? null : (m.client_id ?? null),
-        m.created_at,
-        m.edited_at ?? null,
-        map ? 0 : m.deleted ? 1 : 0,
-        m.pinned ? 1 : 0,
+      env.DB.prepare('INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at, edited_at, deleted, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(
+        map ? `m_${hex(rand(8))}` : m.id, circleId, seq, member, String(m.kind), m.body ?? null,
+        map ? null : (m.media_key ?? null), m.meta || '{}', map ? null : (m.client_id ?? null),
+        created, m.edited_at == null ? null : Number(m.edited_at), map ? 0 : m.deleted ? 1 : 0, m.pinned ? 1 : 0,
       ),
     )
   }
-  for (const m of content.moments) {
-    const member = map ? map.get(m.created_by) : m.created_by
-    if (!member) return false
+  for (const m of raw.moments) {
+    const member = map ? map.get(m?.created_by) : m?.created_by
+    const title = typeof m?.title === 'string' ? m.title.trim() : ''
+    const created = Number(m?.created_at)
+    if (!m || typeof m.id !== 'string' || !m.id || !title || title.length > 120 || typeof member !== 'string' || !member || !(created > 0)) return null
     stmts.push(
-      env.DB.prepare(
-        'INSERT INTO moments (id, circle_id, title, at, kind, created_by, created_at, done) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      ).bind(map ? `t_${hex(rand(8))}` : m.id, circleId, m.title, m.at ?? null, m.kind, member, m.created_at, m.done ? 1 : 0),
+      env.DB.prepare('INSERT INTO moments (id, circle_id, title, at, kind, created_by, created_at, done) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(
+        map ? `t_${hex(rand(8))}` : m.id, circleId, title, m.at == null ? null : Number(m.at),
+        m.kind === 'note' ? 'note' : 'moment', member, created, m.done ? 1 : 0,
+      ),
     )
   }
-  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40))
-  return true
+  return { stmts, messages: raw.messages.length, moments: raw.moments.length }
 }
 
-async function makeBackup(env: Env, circle: CircleRow): Promise<string | null> {
+async function makeBackup(env: Env, circle: CircleRow) {
   const parts = await env.DB.batch([
-    env.DB.prepare(
-      'SELECT id, seq, member_id, kind, body, meta, created_at, edited_at, pinned FROM messages WHERE circle_id = ? AND deleted = 0 ORDER BY seq ASC LIMIT 1001',
-    ).bind(circle.id),
-    env.DB.prepare('SELECT id, title, at, kind, created_by, created_at, done FROM moments WHERE circle_id = ? ORDER BY created_at ASC LIMIT 201').bind(
-      circle.id,
-    ),
-    env.DB.prepare('SELECT id, name, hue, created_at FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 7').bind(
-      circle.id,
-    ),
+    env.DB.prepare('SELECT id, seq, member_id, kind, body, meta, created_at, edited_at, pinned FROM messages WHERE circle_id = ? AND deleted = 0 ORDER BY seq ASC LIMIT 1001').bind(circle.id),
+    env.DB.prepare('SELECT id, title, at, kind, created_by, created_at, done FROM moments WHERE circle_id = ? ORDER BY created_at ASC LIMIT 201').bind(circle.id),
+    env.DB.prepare('SELECT id, name, hue, created_at FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 7').bind(circle.id),
   ])
-  const messages = resultRows<any>(parts[0])
-  const moments = resultRows<any>(parts[1])
-  const members = resultRows<any>(parts[2])
+  const [messages, moments, members] = parts.map((p) => resultRows<any>(p))
   if (messages.length > 1000 || moments.length > 200 || members.length > CAPACITY) return null
-  const text = JSON.stringify({
-    format: BACKUP_FORMAT,
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    circle: { name: circle.name, atmo: adminState(circle.admin).atmo },
-    members,
-    messages,
-    moments,
-  })
+  const text = JSON.stringify({ format: BACKUP_FORMAT, version: 1, circle: { name: circle.name, atmo: adminState(circle.admin).atmo }, members, messages, moments })
   return enc.encode(text).byteLength > BACKUP_MAX ? null : text
 }
 
-function parseBackup(raw: any) {
-  if (!raw || raw.format !== BACKUP_FORMAT || raw.version !== 1) return null
+// Validate the file and build every restore statement before any write.
+function planRestore(env: Env, circle: CircleRow, ownerId: string, raw: any) {
+  const circleId = circle.id
+  if (!raw || raw.format !== BACKUP_FORMAT || raw.version !== 1 || !Array.isArray(raw.members) || raw.members.length < 1 || raw.members.length > CAPACITY) return null
   const name = cleanCircleName(raw.circle?.name)
-  const parsed = backupMembers(raw.members)
-  if (!name || !parsed) return null
-  const content = backupContent(raw, parsed.ids)
+  if (!name) return null
+  const map = new Map<string, string>()
+  const stmts: D1PreparedStatement[] = []
+  let own: any = null
+  for (const m of raw.members) {
+    const nm = cleanName(m?.name)
+    const hue = Number(m?.hue)
+    const created = Number(m?.created_at)
+    if (!m || typeof m.id !== 'string' || !m.id || m.id.length > 64 || map.has(m.id) || !nm || !Number.isInteger(hue) || hue < 0 || hue > 360 || !(created > 0)) return null
+    if (!own) {
+      own = { id: ownerId, name: nm, hue, created_at: created }
+      map.set(m.id, ownerId)
+      stmts.push(
+        env.DB.prepare('UPDATE members SET name = ?, hue = ?, created_at = ?, removed_at = NULL, removed_by = NULL WHERE id = ? AND circle_id = ?').bind(nm, hue, created, ownerId, circleId),
+      )
+    } else {
+      const id = `u_${hex(rand(9))}`
+      map.set(m.id, id)
+      stmts.push(
+        env.DB.prepare('INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq) VALUES (?, ?, ?, ?, ?, ?, 0)').bind(
+          id,
+          circleId,
+          nm,
+          hue,
+          hex(rand(32)),
+          Math.max(created, own.created_at + stmts.length),
+        ),
+      )
+    }
+  }
+  const content = contentPlan(env, circleId, raw, map)
   if (!content) return null
+  const atmo = ATMO_KEYS.includes(raw.circle?.atmo) ? raw.circle.atmo : 'midnight'
   return {
-    name,
-    atmo: ATMO_KEYS.includes(raw.circle?.atmo) ? raw.circle.atmo : 'midnight',
-    members: parsed.members,
-    ...content,
+    atmo,
+    members: map.size,
+    messages: content.messages,
+    moments: content.moments,
+    stmts: [
+      env.DB.prepare('UPDATE circles SET name = ?, admin = ? WHERE id = ?').bind(name, JSON.stringify({ atmo, log: adminState(circle.admin).log }), circleId),
+      ...stmts,
+      ...content.stmts,
+    ],
   }
 }
 
-async function applyBackup(env: Env, circle: CircleRow, ownerId: string, backup: any) {
-  const own = backup.members[0]
-  const map = new Map<string, string>([[own.id, ownerId]])
-  const stmts: D1PreparedStatement[] = [
-    env.DB.prepare('UPDATE circles SET name = ?, admin = ? WHERE id = ?').bind(
-      backup.name,
-      JSON.stringify({ atmo: backup.atmo, log: adminState(circle.admin).log }),
-      circle.id,
-    ),
-    env.DB.prepare(
-      'UPDATE members SET name = ?, hue = ?, created_at = ?, removed_at = NULL, removed_by = NULL WHERE id = ? AND circle_id = ?',
-    ).bind(own.name, own.hue, own.created_at, ownerId, circle.id),
-  ]
-  let order = 0
-  for (const m of backup.members.slice(1)) {
-    const id = `u_${hex(rand(9))}`
-    map.set(m.id, id)
-    stmts.push(
-      env.DB.prepare(
-        'INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq) VALUES (?, ?, ?, ?, ?, ?, 0)',
-      ).bind(id, circle.id, m.name, m.hue, await sha256hex(b64u(rand(32))), Math.max(m.created_at, own.created_at + ++order)),
-    )
-  }
-  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40))
-  await writeContent(env, circle.id, { messages: backup.messages, moments: backup.moments }, map)
-  return { messages: backup.messages.length, members: backup.members.length, moments: backup.moments.length, atmo: backup.atmo }
-}
-
-async function saveRollback(env: Env, circleId: string, kind: string, label: string, by: string, data: unknown) {
+async function saveCopy(env: Env, circleId: string, kind: string, label: string, by: string, data: unknown) {
   const at = Date.now()
   const id = `r_${at.toString(36)}_${hex(rand(3))}`
-  const meta = { id, kind, label, by, at: String(at) }
   const body = JSON.stringify(data)
   if (enc.encode(body).byteLength > ROLLBACK_MAX) return null
+  const copy = { id, kind, label, by, at }
   await env.FILES.put(`b/${circleId}/${id}.json`, body, {
     httpMetadata: { contentType: 'application/json' },
-    customMetadata: meta,
+    customMetadata: { m: JSON.stringify(copy) },
   })
-  const listed = await env.FILES.list({ prefix: `b/${circleId}/`, include: ['customMetadata'] })
-  const keys = (listed.objects || []).map((o) => o.key).sort()
-  for (const key of keys.slice(0, Math.max(0, keys.length - ROLLBACK_KEEP))) await env.FILES.delete(key)
-  return { id, kind, label, by, at }
+  const keys = ((await env.FILES.list({ prefix: `b/${circleId}/` })).objects || []).map((o) => o.key).sort()
+  for (const key of keys.slice(0, -8)) await env.FILES.delete(key)
+  return copy
 }
 
-async function saveContentCopy(env: Env, circleId: string, label: string, by: string) {
+async function saveContent(env: Env, circleId: string, label: string, by: string) {
   const parts = await env.DB.batch([
     env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? ORDER BY seq ASC LIMIT 1001').bind(circleId),
     env.DB.prepare('SELECT * FROM moments WHERE circle_id = ? ORDER BY created_at ASC LIMIT 201').bind(circleId),
   ])
-  const messages = resultRows<any>(parts[0])
-  const moments = resultRows<any>(parts[1])
+  const [messages, moments] = parts.map((p) => resultRows<any>(p))
   if (messages.length > 1000 || moments.length > 200) return null
-  return saveRollback(env, circleId, 'content', label, by, { messages, moments })
+  return saveCopy(env, circleId, 'content', label, by, { messages, moments })
 }
 
-async function listRollbacks(env: Env, circleId: string) {
+function copyMeta(o: any) {
+  try {
+    return JSON.parse(o?.customMetadata?.m || '{}')
+  } catch {
+    return {}
+  }
+}
+
+async function listCopies(env: Env, circleId: string) {
   const listed = await env.FILES.list({ prefix: `b/${circleId}/`, include: ['customMetadata'] })
-  return (listed.objects || [])
-    .map((o) => {
-      const m = o.customMetadata || {}
-      return { id: m.id || '', kind: m.kind || '', label: m.label || '', by: m.by || '', at: Number(m.at || 0) }
-    })
-    .filter((c) => ROLLBACK_ID.test(c.id))
-    .sort((a, b) => b.at - a.at)
-}
-
-async function restoreContent(env: Env, circleId: string, data: any) {
-  const content = backupContent(data)
-  return content ? writeContent(env, circleId, content) : false
+  return (listed.objects || []).map(copyMeta).filter((c) => ROLLBACK_ID.test(c.id)).sort((a, b) => b.at - a.at)
 }
 
 async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
@@ -1568,9 +1482,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     try {
       object = await env.FILES.get(key, range ? { range: req.headers } : undefined)
     } catch {
-      return fail('not_found', 404)
+      return nf()
     }
-    if (!object) return fail('not_found', 404)
+    if (!object) return nf()
 
     const headers = new Headers()
     headers.set('content-type', object.httpMetadata?.contentType || 'application/octet-stream')
@@ -1606,7 +1520,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (cached) return thumbResponse(cached, 'cached', width)
 
     const full = await env.FILES.get(key)
-    if (!full) return fail('not_found', 404)
+    if (!full) return nf()
     const bytes = new Uint8Array(await full.arrayBuffer())
     const thumbs = makeThumbnails(bytes)
     if (thumbs) {
@@ -1639,7 +1553,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (method === 'POST' && path === '/api/circle') {
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
-    if (!(await allow(env, `new:${ip}`, 8, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `new:${ip}`, 8, 3600_000))) return rl()
 
     const body = (await req.json().catch(() => null)) as any
     const name = cleanName(body?.name)
@@ -1690,7 +1604,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (method === 'POST' && path === '/api/join') {
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
-    if (!(await allow(env, `join:${ip}`, 12, 600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `join:${ip}`, 12, 600_000))) return rl()
 
     const body = (await req.json().catch(() => null)) as any
     const name = cleanName(body?.name)
@@ -1861,7 +1775,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (method === 'POST' && path === '/api/signin') {
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
-    if (!(await allow(env, `signin:${ip}`, 20, 600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `signin:${ip}`, 20, 600_000))) return rl()
 
     const body = (await req.json().catch(() => null)) as any
     const key = normaliseSignInKey(body?.key)
@@ -1901,7 +1815,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (method === 'POST' && path === '/api/rejoin') {
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const ip = await sha256hex(`ip:${clientIp(req)}:${origin}`)
-    if (!(await allow(env, `rejoin:${ip}`, 20, 600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `rejoin:${ip}`, 20, 600_000))) return rl()
     const body = (await req.json().catch(() => null)) as any
     const raw = typeof body?.token === 'string' ? body.token.trim() : ''
     if (raw.length < 20 || raw.length > 128) return fail('invalid_rejoin', 404)
@@ -1990,7 +1904,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/me' && method === 'GET') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     const parts = await env.DB.batch([
       env.DB.prepare(AUTH_SQL).bind(ref.hash),
       env.DB.prepare(
@@ -2001,7 +1915,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ).bind(ref.hash, Date.now() - RESERVE_TTL),
     ])
     const session = resolveAuth(env, ctx, ref, parts[0])
-    if (!session) return fail('unauthorized', 401)
+    if (!session) return unauth()
     const { member, circle } = session
     return json({
       me: selfOut(member),
@@ -2018,7 +1932,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const limit = Number.isFinite(asked) ? Math.min(120, Math.max(10, Math.trunc(asked))) : 60
     const now = Date.now()
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     const generation = bootGeneration
     const cacheable = limit === BOOT_CACHEABLE_LIMIT
     if (cacheable) {
@@ -2068,7 +1982,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ).bind(ref.hash, now - RESERVE_TTL),
     ])
     const session = resolveAuth(env, ctx, ref, core[0])
-    if (!session) return fail('unauthorized', 401)
+    if (!session) return unauth()
     const { member, circle } = session
     const rows = resultRows<MessageRow>(core[2]).slice().reverse().filter(isOpenMsg)
     const pinnedRow = resultRows<MessageRow>(core[3])[0]
@@ -2133,7 +2047,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const before = Number(url.searchParams.get('before') || 0)
     const after = Number(url.searchParams.get('after') || 0)
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     const page =
       after > 0
         ? env.DB.prepare(
@@ -2154,7 +2068,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ).bind(ref.hash),
     ])
     const session = resolveAuth(env, ctx, ref, parts[0])
-    if (!session) return fail('unauthorized', 401)
+    if (!session) return unauth()
     const { member } = session
     let rows = resultRows<MessageRow>(parts[1]).filter(isOpenMsg)
     if (after <= 0) rows = rows.slice().reverse()
@@ -2168,7 +2082,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/moments' && method === 'GET') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     const parts = await env.DB.batch([
       env.DB.prepare(AUTH_SQL).bind(ref.hash),
       env.DB.prepare(
@@ -2176,7 +2090,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ).bind(ref.hash),
     ])
     const session = resolveAuth(env, ctx, ref, parts[0])
-    if (!session) return fail('unauthorized', 401)
+    if (!session) return unauth()
     return json({
       moments: resultRows<any>(parts[1]).map((m) => ({
         id: m.id,
@@ -2191,7 +2105,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/messages' && method === 'POST') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const kind = String(body?.kind || 'text')
@@ -2223,7 +2137,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const outcome = limitedOutcome(env, ctx, ref, parts, 1, 120)
       if (!outcome.ok) return outcome.response
       const roomRow = resultRows<{ n: number }>(parts[2])[0]
-      if (!roomRow || roomRow.n > 300) return fail('rate_limited', 429)
+      if (!roomRow || roomRow.n > 300) return rl()
       return fail(invalid)
     }
     const id = `m_${hex(rand(9))}`
@@ -2265,7 +2179,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const outcome = limitedOutcome(env, ctx, ref, parts, 2, 120)
     if (!outcome.ok) return outcome.response
     const roomRow = resultRows<{ n: number }>(parts[3])[0]
-    if (!roomRow || roomRow.n > 300) return fail('rate_limited', 429)
+    if (!roomRow || roomRow.n > 300) return rl()
     const { member, circle } = outcome.session
     let row: MessageRow | null = resultRows<MessageRow>(parts[1])[0] || null
     if (!row) {
@@ -2308,7 +2222,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/state' && method === 'POST') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const state = body?.state === null ? null : String(body?.state || '')
@@ -2340,7 +2254,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/read' && method === 'POST') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const seq = Number(body?.seq || 0)
@@ -2369,7 +2283,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/place' && (method === 'POST' || method === 'DELETE')) {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     let lat = 0
     let lng = 0
@@ -2417,7 +2331,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/me/phone' && method === 'PATCH') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const phone = cleanPhone(body?.phone)
@@ -2448,7 +2362,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/me/note' && method === 'PATCH') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const note = cleanNote(body?.note)
@@ -2479,7 +2393,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/me' && method === 'PATCH') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = (await req.json().catch(() => null)) as any
     const name = cleanName(body?.name)
@@ -2511,7 +2425,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   if (reactMatch && method === 'POST') {
     const id = reactMatch[1]
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const body = await readJsonLimited(req)
     const emoji = String(body?.emoji || '')
@@ -2543,11 +2457,11 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         ])
       : await env.DB.batch([env.DB.prepare(AUTH_SQL).bind(ref.hash), rowStmt, allowStmt])
     const session = resolveAuth(env, ctx, ref, parts[0])
-    if (!session) return fail('unauthorized', 401)
+    if (!session) return unauth()
     const row = resultRows<{ id: string; seq: number }>(parts[1])[0]
-    if (!row) return fail('not_found', 404)
+    if (!row) return nf()
     const allowRow = resultRows<{ n: number }>(parts[validEmoji ? 3 : 2])[0]
-    if (!allowRow || allowRow.n > 120) return fail('rate_limited', 429)
+    if (!allowRow || allowRow.n > 120) return rl()
     if (!validEmoji) return fail('invalid_emoji')
     const updated = resultRows<{ meta: string }>(parts[2])[0]
     if (!updated)       throw new Error('reaction update failed')
@@ -2573,7 +2487,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         if (waveActive(session.circle, now)) {
           await new Promise((resolve) => setTimeout(resolve, 40))
           const fresh = await loadWaveState(env, ref.hash)
-          if (!fresh) return fail('unauthorized', 401)
+          if (!fresh) return unauth()
           applyWaveState(session.circle, fresh)
           continue
         }
@@ -2599,7 +2513,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           return json(ticket)
         }
         const fresh = await loadWaveState(env, ref.hash)
-        if (!fresh) return fail('unauthorized', 401)
+        if (!fresh) return unauth()
         applyWaveState(session.circle, fresh)
       }
     } catch {
@@ -2640,7 +2554,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/leave' && method === 'POST') {
     const ref = await tokenRef(req)
-    if (!ref) return fail('unauthorized', 401)
+    if (!ref) return unauth()
     if (!sameOrigin(req, env)) return fail('origin_denied', 403)
     const now = Date.now()
     const authStmt = env.DB.prepare(AUTH_SQL).bind(ref.hash)
@@ -2806,7 +2720,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .bind(circle.id, member.id, `%${member.id}%`)
       .all<{ id: string; seq: number; meta: string }>()
     const staleReactions = stripReactionsFromRows(reactionRows.results || [], member.id)
-    const saved = await saveContentCopy(env, circle.id, 'Before delete my data', member.name)
+    const saved = await saveContent(env, circle.id, 'Before delete my data', member.name)
     if (!saved) return fail('backup_too_large', 413)
     // Media goes first: a failed R2 delete leaves the rows in place so the
     // person can retry the action.
@@ -2836,8 +2750,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   /* ---- everything below needs a session ---- */
-  const session = await auth(req, env)
-  if (!session) return fail('unauthorized', 401)
+  const session = await auth(req, env, ctx)
+  if (!session) return unauth()
   const { member, circle } = session
 
   const mutate = method !== 'GET' && method !== 'HEAD'
@@ -2857,7 +2771,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   if (path === '/api/sessions/signout-others') {
     if (method !== 'POST') return fail('method_not_allowed', 405)
-    if (!(await allow(env, `session-end-others:${member.id}`, 10, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `session-end-others:${member.id}`, 10, 3600_000))) return rl()
     const tokenHash = await sha256hex(requestToken(req))
     const anchor = await sha256hex(b64u(rand(32)))
     // Subs of the ended sessions go first: once the session rows are gone
@@ -2881,17 +2795,17 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const limitKey = method === 'PATCH' ? 'session-rename' : 'session-end'
     // The limit is spent before validation or any write, so a denied call
     // changes no session, subscription or sign-in key.
-    if (!(await allow(env, `${limitKey}:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `${limitKey}:${member.id}`, 30, 3600_000))) return rl()
     const body = method === 'PATCH' ? ((await req.json().catch(() => null)) as any) : null
     const label = method === 'PATCH' ? validSessionLabel(body?.label) : null
     if (method === 'PATCH' && label === null) return fail('invalid_label')
-    if (!SESSION_ID_RE.test(sessionPathId)) return fail('not_found', 404)
+    if (!SESSION_ID_RE.test(sessionPathId)) return nf()
     const target = await env.DB.prepare(
       'SELECT id, token_hash, label, client, created_at, last_seen_at FROM sessions WHERE id = ? AND member_id = ?',
     )
       .bind(sessionPathId, member.id)
       .first<DeviceSessionRow & { token_hash: string }>()
-    if (!target) return fail('not_found', 404)
+    if (!target) return nf()
     if (method === 'PATCH') {
       await env.DB.prepare('UPDATE sessions SET label = ? WHERE id = ? AND member_id = ?')
         .bind(label, sessionPathId, member.id)
@@ -2916,27 +2830,22 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   // Export everything this member can see as a plain zip: JSON plus the
   // original media files, not only signed links that expire.
   if (path === '/api/export' && method === 'GET') {
-    if (!(await allow(env, `export:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `export:${member.id}`, 6, 3600_000))) return rl()
     const now = Date.now()
-    const parts = await env.DB.batch([
+    const [mp, op, mem, sp] = await env.DB.batch([
       env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? AND deleted = 0 ORDER BY seq ASC').bind(circle.id),
       env.DB.prepare('SELECT * FROM moments WHERE circle_id = ? ORDER BY created_at ASC').bind(circle.id),
-      env.DB.prepare('SELECT id, name, hue, created_at, removed_at FROM members WHERE circle_id = ? ORDER BY created_at ASC').bind(
-        circle.id,
-      ),
+      env.DB.prepare('SELECT id, name, hue, created_at, removed_at FROM members WHERE circle_id = ? ORDER BY created_at ASC').bind(circle.id),
       env.DB.prepare('SELECT id, label, client, created_at, last_seen_at FROM sessions WHERE member_id = ?').bind(member.id),
     ])
-    const rows = resultRows<MessageRow>(parts[0]).filter(isOpenMsg)
-    const momentRows = resultRows<any>(parts[1])
-    const memberRows = resultRows<{ id: string; name: string; hue: number; created_at: number; removed_at: number | null }>(
-      parts[2],
-    )
-    const sessionRows = resultRows<DeviceSessionRow>(parts[3])
+    const rows = resultRows<MessageRow>(mp).filter(isOpenMsg)
+    const momentRows = resultRows<any>(op)
+    const memberRows = resultRows<any>(mem)
+    const sessionRows = resultRows<DeviceSessionRow>(sp)
       .map((row) => sessionOut(row, session.sessionId))
       .sort(bySessionOrder)
     // head() gives each media object's content type without downloading it, so
-    // the file gets a real extension and the zip can stream the bytes in one
-    // pass when it reaches that entry.
+    // the file gets a real extension and the zip streams the bytes in one pass.
     const mediaFiles = new Map<string, { file: string; type: string; key: string }>()
     await Promise.all(
       rows
@@ -2947,9 +2856,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
             const object = await env.FILES.head(key)
             if (!object) return
             const type = (object.httpMetadata?.contentType || 'application/octet-stream').toLowerCase()
-            const ext = MEDIA_EXT[type] || 'bin'
             mediaFiles.set(row.id, {
-              file: `media/${String(row.seq).padStart(5, '0')}-${row.id}.${ext}`,
+              file: `media/${String(row.seq).padStart(5, '0')}-${row.id}.${MEDIA_EXT[type] || 'bin'}`,
               type,
               key,
             })
@@ -2958,27 +2866,6 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           }
         }),
     )
-    const exportedMessages = rows.map((row) => {
-      let meta: Record<string, unknown> = {}
-      try {
-        meta = row.meta ? JSON.parse(row.meta) : {}
-      } catch {
-        meta = {}
-      }
-      const media = mediaFiles.get(row.id)
-      return {
-        id: row.id,
-        seq: row.seq,
-        memberId: row.member_id,
-        kind: row.kind,
-        body: row.body,
-        meta,
-        createdAt: row.created_at,
-        editedAt: row.edited_at,
-        pinned: !!row.pinned,
-        media: media ? { file: media.file, contentType: media.type } : null,
-      }
-    })
     const archive = {
       exportedAt: new Date(now).toISOString(),
       version: __APP_VERSION__,
@@ -2994,13 +2881,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         hasKey: !!member.recovery_hash,
       },
       circle: { id: circle.id, name: circle.name, code: circle.code, createdAt: circle.created_at },
-      members: memberRows.map((m) => ({
-        id: m.id,
-        name: m.name,
-        hue: m.hue,
-        joinedAt: m.created_at,
-        removedAt: m.removed_at ?? null,
-      })),
+      members: memberRows.map((m) => ({ id: m.id, name: m.name, hue: m.hue, joinedAt: m.created_at, removedAt: m.removed_at ?? null })),
       moments: momentRows.map((m) => ({
         id: m.id,
         title: m.title,
@@ -3011,18 +2892,31 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         done: !!m.done,
       })),
       sessions: sessionRows,
-      messages: exportedMessages,
+      messages: rows.map((row) => {
+        let meta: Record<string, unknown> = {}
+        try {
+          meta = row.meta ? JSON.parse(row.meta) : {}
+        } catch {
+          meta = {}
+        }
+        const media = mediaFiles.get(row.id)
+        return {
+          id: row.id,
+          seq: row.seq,
+          memberId: row.member_id,
+          kind: row.kind,
+          body: row.body,
+          meta,
+          createdAt: row.created_at,
+          editedAt: row.edited_at,
+          pinned: !!row.pinned,
+          media: media ? { file: media.file, contentType: media.type } : null,
+        }
+      }),
     }
-    const readme = [
-      'Orbit export',
-      '',
-      'export.json: profile, circle, members, moments, messages.',
-      'media/: photos and voice notes.',
-      'Keep this zip private.',
-    ].join('\n')
-    const today = new Date(now).toISOString().slice(0, 10)
+    const readme = 'Orbit export\n\nexport.json: profile, circle, members, moments, messages.\nmedia/: photos and voice notes.\nKeep this zip private.'
     const safe = circle.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'circle'
-    const entries: ZipEntry[] = [
+    return zipResponse(`orbit-${safe}-${new Date(now).toISOString().slice(0, 10)}.zip`, [
       { name: 'README.txt', open: async () => enc.encode(readme) },
       { name: 'export.json', open: async () => enc.encode(JSON.stringify(archive, null, 2)) },
       ...[...mediaFiles.values()].map((media) => ({
@@ -3038,104 +2932,90 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           }
         },
       })),
-    ]
-    return zipResponse(`orbit-${safe}-${today}.zip`, entries)
+    ])
   }
 
   // Owner-only circle backup, restore into an empty circle, and saved copies.
   if (path === '/api/backup' && method === 'GET') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `backup:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    const gate = await ownerGate(env, circle.id, member.id, 'backup', 6)
+    if (gate) return gate
     const text = await makeBackup(env, circle)
     if (text === null) return fail('backup_too_large', 413)
-    return new Response(text, {
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        'content-disposition': 'attachment; filename="orbit-backup.json"',
-        'cache-control': 'no-store',
-      },
-    })
+    return new Response(text, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
   }
 
   if (path === '/api/restore' && method === 'POST') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `restore:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const gate = await ownerGate(env, circle.id, member.id, 'restore', 12)
+    if (gate) return gate
     const body = await readBounded(req, BACKUP_MAX)
     if (body.tooLarge) return fail('backup_too_large', 413)
-    let raw: any = null
+    let plan: any = null
     try {
-      raw = JSON.parse(body.text || '')
+      plan = planRestore(env, circle, member.id, JSON.parse(body.text || ''))
     } catch {
-      return fail('invalid_backup')
+      /* invalid backup */
     }
-    const backup = parseBackup(raw)
-    if (!backup) return fail('invalid_backup')
+    if (!plan) return fail('invalid_backup')
     const state = await env.DB.prepare(
-      `SELECT (SELECT COUNT(*) FROM members WHERE circle_id = ?) AS members,
-              (SELECT COUNT(*) FROM members WHERE circle_id = ? AND removed_at IS NULL) AS active,
-              (SELECT COUNT(*) FROM messages WHERE circle_id = ? AND kind != 'system') AS user_messages,
-              (SELECT COUNT(*) FROM messages WHERE circle_id = ? AND media_key IS NOT NULL) AS media,
-              (SELECT COUNT(*) FROM moments WHERE circle_id = ?) AS moments`,
+      `SELECT (SELECT COUNT(*) FROM members WHERE circle_id = ?) +
+              (SELECT COUNT(*) FROM members WHERE circle_id = ? AND removed_at IS NULL) +
+              (SELECT COUNT(*) FROM messages WHERE circle_id = ? AND (kind != 'system' OR media_key IS NOT NULL)) +
+              (SELECT COUNT(*) FROM moments WHERE circle_id = ?) AS n`,
     )
-      .bind(circle.id, circle.id, circle.id, circle.id, circle.id)
-      .first<any>()
-    if (
-      Number(state?.members || 0) !== 1 ||
-      Number(state?.active || 0) !== 1 ||
-      Number(state?.user_messages || 0) !== 0 ||
-      Number(state?.media || 0) !== 0 ||
-      Number(state?.moments || 0) !== 0
-    )
-      return fail('circle_not_empty', 409)
-    const restored = await applyBackup(env, circle, member.id, backup)
-    publish(env, ctx, circle.id, 'circle', { atmo: restored.atmo })
+      .bind(circle.id, circle.id, circle.id, circle.id)
+      .first<{ n: number }>()
+    if (Number(state?.n) !== 2) return fail('circle_not_empty', 409)
+    await runStmts(env, plan.stmts)
+    publish(env, ctx, circle.id, 'circle', { atmo: plan.atmo })
     publish(env, ctx, circle.id, 'moments', { action: 'refresh' })
-    return json({ ok: true, restored })
+    return json({ ok: true, restored: { messages: plan.messages, moments: plan.moments, members: plan.members, atmo: plan.atmo } })
   }
 
   if (path === '/api/rollback' && method === 'GET') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `rollback-list:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
-    return json({ copies: await listRollbacks(env, circle.id) })
+    const gate = await ownerGate(env, circle.id, member.id, 'rollback-list', 60)
+    if (gate) return gate
+    return json({ copies: await listCopies(env, circle.id) })
   }
 
   const rollbackMatch = path.match(/^\/api\/rollback\/([A-Za-z0-9_]+)\/restore$/)
   if (rollbackMatch && method === 'POST') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `rollback:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const gate = await ownerGate(env, circle.id, member.id, 'rollback', 12)
+    if (gate) return gate
     const id = rollbackMatch[1]
-    if (!ROLLBACK_ID.test(id)) return fail('not_found', 404)
+    if (!ROLLBACK_ID.test(id)) return nf()
     const object = await env.FILES.get(`b/${circle.id}/${id}.json`)
-    if (!object) return fail('not_found', 404)
-    const kind = object.customMetadata?.kind
-    if (kind !== 'settings' && kind !== 'content') return fail('not_found', 404)
+    if (!object) return nf()
+    const kind = copyMeta(object).kind
+    if (kind !== 'settings' && kind !== 'content') return nf()
     let data: any = null
     try {
       data = JSON.parse(dec.decode(await object.arrayBuffer()))
     } catch {
-      return fail('not_found', 404)
+      return nf()
     }
-    const saved =
-      kind === 'settings'
-        ? await saveRollback(env, circle.id, 'settings', 'Before restore', member.name, { admin: adminState(circle.admin) })
-        : await saveContentCopy(env, circle.id, 'Before restore', member.name)
+    let state: any = null
+    let plan: any = null
+    if (kind === 'settings') state = adminState(JSON.stringify(data?.admin))
+    else if (!(plan = contentPlan(env, circle.id, data))) return nf()
+    const saved = state
+      ? await saveCopy(env, circle.id, 'settings', 'Before restore', member.name, { admin: adminState(circle.admin) })
+      : await saveContent(env, circle.id, 'Before restore', member.name)
     if (!saved) return fail('backup_too_large', 413)
-    if (kind === 'settings') {
-      const state = adminState(JSON.stringify(data?.admin))
-      await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?')
-        .bind(JSON.stringify({ atmo: state.atmo, log: state.log.slice(0, 8) }), circle.id)
-        .run()
-      publish(env, ctx, circle.id, 'circle', { atmo: state.atmo })
-      return json({ ok: true, restored: 'settings', atmo: state.atmo, saved })
+    if (!state) {
+      await runStmts(env, plan.stmts)
+      publish(env, ctx, circle.id, 'moments', { action: 'refresh' })
+      return json({ ok: true, restored: 'content', saved })
     }
-    if (!(await restoreContent(env, circle.id, data))) return fail('not_found', 404)
-    publish(env, ctx, circle.id, 'moments', { action: 'refresh' })
-    return json({ ok: true, restored: 'content', saved })
+    await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?')
+      .bind(JSON.stringify({ atmo: state.atmo, log: state.log.slice(0, 8) }), circle.id)
+      .run()
+    publish(env, ctx, circle.id, 'circle', { atmo: state.atmo })
+    return json({ ok: true, restored: 'settings', atmo: state.atmo, saved })
   }
 
   // The last active member can erase the circle in one step after a confirm.
   if (path === '/api/circle' && method === 'DELETE') {
-    if (!(await allow(env, `deletecircle:${member.id}`, 3, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `deletecircle:${member.id}`, 3, 3600_000))) return rl()
     const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE circle_id = ? AND removed_at IS NULL')
       .bind(circle.id)
       .first<{ n: number }>()
@@ -3166,9 +3046,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   // bearer token (full app) or this copied cookie (home-screen surface).
   if (path === '/api/session/cookie') {
     if (method === 'POST') {
-      if (!(await allow(env, `cookie:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `cookie:${member.id}`, 120, 3600_000))) return rl()
       const token = requestToken(req)
-      if (!token) return fail('unauthorized', 401)
+      if (!token) return unauth()
       // The cookie is renewed for a year; slide the session to match so the
       // mini never holds a fresh cookie for an expired row.
       await env.DB.prepare('UPDATE sessions SET created_at = ? WHERE token_hash = ?')
@@ -3177,7 +3057,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       return withCookie(json({ ok: true }), sessionCookie(req, env, token, 31536000))
     }
     if (method === 'DELETE') {
-      if (!(await allow(env, `signout:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `signout:${member.id}`, 30, 3600_000))) return rl()
       // Signing out now revokes the token on the server, not only in this tab.
       const tokenHash = await sha256hex(requestToken(req))
       await env.DB.batch([
@@ -3203,7 +3083,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     // A tab that still thinks this member has no key must not rotate one made
     // on another device. Replacement is a separate, explicit request.
     if (member.recovery_hash && body?.replace !== true) return fail('key_exists', 409)
-    if (!(await allow(env, `key:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `key:${member.id}`, 6, 3600_000))) return rl()
     const signInKey = newSignInKey()
     const tokenHash = await sha256hex(requestToken(req))
     await env.DB.batch([
@@ -3242,7 +3122,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       }
       return json({ cards })
     }
-    if (!(await allow(env, `checkup:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `checkup:${member.id}`, 30, 3600_000))) return rl()
     if (method === 'DELETE') {
       await env.DB.prepare('UPDATE members SET device = NULL WHERE id = ?').bind(member.id).run()
       return json({ ok: true })
@@ -3274,12 +3154,12 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (first?.id !== member.id) return fail('not_admin', 403)
     let state = adminState(circle.admin)
     if (method === 'POST') {
-      if (!(await allow(env, `admin:${member.id}`, 30, 3600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `admin:${member.id}`, 30, 3600_000))) return rl()
       const body = (await req.json().catch(() => null)) as any
       const atmo = String(body?.atmo || '')
       if (!ATMO_KEYS.includes(atmo)) return fail('invalid_atmo')
       if (atmo !== state.atmo) {
-        const saved = await saveRollback(env, circle.id, 'settings', `Colour: ${state.atmo} to ${atmo}`, member.name, { admin: state })
+        const saved = await saveCopy(env, circle.id, 'settings', `Colour: ${state.atmo} to ${atmo}`, member.name, { admin: state })
         if (!saved) return fail('backup_too_large', 413)
         state = { atmo, log: [[atmo, member.name, Date.now()], ...state.log].slice(0, 8) }
         await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?').bind(JSON.stringify(state), circle.id).run()
@@ -3290,8 +3170,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/invite' && method === 'POST') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `invite:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    const gate = await ownerGate(env, circle.id, member.id, 'invite', 6)
+    if (gate) return gate
     let code = newCode()
     for (let i = 0; i < 4; i++) {
       const clash = await env.DB.prepare('SELECT id FROM circles WHERE code = ?').bind(code).first()
@@ -3305,8 +3185,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   // Invite links: one-time or reusable for 24 hours. Tokens are stored hashed
   // and only work while the circle has a free seat.
   if (path === '/api/invites' && method === 'POST') {
-    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
-    if (!(await allow(env, `invitelink:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const gate = await ownerGate(env, circle.id, member.id, 'invitelink', 12)
+    if (gate) return gate
     const body = (await req.json().catch(() => null)) as any
     const oneTime = body?.mode !== 'day'
     const now = Date.now()
@@ -3336,7 +3216,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     let allowRow: { n: number } | null = null
     if (action === 'remove') {
       const ref = await tokenRef(req)
-      if (!ref) return fail('unauthorized', 401)
+      if (!ref) return unauth()
       // Target lookup and the rate attempt share one D1 batch. The attempt is
       // guarded by the target existing in the actor's circle so a missing
       // target does not spend quota; a removed target still reports 404 after
@@ -3349,20 +3229,20 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         }),
       ])
       target = resultRows<MemberRow>(pre[0])[0] || null
-      if (!target) return fail('not_found', 404)
+      if (!target) return nf()
       allowRow = resultRows<{ n: number }>(pre[1])[0] || null
     } else {
       target =
         (await env.DB.prepare('SELECT * FROM members WHERE id = ? AND circle_id = ?')
           .bind(targetId, circle.id)
           .first<MemberRow>()) || null
-      if (!target) return fail('not_found', 404)
+      if (!target) return nf()
     }
 
     if (action === 'remove') {
-      if (!allowRow || allowRow.n > 10) return fail('rate_limited', 429)
+      if (!allowRow || allowRow.n > 10) return rl()
       if (target.id === member.id) return fail('cannot_remove_self')
-      if (target.removed_at) return fail('not_found', 404)
+      if (target.removed_at) return nf()
       const body = (await req.json().catch(() => null)) as any
       const deleteContent = body?.deleteContent === true
       const now = Date.now()
@@ -3384,7 +3264,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       )
         .bind(waveCutoff, waveCutoff, joinCutoff, waveCutoff, joinCutoff, now, circle.id)
         .first<{ rt_room?: string | null; rt_base?: string | null; rt_pending?: number; rt_wave_at?: number | null }>()
-      if (!registered) return fail('not_found', 404)
+      if (!registered) return nf()
       const oldRoomRaw = registered.rt_base ?? null
       const roomAtRegister = registered.rt_room ?? null
       const waveAt = registered.rt_wave_at ?? null
@@ -3394,7 +3274,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         // removal rotates and closes it.
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (deleteContent) {
-          const saved = await saveContentCopy(env, circle.id, `Before removing ${target.name}`, member.name)
+          const saved = await saveContent(env, circle.id, `Before removing ${target.name}`, member.name)
           if (!saved) return fail('backup_too_large', 413)
         }
         // Remove media before the rows so a failed R2 delete can be retried.
@@ -3432,7 +3312,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
           target.id,
         )
         const removedRow = resultRows<MemberRow>(claimParts[1])[0] || null
-        if (!removedRow) return fail('not_found', 404)
+        if (!removedRow) return nf()
         const nextRoom = hex(rand(12))
         const statements = [
           // Rotate the room once per wave, in the same batch as the removal.
@@ -3512,16 +3392,16 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       }
     }
 
-    if (!target.removed_at || target.removed_at <= Date.now() - RESERVE_TTL) return fail('not_found', 404)
+    if (!target.removed_at || target.removed_at <= Date.now() - RESERVE_TTL) return nf()
     if (action === 'rejoin-link') {
-      if (!(await allow(env, `rejoinlink:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `rejoinlink:${member.id}`, 20, 3600_000))) return rl()
       const token = b64u(rand(24))
       const saved = await env.DB.prepare(
         'UPDATE members SET rejoin_hash = ? WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
       )
         .bind(await sha256hex(`orbit-rejoin:${token}`), target.id, circle.id, Date.now() - RESERVE_TTL)
         .run()
-      if ((saved.meta?.changes || 0) !== 1) return fail('not_found', 404)
+      if ((saved.meta?.changes || 0) !== 1) return nf()
       return json({
         token,
         path: `/?rejoin=${encodeURIComponent(token)}`,
@@ -3529,14 +3409,14 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       })
     }
 
-    if (!(await allow(env, `release:${member.id}`, 20, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `release:${member.id}`, 20, 3600_000))) return rl()
     const dropped = await env.DB.batch([
       env.DB.prepare(
         'DELETE FROM members WHERE id = ? AND circle_id = ? AND removed_at IS NOT NULL AND removed_at > ?',
       ).bind(target.id, circle.id, Date.now() - RESERVE_TTL),
       env.DB.prepare("DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) = ?").bind(target.id),
     ])
-    if ((dropped[0]?.meta?.changes || 0) !== 1) return fail('not_found', 404)
+    if ((dropped[0]?.meta?.changes || 0) !== 1) return nf()
     publish(env, ctx, circle.id, 'member', { action: 'release', member: { id: target.id, name: target.name } })
     return json({ ok: true })
   }
@@ -3548,10 +3428,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const row = await env.DB.prepare('SELECT * FROM messages WHERE id = ? AND circle_id = ?')
       .bind(id, circle.id)
       .first<MessageRow>()
-    if (!row) return fail('not_found', 404)
+    if (!row) return nf()
 
     if (action === '' && (method === 'PATCH' || method === 'PUT')) {
-      if (!(await allow(env, `edit:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `edit:${member.id}`, 60, 600_000))) return rl()
       if (row.member_id !== member.id) return fail('forbidden', 403)
       if (row.kind !== 'text' && row.kind !== 'pulse' && row.kind !== 'spark') return fail('not_editable', 409)
       if (Date.now() - row.created_at > EDIT_WINDOW) return fail('edit_window_closed', 409)
@@ -3565,7 +3445,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/delete' && method === 'POST') {
-      if (!(await allow(env, `del:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `del:${member.id}`, 60, 600_000))) return rl()
       if (row.member_id !== member.id) return fail('forbidden', 403)
       // Media first: if R2 fails, the row stays and the delete can be retried.
       if (row.media_key) await deleteMedia(env, [row.media_key])
@@ -3579,9 +3459,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/answer' && method === 'POST') {
-      if (!(await allow(env, `answer:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `answer:${member.id}`, 60, 600_000))) return rl()
       if (row.kind !== 'ask') return fail('not_ask', 409)
-      if (row.deleted || !isOpenMsg(row)) return fail('not_found', 404)
+      if (row.deleted || !isOpenMsg(row)) return nf()
       let meta: Record<string, any> = {}
       try {
         meta = row.meta ? JSON.parse(row.meta) : {}
@@ -3601,7 +3481,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     }
 
     if (action === '/pin' && method === 'POST') {
-      if (!(await allow(env, `pin:${member.id}`, 30, 600_000))) return fail('rate_limited', 429)
+      if (!(await allow(env, `pin:${member.id}`, 30, 600_000))) return rl()
       const body = (await req.json().catch(() => null)) as any
       const pinned = body?.pinned !== false
       await env.DB.prepare('UPDATE messages SET pinned = 0 WHERE circle_id = ?').bind(circle.id).run()
@@ -3612,7 +3492,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/moments' && method === 'POST') {
-    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return rl()
     const body = (await req.json().catch(() => null)) as any
     const title = String(body?.title || '').trim().slice(0, 120)
     if (!title) return fail('empty')
@@ -3632,24 +3512,24 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
 
   const momentMatch = path.match(/^\/api\/moments\/([A-Za-z0-9_]+)(\/done)?$/)
   if (momentMatch && method === 'POST' && momentMatch[2]) {
-    if (!(await allow(env, `momentdone:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `momentdone:${member.id}`, 120, 3600_000))) return rl()
     const id = momentMatch[1]
     const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
       .bind(id, circle.id)
       .first<any>()
-    if (!row) return fail('not_found', 404)
+    if (!row) return nf()
     await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ? AND circle_id = ?').bind(id, circle.id).run()
     publish(env, ctx, circle.id, 'moments', { action: 'done', id })
     return json({ ok: true })
   }
 
   if (momentMatch && !momentMatch[2] && (method === 'PATCH' || method === 'PUT' || method === 'DELETE')) {
-    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return rl()
     const id = momentMatch[1]
     const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
       .bind(id, circle.id)
       .first<any>()
-    if (!row) return fail('not_found', 404)
+    if (!row) return nf()
     if (row.created_by !== member.id) return fail('forbidden', 403)
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM moments WHERE id = ? AND circle_id = ?').bind(id, circle.id).run()
@@ -3669,7 +3549,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/tone' && method === 'POST') {
-    if (!(await allow(env, `tone:${member.id}`, 40, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `tone:${member.id}`, 40, 3600_000))) return rl()
     if (!env.OPENAI_API_KEY) return fail('ai_not_configured', 503)
     const body = (await req.json().catch(() => null)) as any
     const text = String(body?.text || '').trim().slice(0, 600)
@@ -3708,7 +3588,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/subscribe' && method === 'POST') {
-    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return rl()
     const body = (await req.json().catch(() => null)) as any
     const endpoint = String(body?.endpoint || '')
     const p256dh = String(body?.keys?.p256dh || '')
@@ -3733,7 +3613,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/unsubscribe' && method === 'POST') {
-    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `push:${member.id}`, 60, 3600_000))) return rl()
     const body = (await req.json().catch(() => null)) as any
     const endpoint = String(body?.endpoint || '')
     if (endpoint) {
@@ -3745,7 +3625,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/push/test' && method === 'POST') {
-    if (!(await allow(env, `pushtest:${member.id}`, 12, 600_000))) return fail('rate_limited', 429)
+    if (!(await allow(env, `pushtest:${member.id}`, 12, 600_000))) return rl()
     if (!env.VAPID_JWK) return fail('push_not_configured', 503)
     const cutoff = Date.now() - SESSION_TTL
     const rows = await env.DB.prepare(
@@ -3768,29 +3648,24 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     return json({ sent: results.length, results })
   }
 
-  return fail('not_found', 404)
+  return nf()
 }
 
 /* ------------------------------------------------------------------ */
 /* validation helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-function cleanName(value: unknown): string | null {
+const BAD_TEXT = /[\u0000-\u001f\u007f<>]/
+function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null
-  const name = value.replace(/\s+/g, ' ').trim()
-  if (name.length < 1 || name.length > 24) return null
-  if (/[\u0000-\u001f\u007f<>]/.test(name)) return null
-  return name
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text.length > max || BAD_TEXT.test(text) ? null : text
 }
-
-function cleanNote(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const note = value.replace(/\s+/g, ' ').trim()
-  if (!note) return ''
-  if (note.length > 80) return null
-  if (/[\u0000-\u001f\u007f<>]/.test(note)) return null
-  return note
+const cleanName = (value: unknown): string | null => {
+  const text = cleanText(value, 24)
+  return text ? text : null
 }
+const cleanNote = (value: unknown): string | null => cleanText(value, 80)
 
 // Stored as typed so the person recognises their own formatting; the client
 // strips separators for the tel: link. Three to fifteen digits covers local
@@ -3806,12 +3681,9 @@ function cleanPhone(value: unknown): string | null {
   return phone
 }
 
-function cleanCircleName(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const name = value.replace(/\s+/g, ' ').trim()
-  if (name.length < 1 || name.length > 40) return null
-  if (/[\u0000-\u001f\u007f<>]/.test(name)) return null
-  return name
+const cleanCircleName = (value: unknown): string | null => {
+  const text = cleanText(value, 40)
+  return text ? text : null
 }
 
 /* ------------------------------------------------------------------ */
@@ -3868,12 +3740,6 @@ export default {
       return secure(Response.redirect(new URL(target, url).toString(), 303), req, url)
     }
 
-    // The privacy note is a static page built from docs/PRIVACY.md: no script
-    // and no session needed, so it also works with JavaScript off.
-    if (method === 'GET' && (url.pathname === '/privacy' || url.pathname === '/privacy.html')) {
-      const page = await privacyPage(env.ASSETS, req, url)
-      if (page) return secure(page, req, url)
-    }
 
     // Serve the built shell; fall back to the app for client routes.
     const asset = await env.ASSETS.fetch(req)

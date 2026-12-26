@@ -3,9 +3,19 @@
 Speed and memory numbers and method. Scope and rules live in [docs/SPEC.md](SPEC.md).
 Measured locally on the production build on 2026-12-24.
 
-## Trust slice (26 December 2026, build `2781f81a24`)
+## Worker size fit (26 December 2026, build `035f3c28fc`)
 
-- **Worker**: 31.9 kB gzip (32,550 B level 9; cap 32 kB = 32,768 B, 218 B under), up from 29.5 kB. Adds owner-only bounded backup/restore, R2 saved copies and rollback, owner-only invite management, and circle-scoped write/leave guards. The build's Worker cap moved 30 → 32 kB for this slice; this needs Nick's approval.
+- **Before**: Worker `worker.js` 116,234 B raw, **32,550 B gzip (31.9 kB print)**; the build cap had been raised to 32 kB for the trust slice.
+- **Where the 31.9 kB went** (minified module sizes before the fit; gzip shares text across modules, so these rough parts add to more than the bundle): worker routes and core ~22.8 kB; thumbnails ~1.7 kB; push ~1.5 kB; schema migrations ~1.5 kB; ZIP export ~1.1 kB; security headers ~0.6 kB; privacy helper ~0.3 kB; plus Wrangler/WASM loader glue. The new backup, restore and saved-copy block alone was 9,310 B raw source / 2,731 B gzip at source (about 2.6 kB in the bundle).
+- **After**: Worker `worker.js` 105,304 B raw, **30,568 B gzip (29.9 kB print)**, **152 B under the unchanged 30 kB (30,720 B) cap**. The build cap is back at `30 * 1024`.
+- **Cuts**: one shared validator/statement planner for backup restore and rollback content, one owner/rate-limit gate, one saved-copy metadata parser and compact copy helpers; duplicate error and role checks removed; schema DDL moved to `src/migration-steps.json` (copied to `dist/public/migrations.json` and fetched at boot) with a smaller generic runner; shared auth/session cleanup statements; compacted push, ZIP and thumbnail code; `/privacy` served as a static asset with its `_headers` content type; Admin dashboard split into `admin` and `admintools` chunks.
+- **Client**: `app.js` 32.4 kB gzip (33,141 B), startup client 47.2 kB / 55 kB, lazy chunks+CSS 45.8 kB / 55 kB (`admin` 1.5 kB, `admintools` 1.9 kB), client total **93.0 kB <= 95 kB**.
+- **Checks**: typecheck, build and `bun run check` pass **512** (21 migration, 270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board check 44 cards; full e2e **19/19** in Chromium, Firefox and WebKit, 141.1 s total.
+- **No timing run**: quiet-PC cold gates were not run and no real phone was used.
+
+## Trust slice (26 December 2026, build `2781f81a24`, superseded by the size fit above)
+
+- **Worker**: 31.9 kB gzip (32,550 B level 9; cap 32 kB = 32,768 B, 218 B under), up from 29.5 kB. Adds owner-only bounded backup/restore, R2 saved copies and rollback, owner-only invite management, and circle-scoped write/leave guards. The build's Worker cap moved 30 → 32 kB for this slice; this needs Nick's approval. Superseded by the size fit above, which returned the cap to 30 kB with the same features.
 - **Client**: `app.js` 32.4 kB gzip (33,110 B), startup client 47.2 kB / 55 kB, lazy chunks+CSS 45.4 kB / 55 kB (admin chunk 2.9 kB gzip), client total **92.6 kB <= 95 kB**.
 - **Checks**: typecheck, build and `bun run check` pass **512** (21 migration, 270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19** in each browser (Chromium 26.4 s, Firefox 77.6 s, WebKit 35.6 s; 160.8 s total).
 - **No timing run**: the PC was not quiet and cold gates were not started. When Fortnite and `rustc` are stopped, run `bun run build && bun run perf:launch`.

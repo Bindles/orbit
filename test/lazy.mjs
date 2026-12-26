@@ -69,9 +69,12 @@ const dynamicImports = [...appSource.matchAll(/import\('\.\/features\/([a-z]+)'\
 check(
   'every feature is a lazy dynamic import outside the core startup path',
   featureFiles.length >= 5 &&
-    ['play', 'people', 'moments', 'settings', 'admin', 'gate', 'share', 'locate', 'palette', 'media', 'live'].every((n) =>
+    ['play', 'people', 'moments', 'settings', 'admin', 'admintools', 'gate', 'share', 'locate', 'palette', 'media', 'live'].every((n) =>
       dynamicImports.includes(n),
     ) &&
+    appSource.includes("const loadAdminTools = lazyLoader(chunkLoad(() => import('./features/admintools')), lazyError)") &&
+    appSource.includes('runPart(loadAdminTools, (x) => x.openCheckup())') &&
+    appSource.includes('runPart(loadAdmin, (x) => x.openAdmin())') &&
     !/^import .*features\//m.test(appSource),
   { featureFiles: featureFiles.length, dynamicImports },
 )

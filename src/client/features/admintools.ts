@@ -1,0 +1,224 @@
+// Lazy feature chunk: admin tools (checkup, self-check, devices).
+import type { Checkup, DeviceSession } from '../app'
+const {
+  KEY_NEED,
+  S,
+  api,
+  checkupCard,
+  checkupOn,
+  dayLabel,
+  el,
+  errCode,
+  errorText,
+  fine,
+  hint,
+  openSheet,
+  pn,
+  readDevice,
+  seenText,
+  selfCheckLines,
+  toast,
+} = (window as any).__orbit as typeof import('../app')
+
+export function openCheckup() {
+  openSheet((panel) => {
+    const card = el('div', {})
+    const note = pn('')
+    panel.append(
+      el('h2', {}, 'Device checkup'),
+      hint('What this browser reads.'),
+      el('div', { class: 'field' }, el('label', {}, 'This device'), card, note),
+      fine('Blank: Not readable.'),
+    )
+    const paint = (d: Checkup | null) => {
+      card.replaceChildren(checkupCard(S.me?.name || 'This device', d))
+      note.textContent = checkupOn() ? 'Shared with the circle.' : 'Off. Only you can see this card.'
+    }
+    paint(null)
+    void readDevice().then((d) => { if (note.isConnected) paint(d) })
+  })
+}
+
+export function openSelfCheck() {
+  openSheet((panel) => {
+    panel.append(
+      el('h2', {}, 'Self-check'),
+      hint('No tokens or data.'),
+    )
+    const summary = hint('Running checks…')
+    const list = el('ul', { class: 'check-list' })
+    panel.append(summary, list)
+    void (async () => {
+      const workerOk = await fetch('/api/health', { cache: 'no-store' })
+        .then(async (res) => res.ok && !!(await res.json().catch(() => null))?.ok)
+        .catch(() => false)
+      const sessionAt = await api<{ sessions: DeviceSession[] }>('/api/sessions')
+        .then((res) => res.sessions?.find((s) => s.current)?.createdAt ?? null)
+        .catch(() => null)
+      const pushSupported =
+        'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+      const pushPermission: 'granted' | 'denied' | 'default' | 'unsupported' = pushSupported
+        ? Notification.permission
+        : 'unsupported'
+      let pushSubscribed = false
+      if (pushSupported && pushPermission === 'granted') {
+        try {
+          const reg = await navigator.serviceWorker.ready
+          pushSubscribed = !!(await reg.pushManager.getSubscription())
+        } catch {
+          /* subscription check is optional */
+        }
+      }
+      const lines = selfCheckLines({
+        version: S.config.version,
+        build: S.config.build,
+        workerOk: !!workerOk,
+        swActive: !!navigator.serviceWorker?.controller,
+        pushKey: !!S.config.pushKey,
+        pushSupported,
+        pushPermission,
+        pushSubscribed,
+        sessionAt,
+        now: Date.now(),
+      })
+      list.replaceChildren(
+        ...lines.map((line) =>
+          el(
+            'li',
+            { class: line.pass ? 'ok' : 'bad' },
+            el('b', {}, line.label),
+            el('span', { class: 'check-pill' }, line.pass ? 'Pass' : 'Fail'),
+            el('span', { class: 'check-detail' }, line.detail),
+          ),
+        ),
+      )
+      summary.textContent = lines.every((line) => line.pass)
+        ? 'All checks passed.'
+        : 'Checks failed.'
+    })()
+  })
+}
+
+export function openDevices() {
+  openSheet((panel) => {
+    panel.append(
+      el('h2', {}, 'Signed-in devices'),
+      hint('Sign-out keeps key.'),
+    )
+    const err = el('p', { class: 'err-line', role: 'alert' })
+    const list = el('div', {})
+    const actions = el('div', {})
+    panel.append(err, list, actions)
+    let sessions: DeviceSession[] = []
+    let editing = ''
+    const fail = (e: unknown) => {
+      err.textContent = errorText(errCode(e))
+    }
+    function paint() {
+      list.innerHTML = ''
+      actions.innerHTML = ''
+      for (const s of sessions) list.append(deviceRow(s))
+      if (!sessions.length) list.append(hint('Loading…'))
+      const others = sessions.filter((s) => !s.current)
+      if (!others.length) return
+      const all = el('button', { class: 'btn', type: 'button' }, 'Sign out others')
+      all.addEventListener('click', async () => {
+        if (!S.me?.hasKey) {
+          toast(KEY_NEED, 4200)
+          return
+        }
+        const n = others.length
+        if (!confirm(`Sign out ${n} other devices? This device and key stay.`)) return
+        try {
+          const res = await api<{ signedOut: number }>('/api/sessions/signout-others', { method: 'POST', body: {} })
+          const count = res.signedOut || 0
+          toast(`Signed out ${count} ${count === 1 ? 'device' : 'devices'}. This device stays in.`, 3600)
+          await load()
+        } catch (e) {
+          fail(e)
+        }
+      })
+      actions.append(all)
+    }
+    async function load() {
+      try {
+        sessions = (await api<{ sessions: DeviceSession[] }>('/api/sessions')).sessions || []
+        err.textContent = ''
+        paint()
+      } catch (e) {
+        fail(e)
+      }
+    }
+    function deviceRow(s: DeviceSession) {
+      const box = el('div', { class: 'device-row' })
+      const client = `${s.client[0].toUpperCase()}${s.client.slice(1)}`
+      box.append(
+        el(
+          'div',
+          { class: 'device-main' },
+          el('b', {}, s.label, s.current ? el('span', { class: 'badge' }, 'This device') : null),
+          el('span', {}, `${client} · Signed in ${dayLabel(s.createdAt)} · ${seenText(s.lastSeenAt)}`),
+        ),
+      )
+      if (s.current && editing === s.id) {
+        const input = el('input', { type: 'text', value: s.label, maxlength: 40, 'aria-label': 'Device name' })
+        const save = el('button', { class: 'btn small primary', type: 'button' }, 'Save')
+        const cancel = el('button', { class: 'btn small', type: 'button' }, 'Cancel')
+        const done = async () => {
+          const raw = input.value
+          const label = raw.trim()
+          if (!label || label.length > 40 || /[\u0000-\u001f\u007f<>]/.test(raw)) {
+            err.textContent = errorText('invalid_label')
+            input.focus()
+            return
+          }
+          save.disabled = true
+          try {
+            await api(`/api/sessions/${s.id}`, { method: 'PATCH', body: { label } })
+            editing = ''
+            await load()
+          } catch (e) {
+            fail(e)
+            save.disabled = false
+          }
+        }
+        save.addEventListener('click', () => void done())
+        cancel.addEventListener('click', () => {
+          editing = ''
+          paint()
+        })
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault()
+            void done()
+          }
+        })
+        box.append(el('div', { class: 'device-edit' }, input, el('div', { class: 'phone-row' }, save, cancel)))
+      } else if (s.current) {
+        box.append(
+          el('button', { class: 'btn small', type: 'button', onclick: () => { editing = s.id; paint() } }, 'Rename'),
+        )
+      } else {
+        const out = el('button', { class: 'btn small', type: 'button' }, 'Sign out')
+        out.addEventListener('click', async () => {
+          if (!S.me?.hasKey) {
+            toast(KEY_NEED, 4200)
+            return
+          }
+          if (!confirm(      `Sign out "${s.label}"? That device needs your key.`)) return
+          try {
+            await api(`/api/sessions/${s.id}`, { method: 'DELETE' })
+            toast(`Signed out ${s.label}`)
+            await load()
+          } catch (e) {
+            fail(e)
+          }
+        })
+        box.append(out)
+      }
+      return box
+    }
+    void load()
+  })
+}
+

@@ -15,62 +15,9 @@ const MAX_DECODE_PIXELS = 4_000_000
 
 type ImageHeader = { width: number; height: number; orientation: number; opaque?: boolean }
 
-const ascii = (bytes: Uint8Array, at: number, length: number): string => {
-  let s = ''
-  for (let i = 0; i < length && at + i < bytes.length; i++) s += String.fromCharCode(bytes[at + i])
-  return s
-}
+const ascii = (bytes: Uint8Array, at: number, length: number): string =>
+  String.fromCharCode(...bytes.subarray(at, at + length))
 
-/** Width, height and JPEG EXIF orientation from the header, before decoding. */
-function readImageHeader(bytes: Uint8Array): ImageHeader | null {
-  if (bytes.length < 16) return null
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  try {
-    // PNG: signature, then the IHDR chunk.
-    if (bytes[0] === 0x89 && ascii(bytes, 1, 3) === 'PNG' && ascii(bytes, 12, 4) === 'IHDR') {
-      const width = view.getUint32(16)
-      const height = view.getUint32(20)
-      return width > 0 && height > 0 ? { width, height, orientation: 1 } : null
-    }
-    if (ascii(bytes, 0, 4) === 'GIF8') {
-      const width = view.getUint16(6, true)
-      const height = view.getUint16(8, true)
-      return width > 0 && height > 0 ? { width, height, orientation: 1 } : null
-    }
-    if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') {
-      return readWebp(view, ascii(bytes, 12, 4))
-    }
-    if (bytes[0] === 0xff && bytes[1] === 0xd8) return readJpeg(bytes, view)
-  } catch {
-    // A header cut short reads past the end.
-  }
-  return null
-}
-
-function readWebp(view: DataView, chunk: string): ImageHeader | null {
-  // WebP EXIF is not parsed; the client's canvas upload strips it anyway.
-  // JPEG EXIF (the camera path) is applied above.
-  if (chunk === 'VP8 ') {
-    const width = view.getUint16(26, true) & 0x3fff
-    const height = view.getUint16(28, true) & 0x3fff
-    return width > 0 && height > 0 ? { width, height, orientation: 1 } : null
-  }
-  if (chunk === 'VP8L') {
-    const bits = view.getUint32(21, true)
-    return {
-      width: (bits & 0x3fff) + 1,
-      height: ((bits >> 14) & 0x3fff) + 1,
-      orientation: 1,
-    }
-  }
-  if (chunk === 'VP8X') {
-    const u24 = (at: number) => view.getUint16(at, true) | (view.getUint8(at + 2) << 16)
-    const width = u24(24) + 1
-    const height = u24(27) + 1
-    return width > 0 && height > 0 ? { width, height, orientation: 1 } : null
-  }
-  return null
-}
 
 /**
  * Walks the JPEG markers to the frame header and reads EXIF orientation on the
@@ -138,22 +85,17 @@ function orient(image: Raster, orientation: number): Raster {
   const swap = orientation >= 5
   const outWidth = swap ? h : w
   const outHeight = swap ? w : h
+  const flipU = orientation === 2 || orientation === 3 || orientation === 6 || orientation === 7
+  const flipV = orientation === 3 || orientation === 4 || orientation === 7 || orientation === 8
   const aligned = data.byteOffset % 4 === 0 ? data : data.slice()
   const source = new Uint32Array(aligned.buffer, aligned.byteOffset, w * h)
   const out = new Uint32Array(w * h)
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      let ox = x
-      let oy = y
-      switch (orientation) {
-        case 2: ox = w - 1 - x; break
-        case 3: ox = w - 1 - x; oy = h - 1 - y; break
-        case 4: oy = h - 1 - y; break
-        case 5: ox = y; oy = x; break
-        case 6: ox = h - 1 - y; oy = x; break
-        case 7: ox = h - 1 - y; oy = w - 1 - x; break
-        case 8: ox = y; oy = w - 1 - x; break
-      }
+      const u = swap ? y : x
+      const v = swap ? x : y
+      const ox = flipU ? outWidth - 1 - u : u
+      const oy = flipV ? outHeight - 1 - v : v
       out[oy * outWidth + ox] = source[y * w + x]
     }
   }
@@ -166,22 +108,25 @@ function orient(image: Raster, orientation: number): Raster {
  * (AVIF/HEIC); the caller then serves the original.
  */
 export function makeThumbnails(bytes: Uint8Array): Map<ThumbWidth, Uint8Array> | null {
-  const header = readImageHeader(bytes)
-  if (!header || header.width * header.height > MAX_DECODE_PIXELS) return null
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8
+  const header = jpeg
+    ? readJpeg(bytes, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+    : null
+  if (jpeg && (!header || header.width * header.height > MAX_DECODE_PIXELS)) return null
   let source: PhotonImage | null = null
   try {
     source = PhotonImage.new_from_byteslice(bytes)
     const width = source.get_width()
     const height = source.get_height()
-    if (!width || !height) return null
+    if (!width || !height || width * height > MAX_DECODE_PIXELS) return null
     const pixels = source.get_raw_pixels()
     source.free()
     source = null
-    const image = orient({ data: pixels, width, height }, header.orientation)
+    const image = orient({ data: pixels, width, height }, header?.orientation || 1)
     if (image.width <= THUMB_WIDTHS[0]) return null
     // Transparent PNG/WebP turns black without this; composite onto white so a
     // sticker or screenshot keeps light edges. JPEG skips the whole pass.
-    if (!header.opaque) {
+    if (!header?.opaque) {
       for (let i = 0; i < image.data.length; i += 4) {
         const alpha = image.data[i + 3]
         if (alpha === 255) continue

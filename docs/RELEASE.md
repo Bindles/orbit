@@ -5,6 +5,18 @@
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 
+## Worker size fit (26 December 2026, build `035f3c28fc`)
+
+- Local checks: typecheck, build (30 kB Worker cap), `bun run check` (512
+  total), proof 6/6, board 44 cards, e2e 19/19 in Chromium, Firefox and WebKit
+  (141.1 s total). Worker 30,568 B gzip / 30,720 B cap (152 B under), down
+  from 32,550 B; `app.js` 33,141 B gzip, startup 47.2 kB, lazy 45.8 kB,
+  client total 93.0 kB / 95 kB. No quiet-PC launch run; no real phone.
+- Preview deployment and `/build.json` verification are recorded after the
+  push.
+- No cap change, no schema migration (DDL moved to a static asset), no new
+  R2 copy and no restore drill.
+
 ## Trust slice release (26 December 2026, build `2781f81a24`)
 
 - Local checks: typecheck, build, `bun run check` (512 total), proof 6/6, e2e
@@ -208,6 +220,8 @@ Exact steps (preview only; do not deploy production):
 Rollback drill: not run yet on preview (R6). In-app saved-copy rollback for
 circle settings and content cleanups is built and tested locally in build
 `2781f81a24` (R5 partial; media bytes and offsite copies are still open).
+The Worker size fit in build `035f3c28fc` keeps these features under the 30 kB
+cap with no change.
 
 ## Current baseline
 

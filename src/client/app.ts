@@ -4371,6 +4371,7 @@ const loadPlay = lazyLoader(
 )
 const loadSettings = lazyLoader(chunkLoad(() => import('./features/settings')), lazyError)
 const loadAdmin = lazyLoader(chunkLoad(() => import('./features/admin')), lazyError)
+const loadAdminTools = lazyLoader(chunkLoad(() => import('./features/admintools')), lazyError)
 
 const loadGate = lazyLoader(chunkLoad(() => import('./features/gate')), lazyError)
 const loadShare = lazyLoader(chunkLoad(() => import('./features/share')), lazyError)
@@ -4590,13 +4591,13 @@ export function openWidget(): void {
   runPart(loadSettings, (x) => x.openWidget())
 }
 export function openCheckup(): void {
-  runPart(loadAdmin, (x) => x.openCheckup())
+  runPart(loadAdminTools, (x) => x.openCheckup())
 }
 export function openSelfCheck(): void {
-  runPart(loadAdmin, (x) => x.openSelfCheck())
+  runPart(loadAdminTools, (x) => x.openSelfCheck())
 }
 export function openDevices(): void {
-  runPart(loadAdmin, (x) => x.openDevices())
+  runPart(loadAdminTools, (x) => x.openDevices())
 }
 export function openAdmin(): void {
   runPart(loadAdmin, (x) => x.openAdmin())

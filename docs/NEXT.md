@@ -61,15 +61,16 @@ redesign, and does not need a quiet PC for timing work. Start with R5 on preview
 then R6 rollback, then V4. Keep option 2 as the next card after the phone run.
 Do not start option 3 tonight.
 
-## Status after first trust slice (26 December 2026, build `2781f81a24`)
+## Status after trust slice and Worker size fit (26 December 2026, build `035f3c28fc`)
 
-Option 1 is started and the code slice is in: owner-only bounded circle
-backup/restore (room, active members, messages, moments), automatic saved
-copies in R2 before colour changes and content cleanups, saved-copy rollback
-with a current-state copy first, and the security pass in `docs/SECURITY.md`
-(invite management now owner-only; writes and leave scoped by circle; new
-routes owner-only and rate limited). Worker cap moved 30 → 32 kB for this slice
-and needs Nick's approval.
+Option 1 is in: owner-only bounded circle backup/restore (room, active
+members, messages, moments), automatic saved copies in R2 before colour
+changes and content cleanups, saved-copy rollback with a current-state copy
+first, and the security pass in `docs/SECURITY.md` (invite management now
+owner-only; writes and leave scoped by circle; new routes owner-only and
+rate limited). The Worker fits under the existing **30 kB** cap: 30,568 B gzip
+(152 B under 30,720 B), down from 32,550 B. The cap stays at 30 kB and needs no
+approval.
 
 Still open in option 1: independent R2 media copy, scheduled D1 export, a real
 restore and rollback drill on preview with preview data, and writing RPO/RTO

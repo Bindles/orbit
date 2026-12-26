@@ -1,0 +1,83 @@
+{
+  "steps": [
+    {
+      "version": 1,
+      "name": "baseline schema and legacy sessions",
+      "sql": [
+        "CREATE TABLE IF NOT EXISTS circles (id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at INTEGER NOT NULL, rt_room TEXT, rt_pending INTEGER NOT NULL DEFAULT 0, rt_base TEXT, rt_wave_at INTEGER)",
+        "CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, name TEXT NOT NULL, hue INTEGER NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, last_read_seq INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS members_circle ON members(circle_id)",
+        "CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, seq INTEGER NOT NULL, member_id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT, media_key TEXT, meta TEXT, client_id TEXT, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS messages_circle_seq ON messages(circle_id, seq)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS messages_client ON messages(circle_id, client_id)",
+        "CREATE TABLE IF NOT EXISTS moments (id TEXT PRIMARY KEY, circle_id TEXT NOT NULL, title TEXT NOT NULL, at INTEGER, kind TEXT NOT NULL DEFAULT 'moment', created_by TEXT NOT NULL, created_at INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS moments_circle ON moments(circle_id, at)",
+        "CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, member_id TEXT NOT NULL, circle_id TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS subs_circle ON subs(circle_id)",
+        "CREATE TABLE IF NOT EXISTS attempts (k TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, member_id TEXT NOT NULL, created_at INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS sessions_member ON sessions(member_id)",
+        "ALTER TABLE members ADD COLUMN state TEXT",
+        "ALTER TABLE members ADD COLUMN state_at INTEGER",
+        "ALTER TABLE members ADD COLUMN place_lat REAL",
+        "ALTER TABLE members ADD COLUMN place_lng REAL",
+        "ALTER TABLE members ADD COLUMN place_acc REAL",
+        "ALTER TABLE members ADD COLUMN place_at INTEGER",
+        "ALTER TABLE members ADD COLUMN place_label TEXT",
+        "ALTER TABLE members ADD COLUMN phone TEXT",
+        "ALTER TABLE members ADD COLUMN note TEXT",
+        "ALTER TABLE members ADD COLUMN recovery_hash TEXT",
+        "ALTER TABLE members ADD COLUMN removed_at INTEGER",
+        "ALTER TABLE members ADD COLUMN removed_by TEXT",
+        "ALTER TABLE members ADD COLUMN rejoin_hash TEXT",
+        "ALTER TABLE members ADD COLUMN device TEXT",
+        "ALTER TABLE circles ADD COLUMN rt_room TEXT",
+        "ALTER TABLE circles ADD COLUMN rt_pending INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE circles ADD COLUMN rt_base TEXT",
+        "ALTER TABLE circles ADD COLUMN rt_wave_at INTEGER",
+        "ALTER TABLE circles ADD COLUMN admin TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS members_recovery ON members(recovery_hash)",
+        "CREATE INDEX IF NOT EXISTS members_rejoin ON members(rejoin_hash)",
+        "INSERT OR IGNORE INTO sessions (token_hash, member_id, created_at) SELECT token_hash, id, created_at FROM members m WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.member_id = m.id)"
+      ]
+    },
+    {
+      "version": 2,
+      "name": "safer invite links",
+      "sql": [
+        "CREATE TABLE IF NOT EXISTS invites (token_hash TEXT PRIMARY KEY, circle_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, one_time INTEGER NOT NULL DEFAULT 1, used_at INTEGER, used_by TEXT)",
+        "CREATE INDEX IF NOT EXISTS invites_circle ON invites(circle_id)"
+      ]
+    },
+    {
+      "version": 3,
+      "name": "device sessions",
+      "sql": [
+        "ALTER TABLE sessions ADD COLUMN id TEXT",
+        "ALTER TABLE sessions ADD COLUMN label TEXT",
+        "ALTER TABLE sessions ADD COLUMN client TEXT",
+        "ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER",
+        "ALTER TABLE subs ADD COLUMN session_id TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS sessions_id ON sessions(id)",
+        "CREATE INDEX IF NOT EXISTS subs_session ON subs(session_id)",
+        "UPDATE sessions SET id = lower(hex(randomblob(11))) WHERE id IS NULL OR id = ''",
+        "UPDATE sessions SET last_seen_at = created_at WHERE last_seen_at IS NULL",
+        "UPDATE sessions SET client = 'web' WHERE client IS NULL"
+      ]
+    },
+    {
+      "version": 4,
+      "name": "admin dashboard",
+      "sql": [
+        "ALTER TABLE circles ADD COLUMN admin TEXT"
+      ]
+    },
+    {
+      "version": 5,
+      "name": "device checkup",
+      "sql": [
+        "ALTER TABLE members ADD COLUMN device TEXT"
+      ]
+    }
+  ]
+}

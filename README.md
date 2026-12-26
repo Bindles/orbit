@@ -41,12 +41,12 @@ on demand and cached by the service worker. The worker precaches only the
 first-screen shell and serves versioned assets cache-first; versioned JS/CSS
 uses one-year immutable headers. Cold startup transfers about **42.6 kB**
 (42,574–42,645 B measured; down from 82,005 B, -48.0%); startup shell 47.2 kB
-gzip, lazy chunks+CSS 45.4 kB gzip, total shipped **92.6 kB** (under Nick's 95 kB cap). One Cloudflare Worker
-(31.9 kB gzip, with a small WASM image codec), D1 for data, R2 for media,
+gzip, lazy chunks+CSS 45.8 kB gzip, total shipped **93.0 kB** (under Nick's 95 kB cap). One Cloudflare Worker
+(29.9 kB displayed; 30,568 B gzip, under the 30 kB cap, with a small WASM image codec), D1 for data, R2 for media,
 managed realtime for the live socket, and a small Rust shell for Windows. The
 build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
-chunks+CSS 55 kB, the client total 95 kB or the Worker 32 kB (raised from 30 kB
-on 26 December 2026 for the trust slice; needs Nick's approval).
+chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB (the cap stays at
+30 kB; the trust slice was fitted under it).
 
 ```
 .
@@ -619,10 +619,11 @@ it opens production.
   all of it.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
   `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
-  the client total or 32 kB for the Worker (raised from 30 kB for the trust
-  slice; needs Nick's approval). Total shipped client gzip is 92.6 kB on build
-  `2781f81a24` (lazy 45.4 kB, Worker 31.9 kB), under the 95 kB cap; `app.js` is
-  33,110 B gzip.
+  the client total or 30 kB for the Worker (cap unchanged). On build
+  `035f3c28fc`: total shipped client gzip 93.0 kB (startup 47.2 kB, lazy
+  45.8 kB), under the 95 kB cap; `app.js` is 33,141 B gzip; Worker is 30,568 B
+  gzip, 152 B under the 30,720 B cap. The trust slice fits under 30 kB with no
+  cap change.
 - **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
   paint is <=125 ms, cold room open <=320 ms, cold startup bytes are
   <=43,000 B and People's first switch is <=42.7 ms. Build `5dc004134c` met all

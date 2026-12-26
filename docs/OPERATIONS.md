@@ -162,10 +162,14 @@ remaining clients reconnect to the new room.
   schema-migration, 270 feature, 157 smoke and unit/source checks, 512 total).
   It uses a server already on `127.0.0.1:8787`, or starts one and stops it at
   the end. The build also fails if gzip budgets pass (app 50 kB, startup client
-  55 kB, lazy chunks+CSS 55 kB, client total 95 kB, Worker 32 kB; the Worker
-  cap moved from 30 to 32 kB on 26 December 2026 for backup/restore/rollback
-  and needs Nick's approval). Build `2781f81a24`: app 32.4 kB, startup client
-  47.2 kB, lazy 45.4 kB, client total 92.6 kB, Worker 31.9 kB gzip.
+  55 kB, lazy chunks+CSS 55 kB, client total 95 kB, Worker 30 kB; the Worker
+  cap was not raised). Build `035f3c28fc`: app 32.4 kB (33,141 B), startup
+  client 47.2 kB, lazy chunks+CSS 45.8 kB (admin 1.5 kB, admintools 1.9 kB),
+  client total 93.0 kB, Worker 30,568 B gzip (152 B under the 30,720 B cap).
+- Schema SQL now lives in `src/migration-steps.json`, copied to
+  `dist/public/migrations.json`; the Worker fetches it on boot and runs the
+  small `src/migrate-run.ts` runner. The migration tests still use
+  `src/migrations.ts` and the same JSON.
 - `bun run board` lists roadmap cards by column; `bun run board check` proves
   every ROADMAP item has one card in `BOARD.md` and that each card matches
   ROADMAP.md on priority, size and done-when.
@@ -336,7 +340,8 @@ authenticated `wrangler d1 execute` before production. Production still runs
 
 ## Backups (partial R5, still open)
 
-Built in build `2781f81a24` (26 December 2026):
+Built in build `2781f81a24` (26 December 2026); the size fit in build
+`035f3c28fc` keeps the same behaviour under the 30 kB cap:
 
 - Owner-only **Backup circle** in Admin dashboard downloads a JSON file with
   the room name/colour, active members, up to 1,000 messages, up to 200

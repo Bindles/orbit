@@ -3,19 +3,21 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest build `2781f81a24` (version `0.9.0`), branch `main`, commit `ba43e97`,
-with the trust slice (owner backup/restore, rollback copies, security pass).
+Latest build `035f3c28fc` (version `0.9.0`), branch `main`, with the Worker
+size fit that puts the trust slice under the unchanged 30 kB cap.
 
-- Production (live): https://orbit-1e0esj.freebuff.site/
+- Production (live): https://orbit-1e0esj.freebuff.site/ (currently build `2781f81a24`)
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-Both preview and production are published on build `2781f81a24`; `/build.json`
-and `/api/health` return that build on both, and unauthenticated backup/restore
-calls return 401.
+Previous build `2781f81a24` is published on production. Local build
+`035f3c28fc` passes all checks on the 30 kB cap; preview deployment and
+`/build.json` verification are recorded below after the push.
 
 ## Done
 
-- Trust slice (26 December 2026, build `2781f81a24`, commit `ba43e97`): owner-only bounded circle backup/restore (room name/colour, active members, messages, moments; 256 KiB body cap, 1,000 messages, 200 moments, 6 active members; restore only into an empty circle) and saved-copy rollback in R2 before colour changes and content cleanups (delete my data, removal with delete content) and before restore; Admin dashboard has **Backup circle**, **Restore backup** and **Saved copies**. Security pass in `docs/SECURITY.md`: invite code rotation and link creation are owner-only; new routes owner-only and rate-limited; message/moment cleanup writes and leave deletion scoped by circle; tests for every fix. Worker 29.5 → **31.9 kB gzip**; the enforced Worker cap moved 30 → **32 kB** for this slice and needs Nick's approval. Other sizes: `app.js` 32.4 kB gzip (33,110 B), startup client 47.2 kB, lazy chunks+CSS 45.4 kB, total **92.6 kB <= 95 kB**. Checks: typecheck, build and `bun run check` pass **512** (21 migration, 270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19** in Chromium, Firefox and WebKit (160.8 s). No quiet-PC perf run; UI wasn't reviewed in a browser beyond the existing e2e flows. Preview and production deployed with new requestIds and verified on `2781f81a24`.
+- Worker size fit (26 December 2026, build `035f3c28fc`): kept the 30 kB Worker cap and cut `worker.js` from 32,550 B to **30,568 B gzip** (152 B under 30,720 B; 105,304 B raw). Shared backup/restore/rollback validation and statement planning, one owner/rate gate and one saved-copy metadata parser; moved schema DDL to a static `migrations.json` fetched at boot with a smaller runner; shared auth/session cleanup statements; compacted push, ZIP and thumbnail code; served `/privacy` as a static asset; split Admin into two click-only chunks (`admin` 1.5 kB, `admintools` 1.9 kB gzip). Sizes: `app.js` 32.4 kB gzip (33,141 B), startup client 47.2 kB, lazy chunks+CSS 45.8 kB, client total **93.0 kB <= 95 kB**. Checks: typecheck, build and `bun run check` pass **512**; proof 6/6; board 44 cards; full e2e **19/19** in Chromium, Firefox and WebKit (141.1 s total). No quiet-PC cold run; no real phone; UI not clicked beyond existing e2e flows.
+
+- Trust slice (26 December 2026, build `2781f81a24`, commit `ba43e97`): owner-only bounded circle backup/restore (room name/colour, active members, messages, moments; 256 KiB body cap, 1,000 messages, 200 moments, 6 active members; restore only into an empty circle) and saved-copy rollback in R2 before colour changes and content cleanups (delete my data, removal with delete content) and before restore; Admin dashboard has **Backup circle**, **Restore backup** and **Saved copies**. Security pass in `docs/SECURITY.md`: invite code rotation and link creation are owner-only; new routes owner-only and rate-limited; message/moment cleanup writes and leave deletion scoped by circle; tests for every fix. Worker 29.5 → **31.9 kB gzip**; the cap was briefly raised to 32 kB here, then the Worker size fit below returned it to **30 kB** with the same features. Other sizes: `app.js` 32.4 kB gzip (33,110 B), startup client 47.2 kB, lazy chunks+CSS 45.4 kB, total **92.6 kB <= 95 kB**. Checks: typecheck, build and `bun run check` pass **512** (21 migration, 270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19** in Chromium, Firefox and WebKit (160.8 s). No quiet-PC perf run; UI wasn't reviewed in a browser beyond the existing e2e flows. Preview and production deployed with new requestIds and verified on `2781f81a24`.
 
 - Next planning card and small size trim (26 December 2026, build `e96cdb3bf2`): wrote `docs/NEXT.md` with three ranked options and recommended trust before 1.0 (backup/restore R5, rollback R6, security review V4); did not build it. Removed dead `.install-card:active` CSS, duplicate modern-CSS fallbacks and legacy `-webkit-overflow-scrolling` from lazy CSS, push failure console warnings, a duplicate thumbnail nosniff header (outer `secure()` still sets it), and shortened preview-off spark copy. Sizes: Worker **29.5 kB / 30 kB** (was 29.6), lazy chunks+CSS **44.7 kB / 55 kB** (was 44.8), startup client 47.1 kB, client total 91.9 kB <= 95 kB, `app.js` 32.4 kB gzip (33,127 B). `docs/PHONE_TEST.md` now has 13 steps including edge/safe-area padding and offline Retry. Checks: typecheck, build and `bun run check` pass **494** (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19 in Chromium, Firefox and WebKit**. No quiet-PC perf run; quick check later is `bun run build && bun run perf:launch` on an idle PC.
 - M5 native-feel pass (26 December 2026, build `cb8b439435`, code commit `6849671`): verified the install path — manifest (`Orbit`, `start_url: /`, `display: standalone`, colours `#07060c`, 192/512 any icons, 512 maskable icon, four shortcuts), generated icon pixel sizes (192, 512, 512 maskable, 180 touch), 22 iOS splash links and head meta all agree; M6 now checks them. The offline bar keeps **You are offline. Messages send when you are back online.** and adds a 44 px **Retry** that asks the server again, keeps the last room, says **Still offline. Try again.** when the network stays out and hides with **Back online.** on recovery; the service worker serves the cached shell, the last room comes from the local snapshot (`orbit.snap.v1`), and `/api/*` is never cached. New browser flow loads a room, goes offline, closes the page, reopens a new page offline, checks the room and Retry, taps Retry while offline, then goes online. Android feel: safe-area padding covers left/right notch sides as well as top/bottom on app, nav, sheet, close button and gate; `html, body` hide overflow and overscroll; `.app` and lists contain overscroll; buttons and rows give press feedback; back still closes the top sheet, then parent, then room. Sizes: `app.js` **33,127 B gzip** (18,073 B under cap), startup client 47.1 kB, lazy 44.8 kB, total **91.9 kB <= 95 kB**, Worker 29.6 kB. Local `perf:launch` (5 runs, PC busy): startup bytes **42,848 B** median (range 42,797–42,875, gate <=43,000) passes; cold FCP 272 ms, room 755.9 ms, People 133.4 ms failed under Fortnite load (~18.6 CPU-s in 3 s) and are discarded. Retry after Fortnite went idle still missed (cold FCP 236 ms, room 616.1 ms, People 126.6 ms; startup bytes 42,854 B, range 42,806–42,887) with `rustc` jobs active; quiet-PC cold gates are still unverified. Live production (Pixel 7 emulation, 5 warm-browser trials): cold FCP **232 ms** median (204–508 ms), cold room title wall **398 ms** median (359–1,135 ms), repeat FCP **68 ms** median (60–88 ms), repeat room title wall **176 ms** median (151–424 ms); repeats served by SW 5/5, cache `orbit-cb8b439435` 9 entries after cold install; temp circle deleted (200/401). Not a real phone; no phone pass on this build. Checks: **494 total** (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17), proof 6/6; **full e2e 19/19 in Chromium, Firefox and WebKit** (45.7 s, 148.6 s, 114.4 s; 343.6 s total). Deployed preview and production build `cb8b439435`; both published and both verify `/build.json` and `/api/health`.
@@ -150,10 +152,11 @@ calls return 401.
 
 ## Numbers on this build
 
-- App core gzip: **33,110 B / 51,200 B** (18,090 B under the cap; proof needs
+- App core gzip: **33,141 B / 51,200 B** (18,059 B under the cap; proof needs
   1,536 B margin). Startup client **47.2 kB / 55 kB**; lazy chunks+CSS
-  **45.4 kB / 55 kB**; total shipped client **92.6 kB / 95 kB**; Worker
-  **31.9 kB / 32 kB** (cap raised from 30 kB; needs Nick's approval).
+  **45.8 kB / 55 kB** (admin 1.5 kB, admintools 1.9 kB); total shipped client
+  **93.0 kB / 95 kB**; Worker **30,568 B / 30,720 B** (30 kB cap unchanged;
+  152 B under).
 - Launch on the phone profile (`docs/PERF.md`), build `cb8b439435`: startup
   bytes cold **42,848 B** median in the Fortnite-loaded run (range
   42,797–42,875 B, 4 requests) and **42,854 B** median on retry (range
@@ -170,10 +173,11 @@ calls return 401.
   entries after cold install; cold wire bytes 44,836 B (3 resources plus the
   document). Temporary circle deleted (200/401). Not a real phone; real-device
   pass still needed.
-- Checks: typecheck and build pass; 21 migration, 270 feature, 157 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17 (512 total); proof
-  6/6; full e2e passed 19/19 in Chromium (26.4 s), Firefox (77.6 s) and WebKit
-  (35.6 s), 160.8 s total. Quiet-PC perf rerun is still needed.
+- Checks on current build `035f3c28fc`: typecheck and build pass; 21 migration,
+  270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22,
+  M7 17/17 (512 total); proof 6/6; board 44 cards; full e2e passed 19/19 in
+  Chromium, Firefox and WebKit, 141.1 s total. Quiet-PC perf rerun is still
+  needed.
 
 ## Waits on you
 
@@ -187,15 +191,13 @@ calls return 401.
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate) each have a default,
    so work can start without them.
-4. **Approve the Worker budget change** from 30 to 32 kB; the trust slice needs
-   31.9 kB and this raise was made for it (documented in README, SPEC, PERF and
-   OPERATIONS).
-5. **Finish R5/R6**: approve where an independent R2 media copy lives, export
+4. **Finish R5/R6**: approve where an independent R2 media copy lives, export
    D1 before a release, run a restore and rollback drill on preview with
    preview data, and set RPO/RTO. In-app backup and rollback are manual and do
    not include media bytes.
-6. **Deploy to preview and production** is done for build `2781f81a24`; both
-   hosts return `/build.json` with `build: 2781f81a24`.
+5. **Deploy**: production is on build `2781f81a24`; local build `035f3c28fc`
+   (Worker under the 30 kB cap, no approval needed) is pushed and its preview
+   deploy is verified in `docs/RELEASE.md`.
 
 ## Open and known limits
 

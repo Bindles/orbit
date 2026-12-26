@@ -346,6 +346,9 @@ async function headersFile() {
     '  Strict-Transport-Security: max-age=31536000; includeSubDomains',
     `  Content-Security-Policy: ${csp}`,
     '',
+    '/privacy',
+    '  Content-Type: text/html; charset=utf-8',
+    '',
     ...immutable.flatMap((path) => [path, '  Cache-Control: public, max-age=31536000, immutable', '']),
   ].join('\n')
 }
@@ -423,8 +426,10 @@ async function copyStatic() {
     }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
-  // A static page, readable without JavaScript; the Worker serves it at /privacy.
-  await writeFile(path.join(pub, 'privacy.html'), privacyPage(PRIVACY), 'utf8')
+  // A static page, readable without JavaScript; served at /privacy and /privacy.html.
+  const privacyHtml = privacyPage(PRIVACY)
+  await writeFile(path.join(pub, 'privacy.html'), privacyHtml, 'utf8')
+  await writeFile(path.join(pub, 'privacy'), privacyHtml, 'utf8')
   const icons = [
     'icon-192.png',
     'icon-512.png',
@@ -456,6 +461,8 @@ async function copyStatic() {
     path.join(pub, 'build.json'),
     JSON.stringify({ app: 'orbit', version: pkg.version, build: version }) + '\n',
   )
+  // Schema SQL is fetched from assets when the Worker boots, not bundled.
+  await cp(path.join(root, 'src/migration-steps.json'), path.join(pub, 'migrations.json'))
   return version
 }
 
@@ -587,7 +594,7 @@ async function appBuild() {
     ['startup client', startupGz, 55 * 1024],
     ['lazy chunks+css', lazyGz, 55 * 1024],
     ['client total', total, 95 * 1024],
-    ['worker.js', gz['worker.js'], 32 * 1024],
+    ['worker.js', gz['worker.js'], 30 * 1024],
   ]
   const over = budgets.filter(([, size, max]) => size > max)
   if (over.length) {
