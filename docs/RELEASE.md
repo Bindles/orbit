@@ -5,6 +5,38 @@
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 
+## Admin visual review release (26 December 2026, build `3c6a4962df`)
+
+- Local checks: typecheck, build (95 kB client / 30 kB Worker caps), `bun run check`
+  (519 total: 21 migration, 277 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8,
+  lazy 7/7, M6 22/22, M7 17/17), proof 6/6, board 44 cards, e2e 21/21 in
+  Chromium (43.3 s) and WebKit (44.7 s), Firefox 21/21 on rerun (67.3 s; first
+  full run had one timeout in the unrelated locate cards test).
+- Sizes: counted client total 90,567 B gzip / 88.4 kB print (6,713 B under the
+  97,280 B cap); `app.js` 33,049 B gzip; startup 48,178 B; lazy chunks+CSS
+  42,389 B; Worker 30,321 B gzip / 30,720 B cap (399 B under).
+- Visual review at 390 × 844 px as owner of a temporary preview test circle:
+  Admin dashboard, circle colour, backup download (ZIP and filename), saved
+  copies list with 8 rows, rollback restore, restore refusal for a non-empty
+  circle and an invalid file, Delete my data, Settings and People. Fixed copy
+  labels, stale saved-copy list after colour change, empty state hint, restore
+  confirm/refusal wording, Delete my data confirm/toast wording, People invite
+  hint, saved-copy row layout, Settings switch overflow and heading spacing.
+  Screenshots before/after are in `docs/screens/` (`after-admin-bottom-390.png`,
+  `after-settings-toggles-390.png` shown to Nick).
+- Preview deploy `orbit-admin-visual-20261226-preview`: published build
+  `3c6a4962df`; `/build.json` and `/api/health` returned `3c6a4962df`;
+  `/privacy` returned `200 text/html; charset=utf-8`; `/migrations.json` and
+  `/shell.json` returned 200 JSON; unauthenticated `GET /api/backup` and
+  `POST /api/restore` returned 401. Preview is published on build `3c6a4962df`.
+- Code commit `d4e7335`, pushed to `main`. Production was not deployed and stays
+  on `2781f81a24`. No restore drill, no R2 spend or cron, no install. Temporary
+  preview test circle deleted (old token and key 401).
+- Still open: quiet-PC cold gates; real-phone checks including backup media;
+  R5/R6 independent R2 media copy, scheduled D1 export, preview restore and
+  rollback drill, and RPO/RTO (waiting for Nick's morning review of
+  `docs/RECOVERY-PLAN.md`).
+
 ## Client size trim release (26 December 2026, build `3f81a05bac`)
 
 - Local checks: typecheck, build (30 kB Worker cap), `bun run check` (517

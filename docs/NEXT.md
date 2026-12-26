@@ -190,3 +190,29 @@ That is the fastest check: 5 cold runs on the local production build, about one
 minute. It reports cold FCP, cold room open, People switch and cold startup
 bytes, and fails if any cold gate misses. The last clean pass was on
 `5dc004134c`; `cb8b439435` and the follow-up build still need a quiet run.
+
+## Status after admin visual review card (26 December 2026, build `3c6a4962df`)
+
+Owner visual pass on preview at 390 × 844 px found real issues and fixed them:
+saved-copy rows used half-width, full-height Restore buttons with no gaps;
+Settings switches filled the text-input width and ran off screen; This device
+and Your data headings sat tight under the button row; saved copies stayed
+empty after a colour change until the sheet reopened; colour labels showed raw
+keys (`tide to midnight`); recent changes did not say they were colour
+changes; the saved-copy empty state did not say how copies are made; the
+restore confirm contradicted itself on a non-empty circle and the refusal toast
+was vague; Delete my data only mentioned messages though it also removes
+photos, voice notes and moments; and the People invite hint was cryptic.
+Long circle names already truncate cleanly in the top bar and show full in
+Settings; backup download, filename, rollback restore, non-empty/invalid
+restore refusals and People fit at 390 px.
+
+Sizes: client total 90,567 B gzip / 88.4 kB print (6,713 B under cap), Worker
+30,321 B gzip (399 B under cap). Checks (all green): `bun run check` 519
+(21 migration, 277 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7,
+M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e 21/21 in Chromium and
+WebKit, Firefox 21/21 on rerun after one unrelated locate timeout. Preview
+published `orbit-admin-visual-20261226-preview` on build `3c6a4962df`; temp
+circle deleted. Production stays `2781f81a24`; no restore drill, R2 spend,
+cron or install. Recovery plan approvals still wait for Nick. Still open: a
+real-phone pass, quiet-PC launch run, and the three recovery approvals.

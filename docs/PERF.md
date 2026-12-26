@@ -3,6 +3,12 @@
 Speed and memory numbers and method. Scope and rules live in [docs/SPEC.md](SPEC.md).
 Measured locally on the production build on 2026-12-24.
 
+## Admin visual review (26 December 2026, build `3c6a4962df`)
+
+- **Counted client total**: 90,366 → **90,567 B gzip** (88.4 kB print, **+201 B**; 6,713 B under the 95 kB / 97,280 B cap). `app.js` 33,049 B gzip (unchanged); startup client 48,178 B; lazy chunks+CSS 42,389 B; Worker 30,321 B gzip (399 B under the 30,720 B cap).
+- **What changed**: small CSS for compact saved-copy rows and 50 px switches plus heading spacing; admin copy formatting/refresh and wording changes; no new request, dependency or schema change.
+- **Checks**: `bun run check` pass **519** (21 migration, 277 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e **21/21** in Chromium (43.3 s) and WebKit (44.7 s), Firefox **21/21** on rerun (67.3 s; first full run had one timeout in the unrelated locate cards test). No quiet-PC timing run.
+
 ## Client size trim (26 December 2026, build `3f81a05bac`)
 
 - **Counted client total**: 95,299 → **90,366 B gzip** (93.2 → **88.3 kB print**, **-4,933 B**); startup client 48,301 → **48,177 B** (47.1 kB print); lazy chunks+CSS 46,998 → **42,189 B**. Full table in `docs/NEXT.md`.

@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.27] — 2026-12-26
+
+Admin dashboard and backup screen visual review, local build `3c6a4962df`.
+
+- **Phone layout (390 px)**: saved-copy rows now use a compact **Restore** button beside a wrapping label with 8 px gaps, instead of half-width buttons stretched to each row height; Settings switches stay 50 px wide inside the sheet (they previously filled `.field input` width and ran off screen); **This device** and **Your data** headings gain 14 px top spacing after the button row.
+- **Wording and states**: saved copies refresh right after a circle colour change; colour labels show display names (**Colour: Midnight to Dawn**); recent changes say **Colour: Dawn · …**; empty state reads **No saved copies yet. A copy is saved before a restore, rollback, colour change or Delete my data.**; restore confirm says **Restore this backup? This replaces messages, moments and media. It only works in an empty circle.**; non-empty refusal toast says **Circle is not empty. Use an empty circle.** (41 chars); delete confirm names **messages, photos, voice notes and moments** and toast says **Your data is deleted.**; People invite hint says **Links last 24 hours or work once.**
+- **Checks and tests**: `bun run check` pass **519** (21 migration, 277 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e **21/21** in Chromium (43.3 s) and WebKit (44.7 s), Firefox **21/21** on rerun (67.3 s; first full run had one timeout in the unrelated locate cards test). New browser tests cover the 390 px layout, saved-copy refresh and display names, restore refusal text, Delete my data wording and People invite hint. Screenshots before and after are in `docs/screens/` (`before-*`, `after-*`).
+- **Sizes**: counted client total 90,366 → **90,567 B gzip** (88.4 kB print, +201 B; 6,713 B under the 95 kB cap), `app.js` 33,049 B gzip, startup client 48,178 B, lazy chunks+CSS 42,389 B, Worker 30,321 B gzip (399 B under the 30,720 B cap). No new request, dependency or schema change.
+- **Review scope**: owner of preview test circle `Long circle name for visual review 1226` (manually reviewed Admin colour + recent changes, backup download ZIP and filename, saved copies list with 8 rows, rollback restore, restore refusals for non-empty and invalid files, Delete my data, Settings and People at 390 px; backup ZIP downloaded as `orbit-backup-Long-circle-name-for-visual-review-1226-2026-12-26.zip`, rollback restored settings, Delete my data made a content copy and removed own messages/moments). Test circle deleted (old token and key 401). No production change, no restore drill, no R2 spend or cron, no install.
+- **Deploy**: code commit `d4e7335`, pushed to `main`; preview published `orbit-admin-visual-20261226-preview` on build `3c6a4962df`. Preview returned `/build.json` and `/api/health` with `3c6a4962df`, `/privacy` as `200 text/html; charset=utf-8`, `/migrations.json` and `/shell.json` as `200 application/json`, and 401 for unauthenticated `GET /api/backup` and `POST /api/restore`. Production stays on build `2781f81a24` and was not touched.
+
 ## [1.3.26] — 2026-12-26
 
 Client size trim, local build `3f81a05bac`.

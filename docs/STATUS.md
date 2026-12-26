@@ -3,22 +3,24 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest build `3f81a05bac` (version `0.9.0`), branch `main`, commit `bdea361`,
-with a smaller client (counted total **88.3 kB print**) and circle media bytes
-kept in backup, restore and rollback under the same 30 kB Worker cap.
+Latest build `3c6a4962df` (version `0.9.0`), branch `main`, commit `d4e7335`,
+with the Admin dashboard and backup screens reviewed by eye at 390 px and
+polished (saved-copy rows, switch overflow, wording and empty states) under the
+same 95 kB client and 30 kB Worker caps.
 
 - Production (live): https://orbit-1e0esj.freebuff.site/ (currently build `2781f81a24`)
-- Preview: https://orbit-1e0esj-preview.freebuff.site/ (published build `3f81a05bac`)
+- Preview: https://orbit-1e0esj-preview.freebuff.site/ (published build `3c6a4962df`)
 
-Preview was published on build `3f81a05bac` with requestId
-`orbit-client-trim-20261226-preview`; `/build.json` and `/api/health` returned
-`3f81a05bac`, `/privacy` returned `200 text/html; charset=utf-8`,
-`/migrations.json` returned `200 application/json` with 137 SQL keys and 13
-extension keys, `/shell.json` returned `200 application/json` with immutable
-cache headers, and unauthenticated `GET /api/backup` and `POST /api/restore`
-returned 401. Production stays on build `2781f81a24` and was not touched.
+Preview was published on build `3c6a4962df` with requestId
+`orbit-admin-visual-20261226-preview`; `/build.json` and `/api/health` returned
+`3c6a4962df`, `/privacy` returned `200 text/html; charset=utf-8`,
+`/migrations.json` and `/shell.json` returned `200 application/json`, and
+unauthenticated `GET /api/backup` and `POST /api/restore` returned 401.
+Production stays on build `2781f81a24` and was not touched.
 
 ## Done
+
+- Admin visual review and phone polish (26 December 2026, build `3c6a4962df`, code commit `d4e7335`): reviewed Admin dashboard, backup download, saved copies, rollback, restore refusals, Delete my data, Settings and People as the owner of a temporary preview test circle at 390 × 844 px. Fixed: saved-copy rows stretched Restore buttons full height and half width with no row gaps; Settings switches filled `.field input` width and ran past the screen edge; **This device** / **Your data** headings sat tight under the button row; saved copies stayed stale after a colour change; colour copy labels showed raw keys (now **Colour: Midnight to Dawn**); recent changes now say **Colour: Dawn · …**; saved-copy empty state explains how copies are made; restore confirm and non-empty refusal text are clear and match (**Circle is not empty. Use an empty circle.**, 41 chars); Delete my data confirm names messages, photos, voice notes and moments and toast says **Your data is deleted.**; People invite hint says **Links last 24 hours or work once.** Long circle name truncates with ellipsis in the top bar and shows full in Settings; People fit at 390 px. Backup ZIP downloaded with the long-name filename and rollback/Delete my data behaved as expected. Added unit source checks and two browser tests (21 e2e flows). Sizes: counted client total **90,567 B gzip** (88.4 kB print, +201 B; 6,713 B under the 95 kB cap), `app.js` 33,049 B gzip, startup 48,178 B, lazy 42,389 B, Worker 30,321 B gzip (399 B under 30,720 B). Checks: `bun run check` pass **519** (21 migration, 277 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e **21/21** in Chromium (43.3 s) and WebKit (44.7 s), Firefox **21/21** on rerun (67.3 s; first full run had one timeout in the unrelated locate cards test). Preview published `orbit-admin-visual-20261226-preview` on build `3c6a4962df`, verified routes; preview test circle deleted (old token/key 401). No production deploy, no restore drill, no R2 spend or cron, no install. Before/after screenshots: `docs/screens/before-*` and `docs/screens/after-*` (two after shots: `after-admin-bottom-390.png`, `after-settings-toggles-390.png`).
 
 - Client size trim (26 December 2026, build `3f81a05bac`): counted client total **95,299 → 90,366 B gzip** (93.2 → **88.3 kB print**, -4,933 B); `app.js` 33,174 → **33,049 B gzip**; startup client 48,301 → **48,177 B**; lazy chunks+CSS 46,998 → **42,189 B**; Worker 30,321 → **30,320 B gzip** (94,717 B raw, 400 B under the 30,720 B cap). Removed duplicate `people.css` (2,120 B gzip; `features.css` already held the same People/sheet/button rules and serves People now); moved icon sprite, prompt decks and empty art from a lazy JS chunk to cached static `/shell.json`
   (11,043 B raw / 3,265 B gzip, fetched after first input or Play open; counting it gives full client 93,631 B = 91.4 kB, still 3,649 B under cap); split install/privacy/Orbit Now helpers from `settings` into lazy `chunks/install` (settings 6,513 → 5,054 B); moved 4 lazy-only notice strings out of `app.js`. Circle media backup/rollback unchanged; cold boot still makes **4 requests** (no new request at boot). Loaded local `perf:launch` median (UnrealEditorFortnite running): cold FCP 216 ms, repeat FCP 200 ms, repeat room 327.7 ms, cold room 588.7 ms, People 91.8 ms, Play 189 ms, cold startup bytes **42,815 B PASS** (42,777–42,849), repeat requests 3; timing gates missed under load, quiet-PC pass open. Checks: `bun run check` pass **517** (21 migration, 275 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e **19/19** in Chromium (39.1 s), Firefox (67.3 s) and WebKit (40.1 s), 174.1 s total. Full before/after table in `docs/NEXT.md`.
