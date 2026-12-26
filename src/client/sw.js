@@ -10,37 +10,21 @@ const SHARE_TTL = 24 * 60 * 60 * 1000
 const SHELL = [
   '/',
   '/app.js?v=__V__',
-  /*__LAZY_CHUNKS__*/
   '/styles.css?v=__V__',
   '/chat.css?v=__V__',
-  '/features.css?v=__V__',
-  '/people.css?v=__V__',
   '/offline.html',
   '/offline.css',
-  '/mini',
-  '/mini.js?v=__V__',
-  '/mini.css?v=__V__',
-  '/manifest.webmanifest',
-  '/mini.webmanifest',
   '/icon-192.png',
-  '/icon-512.png',
-  '/icon-maskable.png',
-  '/apple-touch-icon.png',
-  '/favicon.png',
-  '/favicon.svg',
-  '/widget-192.png',
-  '/widget-512.png',
-  '/widget-maskable.png',
-  '/widget-apple-touch-icon.png',
 ]
 
-// Versioned requests never change under the same URL, so they are safe to keep.
-const HASHED = /[?&]v=[0-9a-f]{6,}/
-// The two HTML documents pick the versioned assets a launch asks for, so a new
-// worker always fetches them fresh. Everything else is content-versioned or
-// revalidated by ETag (`max-age=0, must-revalidate`), so the HTTP cache can
-// answer it instead of downloading the whole shell a second time on install.
-const RELOAD = new Set(['/', '/mini'])
+// Versioned assets and content-hashed lazy chunks never change under the same
+// URL: serve them from disk and cache them on first use. Everything else
+// (mini, icons, other CSS) is cached when the app asks for it.
+const HASHED = /(?:[?&]v=[0-9a-f]{6,})|(?:^\/chunks\/[^/]+-[A-Za-z0-9_-]{6,}\.js$)/
+// The HTML shell picks the versioned assets a launch asks for, so a new
+// worker always fetches it fresh. The rest is runtime-cached on first use, so
+// a cold install does not download every chunk before taking over.
+const RELOAD = new Set(['/'])
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -264,8 +248,8 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Versioned JS/CSS: straight from disk, no network at all.
-  if (HASHED.test(url.search)) {
+  // Versioned JS/CSS and hashed chunks: straight from disk, no network at all.
+  if (HASHED.test(url.pathname + url.search)) {
     event.respondWith(
       caches
         .match(request)

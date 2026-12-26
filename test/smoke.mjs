@@ -296,12 +296,11 @@ async function checkSwInstall(swText) {
   const ok =
     resolved === true &&
     skipped &&
-    expected >= 15 &&
+    expected >= 5 &&
     added.length === expected &&
-    reload.length === 2 &&
+    reload.length === 1 &&
     reload.includes('/') &&
-    reload.includes('/mini') &&
-    added.filter((a) => a.cache === 'default').length === expected - 2
+    added.filter((a) => a.cache === 'default').length === expected - 1
   return { ok, why: JSON.stringify({ resolved, skipped, expected, count: added.length, reload }) }
 }
 
@@ -376,7 +375,7 @@ const run = async () => {
   const swUpgrade = sw.status === 200 ? await checkSwUpgrade(sw.text) : { ok: false, why: 'sw fetch failed' }
   ok('service worker reloads rejoin and invite windows after a shell upgrade', swUpgrade.ok, swUpgrade.why)
   const swInstall = sw.status === 200 ? await checkSwInstall(sw.text) : { ok: false, why: 'sw fetch failed' }
-  ok('service worker install refetches only the HTML shell; other URLs use the HTTP cache', swInstall.ok, swInstall.why)
+  ok('service worker install caches only the first-screen shell and offline page', swInstall.ok, swInstall.why)
   const miniShell = await call('/mini', { origin: null })
   ok(
     'widget shell serves HTML',
@@ -490,6 +489,20 @@ const run = async () => {
       homeCsp.includes("object-src 'none'") &&
       baseHeaders(home),
     homeCsp,
+  )
+  const immutableCache = (res) => String(res.headers.get('cache-control') || '').includes('immutable')
+  const revalidateCache = (res) => {
+    const value = String(res.headers.get('cache-control') || '')
+    return value.includes('max-age=0') && value.includes('must-revalidate')
+  }
+  ok(
+    'versioned JS/CSS are immutable; shell, sw.js and build probe revalidate',
+    immutableCache(js) && immutableCache(sw) === false && revalidateCache(sw) && revalidateCache(home),
+    JSON.stringify({
+      js: js.headers.get('cache-control'),
+      sw: sw.headers.get('cache-control'),
+      home: home.headers.get('cache-control'),
+    }),
   )
   ok(
     'mini, bundles, manifest, privacy page and its CSS, and service worker carry the headers',

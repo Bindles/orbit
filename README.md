@@ -34,11 +34,13 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client: a small boot
-core (32.3 kB gzip) plus lazy feature chunks, a lazy shell chunk (icons, prompt
+core (32.2 kB gzip) plus lazy feature chunks, a lazy shell chunk (icons, prompt
 decks, empty art), lazy `chat.css`, `features.css` and `people.css`, all loaded
-on demand and cached by the service worker. Cold startup transfers **42,620 B**
-(down from 82,005 B, -48.0%); startup shell 46.9 kB gzip, lazy chunks+CSS
-44.8 kB gzip, total shipped **91.7 kB** (under Nick's 95 kB cap). One Cloudflare Worker
+on demand and cached by the service worker. The worker precaches only the
+first-screen shell and serves versioned assets cache-first; versioned JS/CSS
+uses one-year immutable headers. Cold startup transfers about **42.6 kB**
+(42,574–42,645 B measured; down from 82,005 B, -48.0%); startup shell 46.9 kB
+gzip, lazy chunks+CSS 44.8 kB gzip, total shipped **91.6 kB** (under Nick's 95 kB cap). One Cloudflare Worker
 (28.9 kB gzip, with a small WASM image codec), D1 for data, R2 for media,
 managed realtime for the live socket, and a small Rust shell for Windows. The
 build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
@@ -98,7 +100,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 488 checks
+bun run check              # typecheck, build, server, reset, 489 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -603,18 +605,28 @@ it opens production.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
   `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
   the client total or 30 kB for the Worker. Total shipped client gzip is
-  91.7 kB on build `5dc004134c`, under the 95 kB cap.
+  91.6 kB on build `b49548c176`, under the 95 kB cap.
 - **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
   paint is <=125 ms, cold room open <=320 ms, cold startup bytes are
   <=43,000 B and People's first switch is <=42.7 ms. Build `5dc004134c` met all
-  four: 120 ms, 309.2 ms, 42,620 B and 31.9 ms (range 31.1–35.7 ms). Play switch
-  was 145.7 ms and is now 79.1 ms (range 66–90 ms); the 120 ms lazy warm-up keeps
-  send at 61.3 ms.
+  four on a quiet PC: 120 ms, 309.2 ms, 42,620 B and 31.9 ms (range 31.1–35.7 ms).
+  On build `b49548c176` startup bytes pass at 42,616 B median (42,574–42,645 B);
+  the FCP, room and People gates still need a quiet-PC rerun (the loaded run was
+  discarded). Play switch was 145.7 ms and is now 79.1 ms (range 66–90 ms);
+  the 120 ms lazy warm-up keeps send at 61.3 ms.
+- **Live cold launch.** Versioned JS/CSS and chunks return one-year immutable
+  headers; the service worker precaches only 7 shell entries and serves hashed
+  chunks cache-first, with the deploy update path kept. Cold app requests are
+  4 (was 12) and cold wire bytes are 44.6 kB (was ~65.3 kB). On production
+  (Chromium Pixel 7 profile, unthrottled, 5 warm-browser trials): cold FCP
+  248 ms median (232–276 ms; target <1.5 s), repeat FCP 124 ms and room title
+  170 ms median (target <700 ms). One `/api/boot` request took 5,969 ms; FCP
+  stayed 256 ms on that trial. See `docs/PERF.md` for the TTFB floor and caveats.
 - **Boot core + lazy chunks.** The first screen loads only the core; Play,
   People, Moments, Settings, admin/checkup, gate, share target, locate, palette,
   media and live realtime are content-hashed chunks loaded on first use and
-  precached by the service worker. A failed load shows a clear retry message.
-  `/build.json` reports the running app version and build hash.
+  cached by the service worker on first tap. A failed load shows a clear retry
+  message. `/build.json` reports the running app version and build hash.
 - **No blur on the conversation.** `backdrop-filter` on a scrolling list is the
   most expensive thing an old phone can be asked to paint, so message bubbles
   and the composer are opaque.

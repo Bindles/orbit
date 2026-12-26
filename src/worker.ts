@@ -303,17 +303,30 @@ function cleanupStatements(env: Env) {
   ]
 }
 
-function boot(env: Env): Promise<void> {
+async function sweepExpired(env: Env): Promise<void> {
+  try {
+    const now = Date.now()
+    const due = await env.DB.prepare(EXPIRY_CHECK_SQL)
+      .bind(now - SESSION_TTL, now - RESERVE_TTL)
+      .first<{ expired_sessions?: number; expired_seats?: number }>()
+    if (Number(due?.expired_sessions || 0) > 0 || Number(due?.expired_seats || 0) > 0) {
+      await env.DB.batch(cleanupStatements(env))
+    }
+  } catch (e) {
+    // Housekeeping must never fail or delay a request. Auth still rejects an
+    // expired session on its own; this only removes old rows.
+    console.error('orbit expiry sweep error', e)
+  }
+}
+
+function boot(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!booted) {
     booted = (async () => {
+      // Wait only for the schema check the request needs. Expired-session and
+      // expired-seat sweeping runs after the response, so the first cold
+      // request does not pay an extra serial D1 round trip.
       await migrate(env.DB)
-      const now = Date.now()
-      const due = await env.DB.prepare(EXPIRY_CHECK_SQL)
-        .bind(now - SESSION_TTL, now - RESERVE_TTL)
-        .first<{ expired_sessions?: number; expired_seats?: number }>()
-      if (Number(due?.expired_sessions || 0) > 0 || Number(due?.expired_seats || 0) > 0) {
-        await env.DB.batch(cleanupStatements(env))
-      }
+      ctx.waitUntil(sweepExpired(env))
     })().catch((e) => {
       booted = null
       throw e
@@ -3353,7 +3366,7 @@ export default {
           url.pathname !== '/api/config' &&
           !url.pathname.startsWith('/api/m/') &&
           !url.pathname.startsWith('/api/t/')
-        if (needsDb) await boot(env)
+        if (needsDb) await boot(env, ctx)
         return secure(await api(req, env, ctx, url), req, url)
       } catch (e) {
         console.error('orbit api error', url.pathname, e)

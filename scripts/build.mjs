@@ -323,6 +323,20 @@ async function indexCspHash() {
 // them through the Worker, and to API and client-route responses.
 async function headersFile() {
   const csp = appCsp(await indexCspHash())
+  // Versioned JS/CSS and content-hashed chunks never change under the same URL.
+  // Let the browser reuse them for a year without a revalidation round trip.
+  // The HTML shell, sw.js and build.json keep the platform's revalidate default
+  // so a new deploy lands.
+  const immutable = [
+    '/app.js',
+    '/styles.css',
+    '/chat.css',
+    '/features.css',
+    '/people.css',
+    '/mini.js',
+    '/mini.css',
+    '/chunks/*',
+  ]
   return [
     '/*',
     '  X-Content-Type-Options: nosniff',
@@ -332,6 +346,7 @@ async function headersFile() {
     '  Strict-Transport-Security: max-age=31536000; includeSubDomains',
     `  Content-Security-Policy: ${csp}`,
     '',
+    ...immutable.flatMap((path) => [path, '  Cache-Control: public, max-age=31536000, immutable', '']),
   ].join('\n')
 }
 
@@ -405,13 +420,6 @@ async function copyStatic() {
     }
     if (f === 'mini.html') {
       text = text.replace('<!--ICONS-->', sprite.mini).replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><')
-    }
-    if (f === 'sw.js') {
-      // Lazy chunks carry a content hash in the file name, so the worker can
-      // precache them once at install for offline use and never needs a version
-      // query on them.
-      const chunks = (await listChunks()).map((c) => `  '/${c}',`).join('\n')
-      text = text.replace('/*__LAZY_CHUNKS__*/', chunks)
     }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }

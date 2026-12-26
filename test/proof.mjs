@@ -52,7 +52,7 @@ const badShell = shell.filter((url) => {
 })
 check(
   'shell cache list has no API or token URLs',
-  shell.length >= 18 && badShell.length === 0,
+  shell.length >= 5 && badShell.length === 0,
   badShell.length ? `bad: ${badShell.join(', ')}` : `${shell.length} shell entries, all static`,
 )
 

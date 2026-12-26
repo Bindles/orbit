@@ -4362,12 +4362,10 @@ function kickIdle() {
 function scheduleIdle() {
   if (idleStarted) return
   idleStarted = true
-  // Warm common chunks after the first usable frame or first input, never before
-  // startup bytes are captured at that frame.
+  // Warm common chunks only after the first user input. A cold launch asks for
+  // the first screen and nothing else; startup bytes are captured before this.
   const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'input', 'focusin', 'click', 'change']
   for (const name of events) window.addEventListener(name, kickIdle, { once: true, passive: true })
-  requestAnimationFrame(kickIdle)
-  setTimeout(kickIdle, 700)
 }
 
 export function openSignInKeySheet(...args: any[]): any {

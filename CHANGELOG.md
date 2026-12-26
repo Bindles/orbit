@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.19] — 2026-12-26
+
+Live cold launch, asset caching and slim service worker, local build `b49548c176`.
+
+- **Live path**: versioned JS/CSS and `/chunks/*` now return `Cache-Control: public, max-age=31536000, immutable`; `/`, `/sw.js` and `/build.json` keep revalidation. The service worker precaches only 7 shell entries (was 36), serves hashed chunks cache-first and caches lazy assets on first use, keeping the deploy update path. Automatic idle/rAF chunk preloads are gone: lazy chunks warm only after the first pointer/key/input/focus/click/change. Worker `boot()` defers the expiry sweep with `ctx.waitUntil`, removing a serial D1 round trip.
+- **Live production (Chromium Pixel 7 profile, unthrottled, 5 warm-browser trials)**: cold FCP **248 ms** median (232–276 ms, 5/5 under 1.5 s); cold room title **477 ms** median (one 6,613 ms trial hit a 5,969 ms `/api/boot` TTFB spike while FCP stayed 256 ms); repeat FCP **124 ms**, room title **170 ms** (worst 231 ms, under 700 ms). Cold requests **12 → 4**; cold wire bytes **~65.3 → 44.6 kB**; SW install entries **36 → 7**. TTFB floor: nav 30–55 ms, `/api/boot` 110–190 ms typically. Fresh Playwright browser process first trial was 3,432–4,672 ms FCP while app requests finished in ≤330 ms; called out as browser-start/PC-load emulation caveat, not a real phone.
+- **Sizes**: `app.js` 33,014 B / 32.2 kB gzip, startup client 46.9 kB / 55 kB, lazy chunks+CSS 44.8 kB / 55 kB, total shipped **91.6 kB <= 95 kB**, Worker 28.9 kB / 30 kB.
+- **Local gates**: startup bytes cold **42,616 B** median (range 42,574–42,645 B; gate <=43,000 B) passes. Cold FCP, room open and People could not be measured on a quiet PC this session (Fortnite + `rustc` load gave 392 ms / 1,048.2 ms / 100 ms and was discarded, as before); last quiet run on `5dc004134c` passed all four gates. Quiet rerun on this build is still needed.
+- **Checks**: typecheck, build and `bun run check` pass (489 total: 21 migration, 252 feature, 155 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17); proof 6/6. Full e2e on this build: Chromium 18/18, Firefox 18/18, WebKit 17/18 (one 45 s timeout on the device-checkup flow under load); the timed-out flow passed alone in WebKit and the earlier WebKit `add a moment` flake passed alone too. Full WebKit rerun on a quiet PC is still needed.
+- **Deployed**: preview and production both publish `b49548c176`; `/build.json` checked on both; temporary live circle deleted and old token returned 401.
+
 ## [1.3.18] — 2026-12-26
 
 People first switch, Play paint and startup byte cuts, local build `5dc004134c`.

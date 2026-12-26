@@ -78,13 +78,13 @@ check(
 const swSource = readFileSync('src/client/sw.js', 'utf8')
 const buildSource = readFileSync('scripts/build.mjs', 'utf8')
 check(
-  'service worker precaches hashed feature chunks and lazy CSS',
-  swSource.includes('/*__LAZY_CHUNKS__*/') &&
-    swSource.includes("'/features.css?v=__V__'") &&
-    swSource.includes("'/chat.css?v=__V__'") &&
-    swSource.includes("'/people.css?v=__V__'") &&
-    buildSource.includes('chunkNames') &&
-    buildSource.includes("text.replace('/*__LAZY_CHUNKS__*/'"),
+  'service worker caches hashed feature chunks and lazy CSS on use and precaches only the first-screen shell',
+  swSource.includes("'/app.js?v=__V__'") &&
+    !swSource.includes('/*__LAZY_CHUNKS__*/') &&
+    swSource.includes('HASHED.test(url.pathname + url.search)') &&
+    swSource.includes('keep(request, res)') &&
+    swSource.includes("'/offline.html'") &&
+    buildSource.includes('chunkNames'),
 )
 check(
   'shell data (icons, prompt decks, empty art) is a lazy chunk and chat CSS loads after first screen',
