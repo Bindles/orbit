@@ -166,11 +166,8 @@ export async function sendPush(
   message: Record<string, unknown>,
 ): Promise<PushResult> {
   if (!env.VAPID_JWK) return 'error'
-  let endpointHost: string
   try {
-    const u = new URL(sub.endpoint)
-    if (u.protocol !== 'https:') return 'error'
-    endpointHost = u.host
+    if (new URL(sub.endpoint).protocol !== 'https:') return 'error'
   } catch {
     return 'error'
   }
@@ -197,10 +194,8 @@ export async function sendPush(
     })
     if (res.status === 201 || res.status === 200) return 'ok'
     if (res.status === 404 || res.status === 410) return 'gone'
-    console.warn('push rejected', res.status, endpointHost)
     return 'error'
-  } catch (e) {
-    console.warn('push failed', endpointHost, String(e).slice(0, 120))
+  } catch {
     return 'error'
   }
 }

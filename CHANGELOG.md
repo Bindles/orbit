@@ -3,6 +3,15 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.22] — 2026-12-26
+
+Next planning card, small size trim, local build `e96cdb3bf2`.
+
+- **Next plan**: added `docs/NEXT.md` with three ranked options (trust before 1.0: backup, restore and rollback; accessibility and real-device proof; Orbit Now tile polish), each with user benefit, work size and risk. Recommended option 1 and did not start it. It also records the quick cold-gate command for an idle PC: `bun run build && bun run perf:launch`.
+- **Size trim**: removed dead `.install-card:active` CSS (real install card already uses `.card-row:active`), duplicate modern-CSS fallbacks and legacy `-webkit-overflow-scrolling` from lazy CSS, push failure console warnings, one duplicate nosniff header on thumbnails (the outer `secure()` still sets it), and shortened the preview-off spark copy. Worker 29.6 → **29.5 kB gzip**, lazy chunks+CSS 44.8 → **44.7 kB gzip**; startup client **47.1 kB**, total **91.9 kB**, app 32.4 kB. All remain under budget.
+- **Phone doc**: `docs/PHONE_TEST.md` now has 13 steps: added edge/safe-area padding check (portrait and landscape) and replaced step 11 with the offline **You are offline.** bar, 44 px **Retry**, last room, Retry while offline (**Still offline. Try again.**), and recovery online.
+- **Checks**: typecheck, build and `bun run check` pass **494** (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19 in Chromium, Firefox and WebKit** (28.6 s, 42.3 s, 30.6 s; 123.8 s total). Quiet-PC cold gates were not run and still need Nick.
+
 ## [1.3.21] — 2026-12-26
 
 M5 native-feel pass, local build `cb8b439435`, code commit `6849671`.

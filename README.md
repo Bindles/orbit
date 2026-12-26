@@ -40,8 +40,8 @@ on demand and cached by the service worker. The worker precaches only the
 first-screen shell and serves versioned assets cache-first; versioned JS/CSS
 uses one-year immutable headers. Cold startup transfers about **42.6 kB**
 (42,574–42,645 B measured; down from 82,005 B, -48.0%); startup shell 46.9 kB
-gzip, lazy chunks+CSS 44.8 kB gzip, total shipped **91.6 kB** (under Nick's 95 kB cap). One Cloudflare Worker
-(29.6 kB gzip, with a small WASM image codec), D1 for data, R2 for media,
+gzip, lazy chunks+CSS 44.7 kB gzip, total shipped **91.9 kB** (under Nick's 95 kB cap). One Cloudflare Worker
+(29.5 kB gzip, with a small WASM image codec), D1 for data, R2 for media,
 managed realtime for the live socket, and a small Rust shell for Windows. The
 build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
 chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB.
@@ -618,14 +618,15 @@ it opens production.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
   `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
   the client total or 30 kB for the Worker. Total shipped client gzip is
-  91.9 kB on build `cb8b439435`, under the 95 kB cap; `app.js` is 33,127 B gzip.
+  91.9 kB on build `e96cdb3bf2` (lazy 44.7 kB, Worker 29.5 kB), under the
+  95 kB cap; `app.js` is 33,127 B gzip.
 - **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
   paint is <=125 ms, cold room open <=320 ms, cold startup bytes are
   <=43,000 B and People's first switch is <=42.7 ms. Build `5dc004134c` met all
   four on a quiet PC: 120 ms, 309.2 ms, 42,620 B and 31.9 ms (range 31.1–35.7 ms).
-  On build `cb8b439435` startup bytes pass at 42,854 B median (42,806–42,887 B);
+  On build `cb8b439435` startup bytes passed at 42,854 B median (42,806–42,887 B);
   the FCP, room and People gates still need a quiet-PC rerun (both loaded runs
-  were discarded). Play switch was 145.7 ms and is now 79.1 ms (range 66–90 ms);
+  were discarded). A quiet rerun on `e96cdb3bf2` is also still needed. Play switch was 145.7 ms and is now 79.1 ms (range 66–90 ms);
   the 120 ms lazy warm-up keeps send at 61.3 ms.
 - **Live cold launch and boot cache.** Versioned JS/CSS and chunks return
   one-year immutable headers; the service worker precaches only 7 shell entries

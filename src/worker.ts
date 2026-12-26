@@ -1146,7 +1146,7 @@ function pushCopy(
   if (msg.kind === 'spark') {
     return {
       title: `${author} sparked something`,
-      body: preview ? String(msg.body || 'A prompt for the circle.').slice(0, 140) : 'Open Orbit to see the prompt.',
+      body: preview ? String(msg.body || 'A prompt.').slice(0, 140) : 'Open Orbit to see it.',
     }
   }
   if (!preview) return { title: author, body: 'New message. Open Orbit to read it.' }
@@ -1217,7 +1217,6 @@ function thumbHeaders(type: string, length: number, source: string, width: numbe
   headers.set('content-type', type)
   headers.set('cache-control', 'private, max-age=604800, immutable')
   headers.set('content-length', String(length))
-  headers.set('x-content-type-options', 'nosniff')
   headers.set('x-thumb', source)
   headers.set('x-thumb-width', String(width))
   return headers

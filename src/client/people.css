@@ -33,7 +33,6 @@
   max-height: calc(86dvh - var(--nav));
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   will-change: transform;
   background: linear-gradient(180deg, var(--sheet-a), var(--sheet-b));
   border: 1px solid var(--line-strong);

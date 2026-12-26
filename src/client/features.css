@@ -1404,14 +1404,10 @@
   left: 50%;
   bottom: 0;
   transform: translateX(-50%);
-  width: 100%;
-  max-width: 560px;
   width: min(100%, 560px);
-  max-height: 86vh;
   max-height: calc(86dvh - var(--nav));
   overflow-y: auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
   will-change: transform;
   background: linear-gradient(180deg, var(--sheet-a), var(--sheet-b));
   border: 1px solid var(--line-strong);
@@ -1921,7 +1917,6 @@
 
 .lightbox img {
   max-width: 100%;
-  max-height: calc(100vh - 180px);
   max-height: calc(100dvh - 180px);
   border-radius: 14px;
   box-shadow: 0 30px 80px -30px #000;
@@ -2547,7 +2542,6 @@
     left: 0;
     transform: none;
     width: 100%;
-    height: 100%;
     height: 100dvh;
     max-height: none;
     border-radius: 0;

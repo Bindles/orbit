@@ -644,3 +644,25 @@ run on this build.
   offline, then recovers online.
 - Deployed preview and production build `cb8b439435`; both published and both
   return the same `/build.json` and healthy `/api/health`.
+
+## Size trim and next plan — 26 December 2026, build `e96cdb3bf2`
+
+- **Worker**: 29.6 → **29.5 kB gzip**. Removed push failure console warnings
+  and shortened preview-off spark copy; a duplicate `nosniff` header on
+  thumbnails was dropped because the outer `secure()` still sets it.
+- **Lazy chunks+CSS**: 44.8 → **44.7 kB gzip**. Removed modern-CSS fallback
+  duplicates in `.sheet`, palette and sheet max-height rules, legacy
+  `-webkit-overflow-scrolling`, and dead `.install-card:active` CSS (real card
+  already uses `.card-row:active`); updated the M6 selector check to match.
+- **Other sizes**: `app.js` 32.4 kB gzip (33,127 B); startup client 47.1 kB;
+  client total **91.9 kB <= 95 kB**; Worker cap 30 kB.
+- **No timing run**: PC was not quiet and cold gates were not started. When
+  Fortnite and `rustc` are stopped, run `bun run build && bun run perf:launch`
+  for the 5-run local cold check (about one minute).
+- **Docs**: added `docs/NEXT.md` (three ranked options, recommendation trust
+  before 1.0); `docs/PHONE_TEST.md` now has 13 steps with edge/safe-area padding
+  and the offline Retry bar.
+- **Checks**: typecheck, build and `bun run check` pass **494** (21 migration,
+  252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22,
+  M7 17/17); proof 6/6; full e2e **19/19 in each browser** (Chromium 28.6 s,
+  Firefox 42.3 s, WebKit 30.6 s; 123.8 s total).

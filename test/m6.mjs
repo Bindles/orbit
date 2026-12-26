@@ -157,10 +157,7 @@ const safeAreaOk =
   hasRule('.gate {', 'calc(20px + var(--safe-r))') &&
   hasRule('.gate {', 'overscroll-behavior: contain') &&
   hasRule('button:active, a.btn:active {', 'filter: brightness(1.08)') &&
-  hasRule(
-    '.person-main:active, .card-row:active, .palette-item:active, .install-card:active {',
-    'transform: scale(0.985)',
-  ) &&
+  hasRule('.person-main:active, .card-row:active, .palette-item:active {', 'transform: scale(0.985)') &&
   css.includes('-webkit-tap-highlight-color: transparent') &&
   hasRule('button, a {', 'touch-action: manipulation')
 check(

@@ -144,8 +144,7 @@ a.btn:active {
 
 .person-main:active,
 .card-row:active,
-.palette-item:active,
-.install-card:active {
+.palette-item:active {
   transform: scale(0.985);
   background-color: var(--glass-2);
 }
