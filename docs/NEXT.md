@@ -161,6 +161,22 @@ media; R5/R6 independent R2 media copy, scheduled D1 export, preview restore and
 rollback drill with preview data, and RPO/RTO in `docs/OPERATIONS.md` /
 `docs/RELEASE.md`.
 
+## Recovery decision doc (26 December 2026)
+
+Wrote `docs/RECOVERY-PLAN.md` for Nick to approve in one read. It adds no
+bucket, cron job, trigger, code or spend. It recommends **RPO 24 h** and
+**RTO 4 h** for a lost room or database, and **RTO 1 h** for one lost media
+file, with the honest note that Orbit has no timed promise today. It gives
+estimated costs for a second R2 media copy at 10, 100 and 1,000 circles and
+for a daily D1 export kept 30 days in a private backup bucket. The three
+approval items at the top are the RPO/RTO numbers, the second R2 bucket with a
+$1 per month cap, and the daily D1 export run by GitHub Actions. Smallest
+automatic step first: daily D1 export. Still open after approval: build the
+export workflow, build the media copy, run the preview restore and rollback
+drill with preview data, and record the proven times in `docs/OPERATIONS.md`
+and `docs/RELEASE.md`. All costs are estimates with assumed prices named in
+the doc.
+
 ## Quick cold-gate check later
 
 The local cold gates need a quiet PC because Fortnite or `rustc` can use several
