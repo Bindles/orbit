@@ -178,7 +178,7 @@ export const ICON = {
 
 // A little piece of Orbit for empty screens: an open ring, a warm planet and
 // a couple of far-off stars. Inline so it follows the active accent.
-export const EMPTY_ORBIT = `<svg class="empty-orbit" viewBox="0 0 190 118" fill="none" aria-hidden="true">
+export let EMPTY_ORBIT = `<svg class="empty-orbit" viewBox="0 0 190 118" fill="none" aria-hidden="true">
   <ellipse cx="95" cy="60" rx="69" ry="25" transform="rotate(-11 95 60)" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 6" stroke-width="1.2"/>
   <ellipse cx="95" cy="60" rx="43" ry="15" transform="rotate(-11 95 60)" stroke="currentColor" stroke-opacity=".18" stroke-width="1"/>
   <circle cx="159" cy="48" r="3.5" fill="currentColor" fill-opacity=".9"/>
@@ -964,11 +964,11 @@ export function sparkIndexForToday(): number {
     h ^= seed.charCodeAt(i)
     h = Math.imul(h, 16777619)
   }
-  return Math.abs(h) % SPARKS.length
+  return Math.abs(h) % (SPARKS.length || 1)
 }
 
 export function todaysSpark(): Spark {
-  return SPARKS[sparkIndexForToday()]
+  return SPARKS[sparkIndexForToday()] || { c: 'Check-in', e: '🌤', p: 'One small win from today?' }
 }
 
 export function hasSparkToday(): boolean {
@@ -2527,7 +2527,7 @@ export function refreshCards() {
   }
   // One prompt a day, and it gets out of the way the moment the circle answers
   // it. The card is also the most discoverable way into the Play sheet.
-  if (!hasSparkToday()) {
+  if (SPARKS.length && !hasSparkToday()) {
     const spark = todaysSpark()
     cardsEl.append(
       el(
@@ -4425,32 +4425,97 @@ export function resetCheckupSent() {
   checkupSent = 0
 }
 const lazyError = () => toast('Could not load. Try again.', 2600)
-let featuresCss: Promise<void> | null = null
-function loadFeatureCss(): Promise<void> {
-  if (!featuresCss) {
-    featuresCss = new Promise((resolve) => {
-      const link = document.createElement('link')
-      link.rel = 'stylesheet'
-      const ver = document.querySelector('link[href*="styles.css"]')?.getAttribute('href')?.replace(/^.*styles\.css/, '') || ''
-      link.href = '/features.css' + ver
-      link.onload = link.onerror = () => resolve()
-      document.head.append(link)
-    })
-  }
-  return featuresCss
+const cssSlots: Record<string, Promise<void>> = {}
+function loadCss(file: string): Promise<void> {
+  const existing = cssSlots[file] as Promise<void> | undefined
+  if (existing) return existing
+  const p = new Promise<void>((resolve) => {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    const ver = document.querySelector('link[href*="styles.css"]')?.getAttribute('href')?.replace(/^.*styles\.css/, '') || ''
+    link.href = '/' + file + ver
+    link.onload = link.onerror = () => resolve()
+    document.head.append(link)
+  })
+  cssSlots[file] = p
+  return p
 }
-const featureLoad = <T>(load: () => Promise<T>) => () => loadFeatureCss().then(load)
-const loadPeople = lazyLoader(featureLoad(() => import('./features/people')), lazyError)
-const loadMoments = lazyLoader(featureLoad(() => import('./features/moments')), lazyError)
-const loadPlay = lazyLoader(featureLoad(() => import('./features/play')), lazyError)
-const loadSettings = lazyLoader(featureLoad(() => import('./features/settings')), lazyError)
-const loadAdmin = lazyLoader(featureLoad(() => import('./features/admin')), lazyError)
+const loadFeatureCss = () => loadCss('features.css')
+const loadChatCss = () => loadCss('chat.css')
 
-const loadGate = lazyLoader(() => import('./features/gate'), lazyError)
-const loadShare = lazyLoader(() => import('./features/share'), lazyError)
-const loadLocate = lazyLoader(() => import('./features/locate'), lazyError)
-const loadPalette = lazyLoader(() => import('./features/palette'), lazyError)
-const loadMedia = lazyLoader(() => import('./features/media'), lazyError)
+// Shell assets (icon sprite, prompt decks, empty-state art) are a lazy chunk.
+const loadShell = lazyLoader(() => import('./shell'), lazyError)
+let shellReady: Promise<void> | null = null
+let shellApplied = false
+function applyShell(data: { icons?: string; decks?: { sparks?: Spark[]; dares?: string[] }; art?: string }) {
+  if (shellApplied) return
+  shellApplied = true
+  if (data.icons) {
+    const host = document.createElement('div')
+    host.innerHTML = data.icons
+    for (const node of Array.from(host.childNodes)) document.body.append(node)
+  }
+  const decks = data.decks || {}
+  SPARKS.splice(0, SPARKS.length, ...(decks.sparks || []))
+  DARES.splice(0, DARES.length, ...(decks.dares || []))
+  EMPTY_ORBIT = data.art || ''
+  refreshCards()
+}
+function ensureShell(): Promise<void> {
+  if (!shellReady) {
+    shellReady = loadShell()
+      .then((m) => applyShell(m.SHELL))
+      .catch((e) => {
+        shellReady = null
+        throw e
+      })
+  }
+  return shellReady
+}
+const chunkLoad = <T>(load: () => Promise<T>) => () => loadFeatureCss().then(load)
+const loadPeople = lazyLoader(() => import('./features/people'), lazyError)
+const loadMoments = lazyLoader(chunkLoad(() => import('./features/moments')), lazyError)
+const loadPlay = lazyLoader(
+  () => Promise.all([loadFeatureCss(), ensureShell()]).then(() => import('./features/play')),
+  lazyError,
+)
+const loadSettings = lazyLoader(chunkLoad(() => import('./features/settings')), lazyError)
+const loadAdmin = lazyLoader(chunkLoad(() => import('./features/admin')), lazyError)
+
+const loadGate = lazyLoader(chunkLoad(() => import('./features/gate')), lazyError)
+const loadShare = lazyLoader(chunkLoad(() => import('./features/share')), lazyError)
+const loadLocate = lazyLoader(chunkLoad(() => import('./features/locate')), lazyError)
+const loadPalette = lazyLoader(chunkLoad(() => import('./features/palette')), lazyError)
+const loadMedia = lazyLoader(chunkLoad(() => import('./features/media')), lazyError)
+
+// After the first usable screen, load the lazy CSS, shell data and common
+// chunks during idle time so the first switch is fast. A launch measured
+// before this work does not pay for it.
+let idleStarted = false
+let idleKicked = false
+function kickIdle() {
+  if (idleKicked) return
+  idleKicked = true
+  // Warm People first (small CSS + chunk), then the rest a moment later so
+  // the first switch is fast without competing with the current interaction.
+  void import('./features/people').catch(() => undefined)
+  setTimeout(() => {
+    void loadChatCss()
+    void loadFeatureCss()
+    void ensureShell()
+      .then(() => import('./features/play'))
+      .catch(() => undefined)
+  }, 150)
+}
+function scheduleIdle() {
+  if (idleStarted) return
+  idleStarted = true
+  // Warm common chunks after first input or after a short idle, never before
+  // the first usable screen has been measured.
+  const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'input', 'focusin', 'click', 'change']
+  for (const name of events) window.addEventListener(name, kickIdle, { once: true, passive: true })
+  setTimeout(kickIdle, 700)
+}
 
 export function openSignInKeySheet(...args: any[]): any {
   return loadGate().then((m: any) => m.openSignInKeySheet(...args)).catch(() => undefined)
@@ -5090,7 +5155,7 @@ export const rank = (s: string) => (s === 'here' ? 3 : s === 'idle' ? 2 : 1)
 let liveMod: any = null
 let liveStarted = false
 let liveKicked = false
-const loadLive = lazyLoader(() => import('./features/live'), lazyError)
+const loadLive = lazyLoader(chunkLoad(() => import('./features/live')), lazyError)
 function kickLive() {
   if (liveKicked || !liveStarted) return
   liveKicked = true
@@ -6042,6 +6107,6 @@ boot().then(
     hideBoot()
     throw e
   },
-)
+).then(scheduleIdle, () => undefined)
 
 export {}

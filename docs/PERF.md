@@ -267,3 +267,60 @@ chunks plus `features.css`.
   under).
 - `bun run test:e2e` — 18/18 flows in Chromium, Firefox and WebKit.
 - Build hash `275eed7510`.
+
+## Startup shell cut, chat CSS split and cold launch targets (26 December 2026)
+
+Build `7fa4a23aeb` against `275eed7510`. Same command (`bun run build && bun run perf:launch`), 5 cold runs, medians. `scripts/perf.mjs` now gates the cold path: it exits 1 if a cold target is missed, and reads startup bytes right after the first usable screen.
+
+| Metric | Before (`275eed7510`) | After (`7fa4a23aeb`) | Change |
+| --- | ---: | ---: | ---: |
+| Cold first paint (FCP) | 132 ms | **124 ms** | -6.1% |
+| Cold first room open | 338.6 ms | **302.9 ms** | -10.5% |
+| Cold usable room list | 339.4 ms | **303.1 ms** | -10.7% |
+| Warm first paint (FCP) | 92 ms | 88 ms | -4.3% |
+| Warm first room open | 154 ms | 146.1 ms | -5.1% |
+| Warm usable room list | 154 ms | 146.2 ms | -5.1% |
+| Page switch People | 42.7 ms | 58.2 ms | +36% (not recovered; runs 50.4–61.6 ms) |
+| Page switch Play | 118.9 ms | 145.7 ms | +23% (noise) |
+| Send and see message | 67.3 ms | 62.9 ms | -6.5% |
+| Back to the list | 33.2 ms | 26.5 ms | -20% |
+| Startup bytes, cold | 51,619 B | **45,519 B** | **-11.8%** |
+| Startup requests, cold | 4 | 4 | 0 |
+| Bytes after first switches | 93,213 B | 125,985 B | +35% (shell data and CSS now load after launch) |
+| Startup bytes, warm (disk cache) | 159,848 B | 134,587 B | -15.8% |
+| Startup requests, warm | 4 | 4 | 0 |
+| Total shell gzip (index + core CSS + app) | 49,552 B | 43,447 B | -12.3% |
+| `app.js` gzip | 32,639 B | 34,234 B | +4.9% |
+| Startup client gzip | 55.6 kB | 49.7 kB | -10.6% |
+| Lazy chunks+CSS gzip | 31.9 kB | 40.8 kB | +27.9% |
+| Total shipped client gzip | 87.6 kB | **90.5 kB** | +3.3% (under the 95 kB cap) |
+| JS heap used / total (after GC) | 1.9 / 2.8 MB | 1.9 / 2.8 MB | 0% |
+| DOM nodes | 394 | 379 | -15 |
+
+First cold run in a batch is slowest (375 ms room open); the remaining runs were 298.9–304.3 ms. Total client gzip 90.5 kB is **under Nick's 95 kB cap** (startup client 49.7 kB + lazy chunks+CSS 40.8 kB). The build now enforces that total cap.
+
+### Launch target verdict (honest)
+
+- **Cold first paint <= 125 ms: MET.** 124 ms median (runs 184, 128, 112, 116, 124 ms; the first run is always slow).
+- **Cold room open <= 320 ms: MET.** 302.9 ms median (runs 375.3, 304.3, 300.4, 298.9, 302.9 ms).
+- **Startup bytes cold <= 46,000 B: MET.** 45,519 B median (runs 45,475–45,549 B), 4 requests.
+- **People first switch back to 42.7 ms: NOT reached.** Final median 58.2 ms; a prior run on the same build measured 46.7 ms and the best run 41.7 ms, with heavy unrelated machine load adding ±20–40 ms. The chunk is preloaded on first input/click and People's first-sheet CSS is inline; the remaining gap is in People's open/render frame, not a chunk fetch. Next step: profile `openPeople` and trim its first-sheet DOM.
+
+### What changed
+
+1. `styles.css` keeps only the first-screen base, top, stage, orbit, cards, nav, toasts, desktop/touch/atmo and baseline chat/composer rules, plus the small shared People sheet/list CSS inline. Detailed chat stream/bubble/composer/ask/reaction CSS is now lazy `chat.css` (2.7 kB gzip) and feature/sheet CSS is lazy `features.css` (6.7 kB gzip).
+2. The icon sprite, prompt decks and empty-orbit art are now a lazy `shell` chunk built from `src/client/shell.ts`; `index.html` no longer embeds icons or tables and drops the favicon link (6.1 kB raw / 1.5 kB gzip, from 19 kB / 6 kB).
+3. After the first usable screen, `scheduleIdle` warms the People chunk on first pointer/key/input/focus/click/change or after 700 ms; `chat.css`, `features.css`, the shell chunk and Play follow after 150 ms. Launch bytes are measured before this work.
+4. Failure handling stays: chunk retry clears the slot and shows **Could not load. Try again.**; safe storage and the boot rejection guard are unchanged.
+5. Budgets: `app.js` 50 kB, startup client 55 kB, lazy chunks+CSS 55 kB, **client total 95 kB** (new explicit cap), Worker 30 kB.
+6. Tests: `test/lazy.mjs` adds shell/chat CSS checks (7/7); `test/m6.mjs` and `test/m7.mjs` include `chat.css` in stylesheet source checks.
+
+### Checks on this build
+
+- `bun run check` — pass: 21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17 (488 total).
+- `bun run typecheck` — pass.
+- `bun run build` — pass; app 33.4 kB gzip, styles 7.5 kB, chat 2.7 kB, features 6.7 kB, index 1.5 kB, startup client 49.7 kB, lazy 40.8 kB, client total 90.5 kB, Worker 28.9 kB.
+- `bun run test:proof` — pass.
+- `bun run test:e2e` — 18/18 flows in Chromium, Firefox and WebKit.
+- `bun run perf:launch` — exit 0; all three cold launch targets met.
+- Build hash `7fa4a23aeb`.

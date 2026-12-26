@@ -3,15 +3,15 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `275eed7510` (version `0.9.0`), branch `main`, deployed to
+Latest local build `7fa4a23aeb` (version `0.9.0`), branch `main`, deployed to
 preview and production and pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-Both environments are published and run build `275eed7510` (deployed 26
+Both environments are published and run build `7fa4a23aeb` (deployed 26
 December 2026); each serves `/build.json` with `{app: 'orbit', version:
-'0.9.0', build: '275eed7510'}`.
+'0.9.0', build: '7fa4a23aeb'}`.
 
 ## Done
 
@@ -80,6 +80,19 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
   49,332 B; proof spare 5 → 332 B) and 22 B on the client total (76,516 →
   76,494 B). 15 new feature checks (252, including edit/delete 429s) and the
   extended add-a-moment browser flow cover it.
+- Startup shell cut + chat CSS split (26 December 2026, build `7fa4a23aeb`):
+  `chat.css` (2.7 kB gzip) and `features.css` (6.7 kB gzip) now load after the
+  first usable screen; the icon sprite, prompt decks and empty-orbit art are a
+  lazy `shell` chunk; `index.html` is 6.1 kB raw / 1.5 kB gzip (was 19 kB / 6
+  kB). People's shared CSS is inline in `styles.css` and the People chunk warms
+  on first input/click, with the rest of the lazy CSS/shell/Play 150 ms later.
+  Cold first paint **124 ms** (target <=125, met), cold room open **302.9 ms**
+  (target <=320, met), cold startup bytes **45,519 B** (target <=46,000, met,
+  -11.8% from 51,619 B). **People first switch did not recover to 42.7 ms**:
+  final median 58.2 ms (46.7 ms on a prior run, 41.7 ms best) on a loaded
+  machine. Total shipped client gzip **90.5 kB <= 95 kB** cap (startup 49.7 kB,
+  lazy 40.8 kB); build enforces the total cap. Checks: 488 total, proof 6/6,
+  e2e 18/18 in three browsers, perf targets exit 0.
 - Boot core + lazy feature chunks (26 December 2026, build `275eed7510`):
   `src/client/app.ts` is a 32,639 B gzip first-screen core (-34% from 49,593 B)
   with 11 lazy chunks (play, people, moments, settings, admin/checkup, gate,
@@ -130,17 +143,19 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 
 ## Numbers on this build
 
-- App core gzip: **32,639 B / 51,200 B** (18,561 B under the cap; proof needs
-  1,536 B margin). Startup client **55.6 kB / 75 kB**; lazy chunks+CSS
-  **31.9 kB / 40 kB**; total shipped client 87.6 kB; Worker **29.6 kB / 30 kB**.
-- Launch on the phone profile (`docs/PERF.md`), build `275eed7510`: cold first
-  paint 132 ms; cold room open 338.6 ms; warm first paint 92 ms; warm room
-  154 ms; People switch 42.7 ms; Play switch 118.9 ms; send 67.3 ms; back
-  33.2 ms; startup bytes cold 51,619 B (from 82,005 B, -37%); bytes after first
-  switches 93,213 B; startup bytes warm 159,848 B; JS heap 1.9 MB; 394 DOM nodes.
+- App core gzip: **34,234 B / 51,200 B** (16,966 B under the cap; proof needs
+  1,536 B margin). Startup client **49.7 kB / 55 kB**; lazy chunks+CSS
+  **40.8 kB / 55 kB**; total shipped client **90.5 kB / 95 kB**; Worker
+  **28.9 kB / 30 kB**.
+- Launch on the phone profile (`docs/PERF.md`), build `7fa4a23aeb`: cold first
+  paint 124 ms; cold room open 302.9 ms; warm first paint 88 ms; warm room
+  146.1 ms; People switch 58.2 ms (not recovered to 42.7 ms; prior run 46.7 ms);
+  Play switch 145.7 ms; send 62.9 ms; back 26.5 ms; startup bytes cold
+  45,519 B (-11.8% from 51,619 B); bytes after first switches 125,985 B;
+  startup bytes warm 134,587 B; JS heap 1.9 MB; 379 DOM nodes.
 - Checks: typecheck and build pass; 21 migration, 252 feature, 154 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 8/8, lazy 6/6, M6 19/19, M7 17/17 (487 total); proof
-  6/6; e2e 18/18 flows in Chromium, Firefox and WebKit.
+  8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17 (488 total); proof
+  6/6; e2e 18/18 flows in Chromium, Firefox and WebKit; perf targets exit 0.
 
 ## Waits on you
 
@@ -153,8 +168,8 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate) each have a default,
    so work can start without them.
-4. **Deploy to preview and production** is done for build `275eed7510`; verify
-   `/build.json` on both hosts has `build: 275eed7510`.
+4. **Deploy to preview and production** is done for build `7fa4a23aeb`; verify
+   `/build.json` on both hosts has `build: 7fa4a23aeb`.
 
 ## Open and known limits
 
@@ -162,10 +177,11 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 - Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- The 3x startup-byte target is still open: the chat core and core CSS are
-  still 49.5 kB gzip of startup. Lazy chunks add total shipped gzip (87.6 kB vs
-  76.8 kB); further cuts need moving more chat work out of the core or trimming
-  the shell CSS/HTML.
+- The 3x startup-byte target is still open: startup is 49.7 kB gzip. Total
+  shipped client gzip is 90.5 kB (under the 95 kB cap); further cuts need moving
+  more chat rendering out of the core or trimming the shell CSS/HTML. People's
+  first switch is not back to 42.7 ms (58.2 ms final median, 46.7 ms prior run);
+  next step is to profile `openPeople` and trim its first-sheet DOM.
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 

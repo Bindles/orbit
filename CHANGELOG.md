@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.17] — 2026-12-26
+
+Startup shell cut + chat CSS split, local build `7fa4a23aeb`.
+
+- **Startup shell**: chat rendering/composer CSS moves to lazy `chat.css` (2.7 kB gzip) and feature/sheet CSS to lazy `features.css` (6.7 kB gzip); the icon sprite, prompt decks and empty-orbit art move to a lazy `shell` chunk; `index.html` is 6.1 kB raw / 1.5 kB gzip (was 19 kB / 6 kB). People's shared CSS is inline in `styles.css`.
+- **Launch numbers**: cold first paint **124 ms** (target <=125, met), cold room open **302.9 ms** (target <=320, met), cold startup bytes **45,519 B** (down from 51,619 B, -11.8%; target <=46,000, met). Warm first paint 88 ms, warm room 146.1 ms. `scripts/perf.mjs` now exits 1 on a missed cold target.
+- **People preload**: the People chunk warms on first pointer/key/input/focus/click/change or after 700 ms; `chat.css`, `features.css`, the shell chunk and Play follow after 150 ms. **People first switch did not recover to 42.7 ms**: final median 58.2 ms (46.7 ms on a prior run, 41.7 ms best) on a loaded machine; next step is profiling `openPeople`.
+- **Bytes**: `app.js` 33.4 kB gzip, startup client 49.7 kB / 55 kB, lazy chunks+CSS 40.8 kB / 55 kB, **total shipped client 90.5 kB under Nick's 95 kB cap** (build enforces the total cap), Worker 28.9 kB / 30 kB.
+- **Stability**: chunk retry (**Could not load. Try again.**) and safe storage stay; lazy shell failure resets so the next tap retries.
+- **Checks**: `bun run check` pass (488 total: 21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17); typecheck and build pass; proof 6/6; e2e 18/18 in Chromium, Firefox and WebKit; perf targets exit 0.
+
 ## [1.3.16] — 2026-12-26
 
 Boot core + lazy feature chunks, local build `275eed7510`.

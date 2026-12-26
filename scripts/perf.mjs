@@ -434,6 +434,36 @@ try {
     }
   }
   console.log(`\nTotal shell bytes (uncompressed sum ${shellRaw} B, gzip sum ${shellGzip} B): ${parts.join('; ')}`)
+
+  // Launch-time targets for the cold path. These are checked on the medians.
+  const med = (key) => {
+    const values = runs.map((run) => run[key]).filter((value) => value != null)
+    return values.length ? median(values) : null
+  }
+  const targets = [
+    ['cold first paint (FCP)', 125, 'ms', 'lower'],
+    ['cold room open', 320, 'ms', 'lower'],
+    ['startup bytes cold', 46000, 'B', 'lower'],
+  ]
+  console.log('\nLaunch-time targets (cold path, medians):')
+  let missed = 0
+  for (const [label, max, unit, dir] of targets) {
+    const key = label === 'cold room open' ? 'cold first room open' : label
+    const value = med(key)
+    const ok = value != null && value <= max
+    if (!ok) missed++
+    console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label} ${value == null ? 'n/a' : round(value) + ' ' + unit} (target <= ${max} ${unit})`)
+  }
+  const people = med('page switch People')
+  console.log(
+    `  INFO  page switch People ${people == null ? 'n/a' : round(people) + ' ms'} (previous build 42.7 ms; measured, not a gate)`,
+  )
+  if (missed) {
+    console.log(`Launch targets missed: ${missed}`)
+    exitCode = 1
+  } else {
+    console.log('All cold launch targets met.')
+  }
 } catch (e) {
   console.error('Perf run failed: ' + (e?.message || e))
   exitCode = 1

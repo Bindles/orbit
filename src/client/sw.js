@@ -12,6 +12,7 @@ const SHELL = [
   '/app.js?v=__V__',
   /*__LAZY_CHUNKS__*/
   '/styles.css?v=__V__',
+  '/chat.css?v=__V__',
   '/features.css?v=__V__',
   '/offline.html',
   '/offline.css',

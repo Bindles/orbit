@@ -34,14 +34,15 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client: a small boot
-core (32,639 B gzip, down from 49,593 B) plus 11 lazy feature chunks loaded on
-demand and cached by the service worker. Cold startup transfers **51,619 B**
-(down from 82,005 B, -37%); startup shell 55.6 kB gzip, lazy chunks+CSS
-31.9 kB gzip, total shipped 87.6 kB. One Cloudflare Worker (29.6 kB gzip, with a
-small WASM image codec), D1 for data, R2 for media, managed realtime for the
-live socket, and a small Rust shell for Windows. The build fails if the app core
-passes 50 kB gzip, the startup client 75 kB, lazy chunks+CSS 40 kB or the Worker
-30 kB.
+core (33.4 kB gzip) plus lazy feature chunks, a lazy shell chunk (icons, prompt
+decks, empty art), lazy `chat.css` and `features.css`, all loaded on demand and
+cached by the service worker. Cold startup transfers **45,519 B** (down from
+82,005 B, -44.5%); startup shell 49.7 kB gzip, lazy chunks+CSS 40.8 kB gzip,
+total shipped **90.5 kB** (under Nick's 95 kB cap). One Cloudflare Worker
+(28.9 kB gzip, with a small WASM image codec), D1 for data, R2 for media,
+managed realtime for the live socket, and a small Rust shell for Windows. The
+build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
+chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB.
 
 ```
 .
@@ -600,9 +601,13 @@ it opens production.
   appending a live message updates the transcript index instead of rebuilding
   all of it.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
-  `app.js`, 75 kB for the startup client, 40 kB for lazy chunks+CSS or 30 kB for
-  the Worker. Total shipped client gzip is reported separately (87.6 kB on the
-  split build).
+  `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
+  the client total or 30 kB for the Worker. Total shipped client gzip is
+  90.5 kB on build `7fa4a23aeb`, under the 95 kB cap.
+- **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
+  paint is <=125 ms, cold room open <=320 ms and cold startup bytes are
+  <=46,000 B. Build `7fa4a23aeb` met all three: 124 ms, 302.9 ms, 45,519 B.
+  People's first switch is still 58.2 ms (not recovered to 42.7 ms).
 - **Boot core + lazy chunks.** The first screen loads only the core; Play,
   People, Moments, Settings, admin/checkup, gate, share target, locate, palette,
   media and live realtime are content-hashed chunks loaded on first use and

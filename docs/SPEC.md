@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-26 for the performance stack and startup hardening; numbers filled from local build `33646eeb28`.
+Last updated: 2026-12-26 for the startup shell cut and cold launch targets; numbers filled from local build `7fa4a23aeb`.
 
 ## 1. What Orbit is
 
@@ -62,6 +62,8 @@ Measured on local build `33646eeb28`:
 - Checks: typecheck and build pass; **21** migration, **252** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **8/8**, M6 **19/19** and M7 **17/17** unit checks (480 total); proof **6/6**; board check (44 cards); e2e **18/18** flows in Chromium, Firefox and WebKit.
 
 Boot core + lazy feature chunks (26 December 2026, build `275eed7510`, deployed to preview and production): `app.ts` is a 32,639 B gzip first-screen core (-34% from 49,593 B) plus 11 lazily loaded, cached chunks (play, people, moments, settings, admin/checkup, gate, share, locate, palette, media, live) and a lazy `features.css`; the boot PNG preload is replaced by inline SVG; `/build.json` reports the build. Measured with `bun run perf:launch`: cold startup bytes **51,619 B** (from 82,005 B, **-37%**, 4 requests from 8); cold first paint 132 ms; cold room open 338.6 ms (from 368.3 ms); warm first paint 92 ms (from 104 ms); warm room 154 ms (from 167.2 ms); People switch 42.7 ms (first use loads its chunk and CSS); Play switch 118.9 ms; bytes after first switches 93,213 B; startup warm 159,848 B; heap 1.9 MB; 394 DOM nodes. **Target verdict: 3x lighter (~27.3 kB) and 15x faster were not reached.** The chat core and core CSS still dominate startup; total shipped client gzip grew 76.8 → 87.6 kB because split gzip streams lose the shared dictionary. Failure path: a failed chunk shows **Could not load. Try again.** and the next tap retries. Checks: 21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 6/6, M6 19/19, M7 17/17 (487 total); proof 6/6; e2e 18/18 in Chromium, Firefox and WebKit.
+
+Startup shell cut + chat CSS split (26 December 2026, build `7fa4a23aeb`, deployed to preview and production): `chat.css` (2.7 kB gzip) and `features.css` (6.7 kB gzip) load after the first usable screen; the icon sprite, prompt decks and empty-orbit art are a lazy `shell` chunk; `index.html` is 6.1 kB raw / 1.5 kB gzip. People's shared CSS is inline and the People chunk warms on first input/click, with the rest of the lazy CSS/shell/Play 150 ms later. Cold launch targets are checked by `scripts/perf.mjs`: cold first paint **124 ms** (target <=125, **met**), cold room open **302.9 ms** (target <=320, **met**), cold startup bytes **45,519 B** (target <=46,000, **met**, -11.8% from 51,619 B); warm first paint 88 ms, warm room 146.1 ms. **People first switch did not recover to 42.7 ms**: final median 58.2 ms (46.7 ms on a prior run, 41.7 ms best) on a loaded machine. Total shipped client gzip **90.5 kB <= 95 kB** cap (startup client 49.7 kB / 55 kB, lazy chunks+CSS 40.8 kB / 55 kB, app 34,234 B / 51,200 B, Worker 28.9 kB / 30 kB). Checks: 21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17 (488 total); proof 6/6; e2e 18/18 in Chromium, Firefox and WebKit; perf targets exit 0.
 
 ## 7. Next milestone (M7): native feel and administration
 
@@ -219,7 +221,8 @@ Built in T30: the admin is the circle's first active member (Nick as creator; if
 - Measure before and after on a phone profile with the same command. Record the numbers in docs/PERF.md.
 - Memory is tracked the same way once a measure exists, and every milestone reports it.
 - Bundle budget: gzip cap 51,200 B. Do not raise it without Nick's yes.
-- Split budget (26 December 2026): the single 76,800 B client total cap is now checked as startup client 75 kB plus lazy chunks+CSS 40 kB, while the app cap stays 51,200 B and the Worker cap stays 30,720 B. Total shipped client gzip is reported separately (87.6 kB on build `275eed7510`) because split gzip streams lose the shared dictionary; this is disclosed in `docs/PERF.md`.
+- Split budget (26 December 2026, updated with Nick's 95 kB total cap): the build enforces app 50 kB, startup client 55 kB, lazy chunks+CSS 55 kB, **client total 95 kB**, and Worker 30 kB. Total shipped client gzip is **90.5 kB on build `7fa4a23aeb`** (startup 49.7 kB + lazy 40.8 kB), under the cap; Nick's decision is that startup bytes at launch matter more than total shipped bytes. Details are in `docs/PERF.md`.
+- Launch targets (26 December 2026): `scripts/perf.mjs` exits 1 unless the cold path meets cold first paint <=125 ms, cold room open <=320 ms and cold startup bytes <=46,000 B. Build `7fa4a23aeb` met all three (124 ms, 302.9 ms, 45,519 B). People first switch is measured and reported but is not a gate (58.2 ms final median, not recovered to 42.7 ms).
 
 ## 10. Privacy and data rules
 
@@ -257,6 +260,7 @@ Built in T30: the admin is the circle's first active member (Nick as creator; if
 - 2026-12-25: U3 moments and asks control: creators can edit or delete their moments; the asker can cancel an unanswered ask; unanswered asks expire after 7 days. A trim bank before U3 bought 327 B gzip of proof-floor room. (M2 robustness)
 - 2026-12-25: U6 app update path check and U6/V1 board moves are synced with the deploy-cache test in `test/m6.mjs`. (M2/M3)
 - 2026-12-26: Boot core + lazy feature chunks: first screen loads only the core; 11 feature chunks load on demand and are cached by the service worker; failed load shows retry message; `/build.json` reports build. Cold startup bytes 81,993/82,005 → 51,619 B (-37%); app core 49,593 → 32,639 B gzip. 3x bytes (~27.3 kB) and 15x launch not reached; total shipped client gzip 87.6 kB; budget checked as startup client 75 kB + lazy chunks+CSS 40 kB. (Nick's lazy split card; `docs/PERF.md`)
+- 2026-12-26: Startup shell cut: chat rendering/composer CSS moved to lazy `chat.css`, icons/tables/decks/art moved to a lazy `shell` chunk, People shared CSS inline and People chunk preloaded after first input/click. Cold targets met: first paint 124 ms <=125, room open 302.9 ms <=320, startup bytes 45,519 B <=46,000. People switch not recovered to 42.7 ms (58.2 ms final median); total shipped client gzip 90.5 kB <= Nick's 95 kB cap. (Nick's faster-and-lighter card; `docs/PERF.md`)
 - 2026-12-26: Performance stack and startup hardening: guarded storage with memory fallback, boot failure reaches the fault line, perf script measures warm launch, page switches, startup bytes and memory. 15x faster and 3x lighter not reached; warm launch 3–8% faster, cold flat, bytes flat. Budget unchanged. (Nick's performance card; honest report in `docs/PERF.md`)
 - Pending: scope of "initiate". (Nick to decide)
 

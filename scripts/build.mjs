@@ -16,6 +16,7 @@ const watch = process.argv.includes('--watch')
 // builds lift it into a shared inline sprite and leave only a tiny <use> map
 // in app.js, removing the repeated SVG attributes from the gzip budget.
 const sprite = { html: '', mini: '', names: 0 }
+let shellModuleCode = ''
 function buildSprite(source) {
   const block = source.match(/(?:export )?const ICON = \{([\s\S]*?)\n\}/)
   if (!block) return null
@@ -55,8 +56,10 @@ function buildSprite(source) {
     .join('')
   const iconSprite = `<svg class="icons" aria-hidden="true">${symbols}</svg>`
   sprite.names = entries.length
-  const compact = `export const ICON: Record<string, string> = {}\nfor (const s of document.querySelectorAll<SVGElement>('.icons symbol')) { const n = s.id.slice(2); ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>' }`
+  const iconNames = entries.map(([, name]) => name)
+  const compact = `export const ICON: Record<string, string> = {}\nfor (const n of ${JSON.stringify(iconNames)}) ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>'`
   let next = source.replace(block[0], compact)
+  const shell = { icons: iconSprite, decks: { sparks: [], dares: [] }, art: '' }
 
   // Static prompt decks ride in the cached HTML shell instead of app.js.
   const deckBlock = next.match(/(?:export )?const SPARKS: Spark\[\] = \[[\s\S]*?\n\]\n\n(?:export )?const DARES = \[[\s\S]*?\n\]/)
@@ -65,130 +68,24 @@ function buildSprite(source) {
     const sparks = [...deckBlock[0].matchAll(/\{ c: '([^']*)', e: '([^']*)', p: '([^']*)' \}/g)].map(([, c, e, p]) => ({ c, e, p }))
     const dares = [...deckBlock[0].matchAll(/^\s{2}'([^']*)',?$/gm)].map((m) => m[1])
     if (!sparks.length || !dares.length) throw new Error('prompt decks could not be lifted')
-    deckTemplate = `<template id="decks">${JSON.stringify({ sparks, dares }).replace(/</g, '\\u003c')}</template>`
+    shell.decks = { sparks, dares }
     next = next.replace(
       deckBlock[0],
-      `export const DECKS: { sparks: Spark[]; dares: string[] } = JSON.parse(\n  document.getElementById('decks')?.content?.textContent || '{"sparks":[],"dares":[]}',\n)\nexport const SPARKS: Spark[] = DECKS.sparks\nexport const DARES: string[] = DECKS.dares`,
+      `export const DECKS: { sparks: Spark[]; dares: string[] } = { sparks: [], dares: [] }\nexport const SPARKS: Spark[] = DECKS.sparks\nexport const DARES: string[] = DECKS.dares`,
     )
   }
-  // The empty-state art rides in the cached HTML shell too.
-  const artBlock = next.match(/(?:export )?const EMPTY_ORBIT = `([\s\S]*?)`/)
-  let artTemplate = ''
+  // The empty-state art, icon sprite and prompt decks ride in a lazy shell
+  // chunk (src/client/shell.ts), not in the first-screen HTML.
+  const artBlock = next.match(/(?:export )?(?:const|let) EMPTY_ORBIT = `([\s\S]*?)`/)
   if (artBlock) {
-    artTemplate = `<template id="empty-orbit">${artBlock[1]}</template>`
-    next = next.replace(
-      artBlock[0],
-      "export const EMPTY_ORBIT = document.getElementById('empty-orbit')?.innerHTML || ''",
-    )
+    shell.art = artBlock[1]
+    next = next.replace(artBlock[0], "export let EMPTY_ORBIT = ''")
   }
-  // Static look-up tables (quick pulses, accents, atmospheres) ride in the
-  // cached HTML shell too instead of app.js.
-  const lookBlock = next.match(
-    /(?:export )?const PULSES = \[[\s\S]*?\n\]\n\n(?:export )?const ACCENTS = \[[\s\S]*?\n\]\n\n(?:export )?const ATMOS = \[[\s\S]*?\n\]/,
-  )
-  let lookTemplate = ''
-  if (lookBlock) {
-    const pulses = [...lookBlock[0].matchAll(/\{ emoji: '([^']*)', label: '([^']*)', icon: '([^']*)' \}/g)].map(
-      ([, emoji, label, icon]) => ({ emoji, label, icon }),
-    )
-    const accents = [...lookBlock[0].matchAll(/\{ key: '([^']*)', name: '([^']*)', a: '([^']*)', g: '([^']*)' \}/g)].map(
-      ([, key, name, a, g]) => ({ key, name, a, g }),
-    )
-    const atmo = [
-      ...lookBlock[0].matchAll(
-        /\{ key: '([^']*)', name: '([^']*)', note: '([^']*)', colors: \['([^']*)', '([^']*)', '([^']*)'\] \}/g,
-      ),
-    ].map(([, key, name, note, c0, c1, c2]) => ({ key, name, note, colors: [c0, c1, c2] }))
-    if (!pulses.length || !accents.length || !atmo.length) throw new Error('look tables could not be lifted')
-    lookTemplate = `<template id="look">${JSON.stringify({ pulses, accents, atmo }).replace(/</g, '\\u003c')}</template>`
-    next = next.replace(
-      lookBlock[0],
-      `export const LOOK = JSON.parse(document.getElementById('look')?.content?.textContent || '{"pulses":[],"accents":[],"atmo":[]}')
-export const PULSES: Array<{ emoji: string; label: string; icon: string }> = LOOK.pulses
-export const ACCENTS: Array<{ key: string; name: string; a: string; g: string }> = LOOK.accents
-export const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }> = LOOK.atmo`,
-    )
-  }
-  // Error messages ride in the cached HTML shell as one small JSON table.
-  const errBlock = next.match(/(?:export )?function errorText\(code: string\): string \{[\s\S]*?\n\}/)
-  let errTemplate = ''
-  if (errBlock) {
-    const map = Object.fromEntries(
-      [
-        ...errBlock[0].matchAll(
-          /^\s*([a-z_]+): (?:'((?:[^'\\]|\\.)+)'|"((?:[^"\\]|\\.)+)"),$/gm,
-        ),
-      ].map(([, k, a, b]) => [k, a ?? b]),
-    )
-    if (Object.keys(map).length < 20) throw new Error('error messages could not be lifted')
-    errTemplate = `<template id="errs">${JSON.stringify(map).replace(/</g, '\\u003c')}</template>`
-    next = next.replace(
-      errBlock[0],
-      `export const ERRS: Record<string, string> = JSON.parse(document.getElementById('errs')?.content?.textContent || '{}')
-export function errorText(code: string): string {
-  const map = ERRS
-  return map[code] || 'Something went wrong.'
-}`,
-    )
-  }
-  // Remaining static look-up tables and consent notices ride in the cached
-  // shell too. Source keeps the literals for the unit checks; the shipped app
-  // reads them once from this template.
-  const tableBlocks = [
-    [/(?:export )?const TONE_NOTICE = '([^']*)'/, 'tone', (v) => `export const TONE_NOTICE = TABLES.tone`],
-    [/(?:export )?const PREVIEW_NOTICE = '([^']*)'/, 'preview', (v) => `export const PREVIEW_NOTICE = TABLES.preview`],
-    [/(?:export )?const CHECKUP_NOTICE = '([^']*)'/, 'checkup', (v) => `export const CHECKUP_NOTICE = TABLES.checkup`],
-    [
-      /(?:export )?const EMOJIS = \[([^\]]*)\]/,
-      'emojis',
-      () => `export const EMOJIS: string[] = TABLES.emojis`,
-      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
-    ],
-    [
-      /(?:export )?const TONES = \[([^\]]*)\]/,
-      'tones',
-      () => `export const TONES: string[] = TABLES.tones`,
-      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
-    ],
-    [
-      /(?:export )?const ARROWS = \[([^\]]*)\]/,
-      'arrows',
-      () => `export const ARROWS: string[] = TABLES.arrows`,
-      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
-    ],
-    [
-      /(?:export )?const TINTS = \[([^\]]*)\]/,
-      'tints',
-      () => `export const TINTS: number[] = TABLES.tints`,
-      (v) => v.split(',').map((n) => Number(n.trim())),
-    ],
-    [
-      /(?:export )?const STATE_WORD: Record<string, string> = \{([^}]*)\}/,
-      'state',
-      () => `export const STATE_WORD: Record<string, string> = TABLES.state`,
-      (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
-    ],
-    [
-      /(?:export )?const checkupPerm: Record<string, string> = \{([^}]*)\}/,
-      'perm',
-      () => `export const checkupPerm: Record<string, string> = TABLES.perm`,
-      (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
-    ],
-  ]
-  const tables = {}
-  for (const [re, key, replace, parse] of tableBlocks) {
-    const m = next.match(re)
-    if (!m) throw new Error(`static table ${key} could not be lifted`)
-    tables[key] = parse ? parse(m[1]) : m[1].replace(/\\'/g, "'")
-    next = next.replace(m[0], replace())
-  }
-  const rawTable = (v) => JSON.stringify(v).replace(/</g, '\\u003c')
-  const tableTemplate = `<template id="tables">${rawTable(tables)}</template>`
-  next = `export const TABLES: Record<string, any> = JSON.parse(document.getElementById('tables')?.content?.textContent || '{}')\n${next}`
   // Lazy chunks reach the core through window.__orbit, so the shipped entry
   // needs no exports; dropping them lets esbuild mangle every core name.
   next = next.replace(/^export \{[^\n]*\}\n?/gm, '').replace(/^export (const|let|var|function|async function|class|type|interface) /gm, '$1 ')
-  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate + errTemplate + tableTemplate
+  shellModuleCode = 'export const SHELL = ' + JSON.stringify(shell).replace(/</g, '\\u003c')
+  sprite.html = ''
   return next
 }
 
@@ -272,6 +169,10 @@ const spritePlugin = {
     b.onLoad({ filter: /src[\\/]client[\\/]app\.ts$/ }, async (args) => {
       const source = await readFile(args.path, 'utf8')
       return { contents: buildSprite(source) ?? source, loader: 'ts' }
+    })
+    b.onLoad({ filter: /src[\\/]client[\\/]shell\.ts$/ }, async () => {
+      if (!shellModuleCode) buildSprite(await readFile(path.join(root, 'src/client/app.ts'), 'utf8'))
+      return { contents: shellModuleCode, loader: 'js' }
     })
   },
 }
@@ -457,7 +358,7 @@ async function listChunks() {
 
 async function stampVersion() {
   const hash = createHash('sha256')
-  for (const f of ['app.js', 'styles.css', 'features.css', 'mini.js', 'mini.css', 'privacy.css']) {
+  for (const f of ['app.js', 'styles.css', 'chat.css', 'features.css', 'mini.js', 'mini.css', 'privacy.css']) {
     hash.update(await readFile(path.join(pub, f)))
   }
   for (const f of await listChunks()) hash.update(await readFile(path.join(pub, f)))
@@ -472,7 +373,7 @@ async function stampVersion() {
   for (const f of ['offline.html', 'offline.css']) {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
-  if (sprite.html) hash.update(sprite.html)
+  if (shellModuleCode) hash.update(shellModuleCode)
   if (sprite.mini) hash.update(sprite.mini)
   // Worker code and the version are part of the build identity too: a
   // worker-only or version-only change must produce a new build hash.
@@ -484,7 +385,7 @@ async function stampVersion() {
 
 async function copyStatic() {
   if (watch) {
-    for (const f of ['styles.css', 'mini.css', 'privacy.css', 'offline.css']) {
+    for (const f of ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css']) {
       await cp(path.join(root, 'src/client', f), path.join(pub, f))
     }
   }
@@ -555,7 +456,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
+    ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -642,7 +543,7 @@ async function appBuild() {
   await workerBuild(version)
 
   const sizes = []
-  for (const f of ['app.js', 'mini.js', 'styles.css', 'features.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
+  for (const f of ['app.js', 'mini.js', 'styles.css', 'chat.css', 'features.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
     const buf = await readFile(path.join(pub, f))
     sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
   }
@@ -659,7 +560,7 @@ async function appBuild() {
     .filter(([f]) => f !== 'worker.js' && f !== 'photon_rs_bg.wasm')
     .reduce((a, [, , gz]) => a + gz, 0)
   const lazyGz = sizes
-    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css')
+    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css' || f === 'chat.css')
     .reduce((a, [, , gz]) => a + gz, 0)
   const startupGz = total - lazyGz
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
@@ -675,8 +576,9 @@ async function appBuild() {
   const gz = Object.fromEntries(sizes.map(([f, , g]) => [f, g]))
   const budgets = [
     ['app.js', gz['app.js'], 50 * 1024],
-    ['startup client', startupGz, 75 * 1024],
-    ['lazy chunks+css', lazyGz, 40 * 1024],
+    ['startup client', startupGz, 55 * 1024],
+    ['lazy chunks+css', lazyGz, 55 * 1024],
+    ['client total', total, 95 * 1024],
     ['worker.js', gz['worker.js'], 30 * 1024],
   ]
   const over = budgets.filter(([, size, max]) => size > max)
