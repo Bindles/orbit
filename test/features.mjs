@@ -20,6 +20,7 @@ const check = (name, cond, extra) => {
 const H = (token) => ({ origin: BASE, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) })
 const post = (p, body, token) => fetch(BASE + p, { method: 'POST', headers: H(token), body: JSON.stringify(body || {}) })
 const patch = (p, body, token) => fetch(BASE + p, { method: 'PATCH', headers: H(token), body: JSON.stringify(body || {}) })
+const delReq = (p, token) => fetch(BASE + p, { method: 'DELETE', headers: H(token) })
 const get = (p, token) => fetch(BASE + p, { headers: H(token) })
 
 function sqliteFiles(dir) {
@@ -71,6 +72,10 @@ const backdateReservation = (memberId, removedAt) =>
 /** Local-only test helper: set a message's raw meta JSON in the local D1 file. */
 const setMessageMeta = (messageId, meta) =>
   localDb((db) => db.query('UPDATE messages SET meta = ? WHERE id = ?').run(meta, messageId).changes > 0)
+
+/** Local-only test helper: age a message row in the local D1 file. */
+const ageMessage = (messageId, createdAt) =>
+  localDb((db) => db.query('UPDATE messages SET created_at = ? WHERE id = ?').run(createdAt, messageId).changes > 0)
 
 /** Local-only test helper: age every invite link for one circle in the local D1 file. */
 const expireInvites = (circleId) =>
@@ -260,6 +265,46 @@ const ansBad = await post(`/api/messages/${ask.message.id}/answer`, { value: 'no
 check('only the asked person can answer', ansBad.status === 403, ansBad.status)
 const ansWrong = await post(`/api/messages/${msg.message.id}/answer`, { value: 'no' }, a.token)
 check('only asks can be answered', ansWrong.status === 409, ansWrong.status)
+
+// U3: asks can be canceled by the asker and expire after 7 days unanswered
+const cancelMe = await post('/api/messages', { kind: 'ask', meta: { to: a.me.id, toName: 'Ava' } }, owner.token).then((r) => r.json())
+const cancelOther = await post(`/api/messages/${cancelMe.message.id}/delete`, {}, a.token)
+check('only the asker can cancel the ask', cancelOther.status === 403, cancelOther.status)
+const cancelRes = await post(`/api/messages/${cancelMe.message.id}/delete`, {}, owner.token)
+const afterCancelFeed = await get('/api/boot', a.token).then((r) => r.json())
+const canceled = afterCancelFeed.messages.find((m) => m.id === cancelMe.message.id)
+check('asker can cancel an unanswered ask', cancelRes.status === 200 && canceled?.deleted === true, [cancelRes.status, canceled])
+const cancelAnswer = await post(`/api/messages/${cancelMe.message.id}/answer`, { value: 'yes' }, a.token)
+check('canceled ask cannot be answered', cancelAnswer.status === 404, cancelAnswer.status)
+const oldAsk = await post('/api/messages', { kind: 'ask', meta: { to: a.me.id, toName: 'Ava' } }, owner.token).then((r) => r.json())
+await ageMessage(oldAsk.message.id, Date.now() - 8 * 86400000)
+const oldFeed = await get('/api/boot', a.token).then((r) => r.json())
+check('unanswered asks expire after 7 days', !oldFeed.messages.some((m) => m.id === oldAsk.message.id), oldAsk.message.id)
+const oldPage = await get('/api/messages?limit=200', a.token).then((r) => r.json())
+check('expired asks also leave the message page', !oldPage.messages.some((m) => m.id === oldAsk.message.id), oldAsk.message.id)
+const oldAnswer = await post(`/api/messages/${oldAsk.message.id}/answer`, { value: 'no' }, a.token)
+check('expired ask cannot be answered', oldAnswer.status === 404, oldAnswer.status)
+const oldAnswered = await post('/api/messages', { kind: 'ask', meta: { to: a.me.id, toName: 'Ava' } }, owner.token).then((r) => r.json())
+await post(`/api/messages/${oldAnswered.message.id}/answer`, { value: 'no' }, a.token)
+await ageMessage(oldAnswered.message.id, Date.now() - 8 * 86400000)
+const oldAnsweredFeed = await get('/api/boot', owner.token).then((r) => r.json())
+check('answered asks stay after 7 days', oldAnsweredFeed.messages.some((m) => m.id === oldAnswered.message.id), oldAnswered.message.id)
+
+// U3: moment creator can edit or delete a moment
+const ownMoment = await post('/api/moments', { title: 'Original plan', at: Date.now() + 7200000 }, owner.token).then((r) => r.json())
+const badMomentEdit = await patch(`/api/moments/${ownMoment.moment.id}`, { title: '  ' }, owner.token)
+check('moment edit needs a title', badMomentEdit.status === 400, badMomentEdit.status)
+const editMomentRes = await patch(`/api/moments/${ownMoment.moment.id}`, { title: 'Renamed plan', at: ownMoment.moment.at }, owner.token)
+const editedMoment = await editMomentRes.json()
+const momentsAfterEdit = await get('/api/moments', owner.token).then((r) => r.json())
+check('creator can edit a moment', editMomentRes.status === 200 && editedMoment.moment?.title === 'Renamed plan' && editedMoment.moment?.at === ownMoment.moment.at && momentsAfterEdit.moments.some((m) => m.id === ownMoment.moment.id && m.title === 'Renamed plan'), [editedMoment, momentsAfterEdit.moments])
+const otherEdit = await patch(`/api/moments/${ownMoment.moment.id}`, { title: 'Nope' }, a.token)
+check('only the creator can edit a moment', otherEdit.status === 403, otherEdit.status)
+const otherDelete = await delReq(`/api/moments/${ownMoment.moment.id}`, a.token)
+check('only the creator can delete a moment', otherDelete.status === 403, otherDelete.status)
+const deleteMomentRes = await delReq(`/api/moments/${ownMoment.moment.id}`, owner.token)
+const momentsAfterDelete = await get('/api/moments', owner.token).then((r) => r.json())
+check('creator can delete a moment', deleteMomentRes.status === 200 && !momentsAfterDelete.moments.some((m) => m.id === ownMoment.moment.id), [deleteMomentRes.status, momentsAfterDelete.moments])
 
 // reciprocity
 const meBefore = await get('/api/me', a.token).then((r) => r.json())
@@ -1101,6 +1146,10 @@ const rlMoment = await burstLimit(() => post('/api/moments', {}, rlLab.token), 6
 check429('moment adds are rate limited (60/hour)', rlMoment, 60)
 const rlMomentDone = await burstLimit(() => post('/api/moments/t_missing/done', {}, rlLab.token), 120, 404)
 check429('moment done is rate limited (120/hour)', rlMomentDone, 120)
+const rlMomentEdit = await burstLimit(() => patch('/api/moments/t_missing', { title: 'x' }, rlOther.token), 60, 404)
+check429('moment edit is rate limited (60/hour)', rlMomentEdit, 60)
+const rlMomentDel = await burstLimit(() => delReq('/api/moments/t_missing', rlLeaver.token), 60, 404)
+check429('moment delete is rate limited (60/hour)', rlMomentDel, 60)
 const rlPushSub = await burstLimit(() => post('/api/push/subscribe', {}, rlLab.token), 60, 400)
 check429('push subscribe is rate limited (60/hour)', rlPushSub, 60)
 const rlPushUnsub = await post('/api/push/unsubscribe', { endpoint: 'https://example.test/push' }, rlLab.token)
@@ -1240,6 +1289,14 @@ check(
 const appSrc = readFileSync('src/client/app.ts', 'utf8')
 const miniSrc = readFileSync('src/client/mini.ts', 'utf8')
 const workerSrc = readFileSync('src/worker.ts', 'utf8')
+check(
+  'U3 moment and ask controls are wired',
+  appSrc.includes("api<{ moment: Moment }>(`/api/moments/${m.id}`, { method: 'PATCH', body: { title: t } })") &&
+    appSrc.includes("await api(`/api/moments/${m.id}`, { method: 'DELETE' })") &&
+    appSrc.includes("el('button', { class: 'btn small ghost', type: 'button', onclick: () => void cancelAsk(m) }, 'Cancel ask')") &&
+    appSrc.includes("toast('Ask canceled')"),
+  'controls',
+)
 const htmlValues = [...appSrc.matchAll(/\bhtml:\s*([^,}\n]+)/g)].map((m) => m[1].trim())
 const htmlTrusted = (v) =>
   /^ICON(\.|\[)/.test(v) ||

@@ -6,6 +6,7 @@ import { keyNudgeDue } from './key-nudge'
 import { anchorRange, mergeMessages, msgIndex, trimCache, windowRange } from './room'
 import { badgePlan, clearPlan, faultView, overlayBack, selfCheckLines, shareFields, snapshotFits } from './reliability'
 import { toastDrop, toastLift, toastText } from './toast'
+import { safeStorage } from './storage'
 
 type MemberState = 'here' | 'busy' | 'away' | 'sleep'
 type Place = { lat: number; lng: number; acc: number; at: number; label: string | null }
@@ -186,6 +187,7 @@ const EMPTY_ORBIT = `<svg class="empty-orbit" viewBox="0 0 190 118" fill="none" 
   <path d="M43 27.5v5M40.5 30h5" stroke="currentColor" stroke-opacity=".3" stroke-linecap="round"/>
 </svg>`
 
+const localStorage = safeStorage(window)
 const LS = {
   token: TOKEN_KEY,
   fs: 'orbit.fs',
@@ -215,9 +217,9 @@ const pushBody = (sub: PushSubscriptionJSON) => ({
 })
 const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
-const TONE_NOTICE = 'Selected text goes to Freebuff, an outside provider.'
-const PREVIEW_NOTICE = 'Push (Apple, Google or Mozilla) gets sender and text. Off: no message text.'
-const CHECKUP_NOTICE = 'Share device details with the circle. Stop any time.'
+const TONE_NOTICE = 'Text goes to Freebuff, an outside provider.'
+const PREVIEW_NOTICE = 'Push (Apple, Google or Mozilla): sender and text. Off: no message text.'
+const CHECKUP_NOTICE = 'Share device details. Stop any time.'
 
 const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -527,7 +529,7 @@ async function saveTextFile(filename: string, data: string, type: string): Promi
 
 async function saveContact(m: Me): Promise<void> {
   if (await saveTextFile(`${safeFilename(m.name)}.vcf`, vcardFor(m), 'text/vcard')) {
-    toast('Contact card ready')
+    toast('Contact ready')
   }
 }
 
@@ -593,7 +595,7 @@ async function saveMomentToCalendar(m: Moment): Promise<void> {
     'END:VCALENDAR',
   ]
   if (await saveTextFile(`${safeFilename(m.title)}.ics`, lines.join('\r\n'), 'text/calendar')) {
-    toast('Calendar event ready')
+    toast('Event ready')
   }
 }
 
@@ -720,27 +722,12 @@ function signOut() {
     /* history is optional */
   }
   closeMenu()
-  S.me = null
-  S.circle = null
-  S.messages = []
-  S.members = []
-  S.reserved = []
-  S.pinned = null
-  S.moments = []
-  S.sparks = []
-  S.memories = []
-  S.counts = null
-  S.counted.clear()
-  S.read.clear()
-  S.presence.clear()
-  S.typing.clear()
-  S.online = false
-  S.hasMore = true
-  S.loadingOlder = false
-  S.editing = null
-  S.unread = 0
-  S.awayNew = 0
-  S.lastReadSent = 0
+  Object.assign(S, {
+    me: null, circle: null, messages: [], members: [], reserved: [], pinned: null,
+    moments: [], sparks: [], memories: [], counts: null, online: false, hasMore: true,
+    loadingOlder: false, editing: null, unread: 0, awayNew: 0, lastReadSent: 0,
+  })
+  for (const m of [S.counted, S.read, S.presence, S.typing]) m.clear()
   updateBadge()
   hydrated = false
   // A fresh rejoin or invite link is still waiting in the address bar: keep it in view.
@@ -782,38 +769,38 @@ function errorText(code: string): string {
   const map: Record<string, string> = {
     invalid_code: 'Code not found.',
     invalid_key: 'Wrong sign-in key.',
-    key_exists: 'Key saved. Replace it in Settings.',
+    key_exists: 'Key saved. Replace in Settings.',
     circle_full: 'Circle is full (6).',
     name_taken: 'That name is taken.',
-    invalid_name: 'Name: 1–24 characters.',
+    invalid_name: 'Name: 1–24 chars.',
     invalid_circle_name: 'Name your circle.',
-    rate_limited: 'Too many tries. Wait 1 minute.',
+    rate_limited: 'Too many tries. Wait 1 min.',
     unauthorized: 'Signed out. Sign in.',
     network: "Can't reach the server.",
     timeout: 'Timed out. Check signal.',
     media_required: 'Upload failed.',
     too_large: 'File over 12 MB.',
-    unsupported_media: 'Unsupported file type.',
+    unsupported_media: 'Unsupported file.',
     ai_not_configured: 'Tone assist not set up.',
     ai_unavailable: 'Tone assist is busy.',
-    edit_window_closed: 'Edit window is 15 minutes.',
-    forbidden: 'That is not your message.',
-    not_admin: 'Only the owner can do that.',
-    invalid_atmo: 'Pick a colour scheme.',
+    edit_window_closed: 'Edit window: 15 min.',
+    forbidden: 'Not your message.',
+    not_admin: 'Owner only.',
+    invalid_atmo: 'Pick a colour.',
     push_not_configured: 'Push not set up.',
     origin_denied: 'Blocked. Try reload.',
     invalid_state: 'Pick a state.',
-    invalid_place: 'That location is invalid.',
+    invalid_place: 'Invalid location.',
     invalid_phone: '3–15 digits; + for country.',
     invalid_note: 'Max 80 chars, no angle brackets.',
     invalid_label: '1–40 chars, no angle brackets.',
     invalid_target: 'That person left.',
-    invalid_emoji: 'Reaction unavailable.',
-    invalid_rejoin: 'Rejoin link invalid/used.',
-    invalid_invite: 'Invite link invalid/expired.',
+    invalid_emoji: 'Reaction failed.',
+    invalid_rejoin: 'Rejoin invalid/used.',
+    invalid_invite: 'Invite invalid/expired.',
     cannot_remove_self: 'Use Leave instead.',
     not_found: 'No longer available.',
-    not_last_member: 'Only the last member can delete.',
+    not_last_member: 'Last member only.',
   }
   return map[code] || 'Something went wrong.'
 }
@@ -824,6 +811,9 @@ function errCode(e: unknown, fallback = 'network'): string {
 
 function toastError(e: unknown, fallback = 'network', ms?: number): void {
   toast(errorText(errCode(e, fallback)), ms)
+}
+function alertFail(e: unknown): void {
+  toast(e instanceof ApiError ? errorText(e.code) : 'Alerts not updated.')
 }
 
 /* ------------------------------------------------------------------ */
@@ -1085,13 +1075,8 @@ function takeCaption(): string | null {
 }
 
 function clearAllDrafts() {
-  try {
-    for (let i = localStorage.length - 1; i >= 0; i--) {
-      const key = localStorage.key(i)
-      if (key?.startsWith(LS.draft)) localStorage.removeItem(key)
-    }
-  } catch {
-    /* ignore */
+  for (const key of localStorage.keys()) {
+    if (key.startsWith(LS.draft)) localStorage.removeItem(key)
   }
 }
 
@@ -1292,7 +1277,7 @@ function openLocate(replace = false) {
     panel.append(el('h2', {}, 'Locate'))
     if (!S.sharing) {
       panel.append(
-        el('p', { class: 'hint' }, 'Sharing is off.'),
+        hint('Sharing is off.'),
         el(
           'button',
           { class: 'btn primary wide', type: 'button', onclick: () => { closeSheet(); void setSharing(true) } },
@@ -1308,7 +1293,7 @@ function openLocate(replace = false) {
       if (m.id !== S.me?.id && freshPlace(m.place)) spots.push([m.name, m.place, false])
     }
     spots.sort((a, b) => b[1].at - a[1].at)
-    if (!spots.length) panel.append(el('p', { class: 'hint' }, 'No spots yet.'))
+    if (!spots.length) panel.append(hint('No spots yet.'))
     for (const [name, p, mine] of spots) {
       const label = p.label || 'Shared spot'
       const card = el(
@@ -1394,14 +1379,14 @@ function onFixError(err: GeolocationPositionError) {
       watchId = 0
     }
     paintWhere()
-    toast('Location blocked. Allow it.', 3600)
+    toast('Location blocked.', 3600)
   }
 }
 
 async function setSharing(on: boolean) {
   if (on) {
     if (!navigator.geolocation) {
-      toast('Cannot share location.')
+      toast('Location failed.')
       return
     }
     S.sharing = true
@@ -1409,7 +1394,7 @@ async function setSharing(on: boolean) {
     paintWhere()
     if (watchId) navigator.geolocation.clearWatch(watchId)
     watchId = navigator.geolocation.watchPosition(onFix, onFixError, GEO_OPTS)
-    toast('Until you stop; 30 min after.', 4200)
+    toast('Until you stop; 30 min.', 4200)
   } else {
     S.sharing = false
     S.myPlace = null
@@ -1515,6 +1500,20 @@ async function answerAsk(m: Msg, value: 'yes' | 'no') {
     }
   } catch (e) {
     if (token !== S.token) return
+    toastError(e)
+  }
+}
+
+async function cancelAsk(m: Msg) {
+  if (m.pending) return
+  try {
+    await api(`/api/messages/${m.id}/delete`, { method: 'POST' })
+    m.deleted = true
+    m.meta = {}
+    rebuildStream()
+    refreshCards()
+    toast('Ask canceled')
+  } catch (e) {
     toastError(e)
   }
 }
@@ -1651,7 +1650,7 @@ async function clearLocalData(): Promise<void> {
   } catch {
     /* cache storage is optional */
   }
-  const plan = clearPlan(Object.keys(localStorage), names)
+  const plan = clearPlan(localStorage.keys(), names)
   clearTimeout(snapTimer)
   clearTimeout(draftTimer)
   for (const key of plan.keys) localStorage.removeItem(key)
@@ -1882,7 +1881,7 @@ async function boot() {
     if (await settleReconcile(await pending)) return
     // settleReconcile / fetchBoot signed out and painted the gate if the session was dead.
     if (!S.token) return
-    toast('Offline — showing join.', 3200)
+    toast('Offline — join.', 3200)
   }
 
   // The gate uses no server settings: draw it now and do not wait on the
@@ -1971,7 +1970,7 @@ function renderRejoinGate(token: string) {
         }
       },
     },
-    el('p', { class: 'hint' }, 'Restores seat.'),
+    hint('Restores seat.'),
     submit,
     err,
   )
@@ -2070,7 +2069,7 @@ function renderGate(mode: 'create' | 'join' | 'signin', code = '', invite = '') 
     'div',
     { class: 'field' },
     el('label', {}, 'Invite link'),
-    el('p', { class: 'fine' }, 'Once or 24 hours.'),
+    fine('Once or 24 hours.'),
     el('button', { class: 'gate-alt', type: 'button', onclick: () => useCode() }, 'Use the code instead'),
   )
   const keyField = el(
@@ -2266,7 +2265,7 @@ function openSignInKeySheet(key: string, mode: 'first' | 'created' | 'rotated') 
   openSheet((panel) => {
     panel.append(
       el('h2', {}, copy.title),
-      el('p', { class: 'hint' }, copy.hint),
+      hint(copy.hint),
       el('div', { class: 'codebox keybox' }, el('code', { class: 'code' }, key)),
     )
     panel.append(
@@ -2341,7 +2340,7 @@ async function makeSignInKey(replacing = false): Promise<'ok' | 'exists' | 'erro
   } catch (e) {
     if (e instanceof ApiError && e.code === 'key_exists') {
       if (S.me) S.me.hasKey = true
-      toast('Key saved. Use it again.')
+      toast('Key saved.')
       return 'exists'
     }
     toastError(e)
@@ -3048,6 +3047,10 @@ function excerpt(m: Msg): string {
   return m.body || ''
 }
 
+const hint = (text: string) => el('p', {class: 'hint'}, text)
+const fine = (text: string) => el('p', {class: 'fine'}, text)
+const pn = (text = '') => el('span', {class: 'phone-note'}, text)
+
 function emptyState(title: string, text: string): HTMLElement {
   return el(
     'div',
@@ -3072,7 +3075,7 @@ function memberOf(id: string): Me | undefined {
 }
 
 function bubbleFor(m: Msg): HTMLElement {
-  if (m.deleted) return el('div', { class: 'bubble deleted' }, 'message deleted')
+  if (m.deleted) return el('div', { class: 'bubble deleted' }, m.kind === 'ask' ? 'Ask canceled' : 'message deleted')
 
   if (m.kind === 'spark') {
     const meta = m.meta || {}
@@ -3114,12 +3117,13 @@ function bubbleFor(m: Msg): HTMLElement {
         line = `${targetName} shared a spot — share yours to see it`
       }
       box.append(el('div', { class: 'ask-t' }, `You asked ${targetName}`), el('div', { class: 'ask-s' }, line))
-      if (!answer && !S.sharing && target && (target.place || target.hasPlace)) {
-        box.append(
-          el('div', { class: 'ask-row' },
-            el('button', { class: 'btn small', type: 'button', onclick: () => void setSharing(true) }, 'Share mine'),
-          ),
-        )
+      if (!answer) {
+        const row = el('div', { class: 'ask-row' })
+        if (!S.sharing && target && (target.place || target.hasPlace)) {
+          row.append(el('button', { class: 'btn small', type: 'button', onclick: () => void setSharing(true) }, 'Share mine'))
+        }
+        row.append(el('button', { class: 'btn small ghost', type: 'button', onclick: () => void cancelAsk(m) }, 'Cancel ask'))
+        box.append(row)
       }
     } else if (!to || to === S.me?.id) {
       box.append(
@@ -3954,7 +3958,7 @@ async function revealStreamMessage(m: Msg) {
       updateOlderButton()
     }
     if (!found) {
-      if (pages >= 50) toast('Pin is too old.')
+      if (pages >= 50) toast('Pin too old.')
       return
     }
     syncStreamItems()
@@ -4569,7 +4573,7 @@ function pickPhoto() {
   input.addEventListener('change', async () => {
     const file = input.files?.[0]
     if (!file) return
-    toast('Preparing photo…', 1400)
+    toast('Preparing…', 1400)
     try {
       const { blob, w, h } = await shrink(file)
       void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob), takeCaption())
@@ -4754,24 +4758,24 @@ function consumeLaunchParams(names: string[]) {
   if (changed) history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
-function focusReply() {
-  if (!S.me || !textareaEl?.isConnected) return
+function closeOverlays() {
   if (lightboxEl) closeLightbox()
   if (sheetParts) closeSheet()
   closePalette()
   closeEmoji()
   closeMenu()
+}
+
+function focusReply() {
+  if (!S.me || !textareaEl?.isConnected) return
+  closeOverlays()
   scrollToBottom(false)
   textareaEl.focus({ preventScroll: true })
 }
 
 function focusRoom(url = '') {
   if (!S.me) return
-  if (lightboxEl) closeLightbox()
-  if (sheetParts) closeSheet()
-  closePalette()
-  closeEmoji()
-  closeMenu()
+  closeOverlays()
   S.unread = 0
   S.awayNew = 0
   updateBadge()
@@ -4834,7 +4838,7 @@ async function openShared(id: string) {
   const shared = await readShared(id)
   stripShareQuery()
   if (!shared) {
-    toast('Share expired.', 3400)
+    toast('Share failed.', 3400)
     return
   }
   const { meta, files } = shared
@@ -4853,7 +4857,7 @@ async function openShared(id: string) {
         'FROM ANOTHER APP',
       ),
       el('h2', {}, 'Send to your orbit'),
-      el('p', { class: 'hint' }, 'Circle only.'),
+      hint('Circle only.'),
     )
 
     const skipped = meta.skipped
@@ -4969,7 +4973,7 @@ async function toggleRecord() {
   }
   if (offlineNow) return
   if (!navigator.mediaDevices?.getUserMedia) {
-    toast('No recording here.')
+    toast('No mic here.')
     return
   }
   try {
@@ -4994,7 +4998,7 @@ async function toggleRecord() {
       recStrip?.remove()
       recStrip = null
       if (recCancelled || secs < 0.6 || blob.size < 800) {
-        toast('Recording cancelled')
+        toast('Recording stopped')
         return
       }
       void sendVoice(blob, secs)
@@ -5005,7 +5009,7 @@ async function toggleRecord() {
     showRecStrip()
     void holdWakeLock()
   } catch {
-    toast('Allow mic to record.')
+            toast('Allow mic.')
   }
 }
 
@@ -5100,7 +5104,7 @@ function saveBlob(file: File): void {
 async function savePhoto(src: string): Promise<void> {
   const file = await photoFile(src)
   if (!file) {
-    toast('Could not save photo.')
+    toast('Save failed.')
     return
   }
   saveBlob(file)
@@ -5125,7 +5129,7 @@ async function sharePhoto(src: string): Promise<void> {
   } catch (e) {
     if ((e as any)?.name === 'AbortError') return
   }
-  toast('Could not share photo.')
+      toast('Share failed.')
 }
 
 function closeLightbox(fromHistory = false) {
@@ -5475,7 +5479,7 @@ function runPaletteItem(item: PaletteItem) {
 
 async function jumpToPaletteMessage(m: Msg) {
   if (S.loadingOlder) {
-    toast('Still loading.')
+    toast('Loading.')
     return
   }
   const key = m.clientId || m.id
@@ -5517,8 +5521,8 @@ function openPalette(opener?: HTMLElement | null) {
   const input = el('input', {
     class: 'palette-input',
     type: 'search',
-    placeholder: 'Search or a command…',
-    'aria-label': 'Search or run a command',
+    placeholder: 'Search or command…',
+    'aria-label': 'Search or command…',
     role: 'combobox',
     'aria-controls': 'palette-results',
     'aria-autocomplete': 'list',
@@ -6000,7 +6004,7 @@ function openPerson(m: Me, replace = false) {
         ),
       )
     } else {
-      panel.append(el('p', { class: 'hint' }, 'No number yet.'))
+      panel.append(hint('No number yet.'))
     }
     if (place) {
       panel.append(
@@ -6184,7 +6188,7 @@ function openPeople(invite = false, replace = false) {
     activeView = 'people'
     openPeopleSheet = true
     const seats = S.members.length + S.reserved.length
-    panel.append(el('h2', {}, 'In your orbit'), el('p', { class: 'hint' }, `${seats}/${S.config.capacity} seats filled · live presence.`))
+    panel.append(el('h2', {}, 'In your orbit'), hint(`${seats}/${S.config.capacity} seats filled · live presence.`))
 
     const ownPhone = S.me?.phone
     panel.append(
@@ -6223,7 +6227,7 @@ function openPeople(invite = false, replace = false) {
           'div',
           { class: 'txt' },
           el('div', { class: 'k' }, 'A little fun'),
-          el('div', { class: 'v' }, 'A spark, dare or memory'),
+          el('div', { class: 'v' }, 'Spark, dare or memory'),
         ),
         el('span', { class: 'when' }, 'Play'),
       ),
@@ -6336,7 +6340,7 @@ function openPeople(invite = false, replace = false) {
 
     const seatsFull = seats >= S.config.capacity
     if (S.reserved.length) {
-      panel.append(el('p', { class: 'hint mt10' }, 'Reserved seats — 30 days'))
+      panel.append(el('p', { class: 'hint mt10' }, 'Held seats — 30 days'))
       const held = el('div', { class: 'people-list' })
       for (const r of S.reserved) {
         const daysLeft = Math.max(1, Math.ceil((r.expiresAt - Date.now()) / 86400000))
@@ -6368,7 +6372,7 @@ function openPeople(invite = false, replace = false) {
     }
     if (seatsFull) {
       panel.append(
-        el('p', { class: 'hint' }, 'Circle full.'),
+        hint('Circle full.'),
       )
     } else {
     const code = S.circle!.code
@@ -6387,7 +6391,7 @@ function openPeople(invite = false, replace = false) {
         'div',
         { class: 'codebox' },
         codeButton,
-        el('div', { class: 'cap' }, 'Join code. Tap to copy.'),
+        el('div', { class: 'cap' }, 'Tap to copy code.'),
       ),
     )
 
@@ -6449,13 +6453,13 @@ function openPeople(invite = false, replace = false) {
           class: 'btn small wide',
           type: 'button',
           onclick: async () => {
-            if (!confirm('New code? Old one stops.')) return
+            if (!confirm('New code ends old.')) return
             try {
               const res = await api<{ code: string }>('/api/invite', { method: 'POST' })
               S.circle!.code = res.code
               closeSheet(false, false, true)
               openPeople()
-              toast('New code ready')
+              toast('New code.')
             } catch (e) {
               toastError(e)
             }
@@ -6472,8 +6476,13 @@ function openPeople(invite = false, replace = false) {
 function openMoments() {
   openSheet((panel) => {
     activeView = 'moments'
-    panel.append(el('h2', {}, 'Shared moments'), el('p', { class: 'hint' }, 'Plans and countdowns.'))
+    panel.append(el('h2', {}, 'Shared moments'), hint('Plans and countdowns.'))
 
+    const after = () => {
+      closeSheet(false, false, true)
+      openMoments()
+      refreshCards()
+    }
     const list = el('div', {})
     if (S.moments.length === 0) list.append(emptyState('Nothing planned yet', 'Add a moment.'))
     for (const m of S.moments) {
@@ -6515,9 +6524,7 @@ function openMoments() {
                 try {
                   await api(`/api/moments/${m.id}/done`, { method: 'POST' })
                   S.moments = S.moments.filter((x) => x.id !== m.id)
-                  closeSheet(false, false, true)
-                  openMoments()
-                  refreshCards()
+                  after()
                 } catch {
                   toast('Update failed')
                 }
@@ -6525,6 +6532,49 @@ function openMoments() {
             },
             el('span', { class: 'x-ic', html: ICON.check }),
           ),
+          m.createdBy === S.me?.id
+            ? [
+                el(
+                  'button',
+                  {
+                    class: 'x',
+                    type: 'button',
+                    'aria-label': `Edit ${m.title}`,
+                    onclick: async () => {
+                      const t = prompt('Edit moment', m.title)?.trim()
+                      if (!t) return
+                      try {
+                        const r = await api<{ moment: Moment }>(`/api/moments/${m.id}`, { method: 'PATCH', body: { title: t } })
+                        Object.assign(S.moments.find((x) => x.id === m.id) || m, r.moment)
+                        after()
+                      } catch (e) {
+                        toastError(e)
+                      }
+                    },
+                  },
+                  'Edit',
+                ),
+                el(
+                  'button',
+                  {
+                    class: 'x',
+                    type: 'button',
+                    'aria-label': `Delete ${m.title}`,
+                    onclick: async () => {
+                      if (!confirm('Delete this moment?')) return
+                      try {
+                        await api(`/api/moments/${m.id}`, { method: 'DELETE' })
+                        S.moments = S.moments.filter((x) => x.id !== m.id)
+                        after()
+                      } catch (e) {
+                        toastError(e)
+                      }
+                    },
+                  },
+                  'Del',
+                ),
+              ]
+            : null,
         ),
       )
     }
@@ -6545,9 +6595,7 @@ function openMoments() {
         S.moments.push(res.moment)
         S.moments.sort((a, b) => (a.at || Infinity) - (b.at || Infinity))
         celebrate(add)
-        closeSheet(false, false, true)
-        openMoments()
-        refreshCards()
+        after()
       } catch (e) {
         toastError(e)
       }
@@ -6567,7 +6615,7 @@ function openPlay() {
     activeView = 'play'
     panel.append(
       el('h2', {}, 'A little orbit'),
-      el('p', { class: 'hint' }, 'Sparks, dares, memories.'),
+      hint('Sparks, dares, memories.'),
     )
 
     let cursor = sparkIndexForToday()
@@ -6748,7 +6796,7 @@ function openPlay() {
     const paintMemory = () => {
       memoryBox.innerHTML = ''
       if (!old.length) {
-        memoryBox.append(el('p', { class: 'play-copy' }, 'Not enough history yet.'))
+        memoryBox.append(el('p', { class: 'play-copy' }, 'No history yet.'))
         return
       }
       const choices = old.filter((m) => m.id !== memory?.id)
@@ -6787,7 +6835,7 @@ function openPlay() {
                 c: 'Throwback',
                 e: '📼',
                 p: `“${quote.slice(0, 180)}” — ${memberOf(target.memberId)?.name || 'us'}, ${whenLabel(target.createdAt)}`,
-              }, undefined, 'Memory sent back around')
+              }, undefined, 'Memory sent back')
             },
           },
           'Send it back',
@@ -6877,7 +6925,7 @@ function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
   let subtitle = 'Use the address bar.'
   let first = 'Address bar'
   let second = 'Install Orbit'
-  let note = 'Safari: File → Add to Dock.'
+  let note = 'Safari: File → Dock.'
   if (kind === 'ios') {
     title = 'On iPhone/iPad'
     subtitle = 'Safari share sheet.'
@@ -6889,7 +6937,7 @@ function installFallback(kind: 'ios' | 'android' | 'desktop'): HTMLElement {
     subtitle = 'Chrome: menu, Install.'
     first = 'Open menu'
     second = 'Install app'
-    note = 'Chrome: Add to Home screen.'
+    note = 'Chrome: Add to Home.'
   }
   box.append(
     el(
@@ -6937,7 +6985,7 @@ function openInstall() {
         ? 'Share sheet. No store.'
         : 'With your apps.'
   const heroTitle = el('h2', {}, title)
-  const heroHint = el('p', { class: 'hint' }, subtitle)
+  const heroHint = hint(subtitle)
   openSheet((panel) => {
     panel.append(
       el(
@@ -7016,7 +7064,7 @@ function openInstall() {
         el(
           'span',
           {},
-          widgetHere ? 'Your tile is ready.' : 'Last lines, six signals.',
+          widgetHere ? 'Your tile is ready.' : 'Six last signals.',
         ),
       ),
       el('span', { class: 'widget-card-go', 'aria-hidden': 'true' }, '→'),
@@ -7060,15 +7108,15 @@ function openInstall() {
       shareBar.append(share)
     }
     panel.append(shareBar)
-    panel.append(el('p', { class: 'fine' }, 'Share code from People.'))
+    panel.append(fine('Share code in People.'))
   })
 }
 
 function openPrivacyNote() {
   openSheet((panel) => {
     panel.append(el('h2', {}, 'Privacy note'))
-    panel.append(el('p', { class: 'fine' }, 'Also /privacy (no JS).'))
-    const body = el('div', {}, el('p', { class: 'fine' }, 'Loading note…'))
+    panel.append(fine('Also /privacy (no JS).'))
+    const body = el('div', {}, fine('Loading note…'))
     panel.append(body)
     panel.append(
       el(
@@ -7095,7 +7143,7 @@ function openPrivacyNote() {
               const list = el('ul', { class: 'privacy-list' })
               node.querySelectorAll('li').forEach((li) => list.append(el('li', {}, li.textContent || '')))
               box.append(list)
-            } else box.append(el('p', { class: 'fine' }, node.textContent || ''))
+            } else box.append(fine(node.textContent || ''))
           })
           body.append(box)
         })
@@ -7187,12 +7235,12 @@ function checkupCard(name: string, d: Checkup | null): HTMLElement {
 function openCheckup() {
   openSheet((panel) => {
     const card = el('div', {})
-    const note = el('span', { class: 'phone-note' }, '')
+    const note = pn('')
     panel.append(
       el('h2', {}, 'Device checkup'),
-      el('p', { class: 'hint' }, 'What this browser can read.'),
+      hint('What this browser reads.'),
       el('div', { class: 'field' }, el('label', {}, 'This device'), card, note),
-      el('p', { class: 'fine' }, 'Blank fields: Not readable.'),
+      fine('Blank: Not readable.'),
     )
     const paint = (d: Checkup | null) => {
       card.replaceChildren(checkupCard(S.me?.name || 'This device', d))
@@ -7207,9 +7255,9 @@ function openSelfCheck() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Self-check'),
-      el('p', { class: 'hint' }, 'No tokens or member data.'),
+      hint('No tokens or data.'),
     )
-    const summary = el('p', { class: 'hint' }, 'Running checks…')
+    const summary = hint('Running checks…')
     const list = el('ul', { class: 'check-list' })
     panel.append(summary, list)
     void (async () => {
@@ -7258,7 +7306,7 @@ function openSelfCheck() {
       )
       summary.textContent = lines.every((line) => line.pass)
         ? 'All checks passed.'
-        : 'Checks need attention.'
+        : 'Checks failed.'
     })()
   })
 }
@@ -7267,7 +7315,7 @@ function openDevices() {
   openSheet((panel) => {
     panel.append(
       el('h2', {}, 'Signed-in devices'),
-      el('p', { class: 'hint' }, 'Sign-out keeps your key.'),
+      hint('Sign-out keeps key.'),
     )
     const err = el('p', { class: 'err-line', role: 'alert' })
     const list = el('div', {})
@@ -7282,7 +7330,7 @@ function openDevices() {
       list.innerHTML = ''
       actions.innerHTML = ''
       for (const s of sessions) list.append(deviceRow(s))
-      if (!sessions.length) list.append(el('p', { class: 'hint' }, 'Loading…'))
+      if (!sessions.length) list.append(hint('Loading…'))
       const others = sessions.filter((s) => !s.current)
       if (!others.length) return
       const all = el('button', { class: 'btn', type: 'button' }, 'Sign out others')
@@ -7388,8 +7436,8 @@ function openDevices() {
 
 function openAdmin() {
   openSheet((panel) => {
-    panel.append(el('h2', {}, 'Admin dashboard'), el('p', { class: 'hint' }, 'Owner tools.'))
-    const note = el('span', { class: 'phone-note' }, '')
+    panel.append(el('h2', {}, 'Admin dashboard'), hint('Owner tools.'))
+    const note = pn('')
     const logList = el('ul', { class: 'privacy-list' })
     const cardsList = el('div', {})
     const paintCards = (cards: CheckupCard[] = []) => {
@@ -7446,10 +7494,10 @@ function openSettings() {
   openSheet((panel) => {
     activeView = 'settings'
     panel.append(el('h2', {}, 'Settings'))
-    panel.append(el('p', { class: 'hint' }, S.circle?.name || 'Orbit'))
+    panel.append(hint(S.circle?.name || 'Orbit'))
     if (S.circle) {
       const days = Math.max(1, Math.ceil((Date.now() - S.circle.createdAt) / 86400000))
-      panel.append(el('p', { class: 'hint' }, `Together for ${days} ${days === 1 ? 'day' : 'days'}.`))
+      panel.append(hint(`Together for ${days} ${days === 1 ? 'day' : 'days'}.`))
     }
     panel.append(
       el(
@@ -7528,7 +7576,7 @@ function openSettings() {
         { class: 'field' },
         el('label', { for: 'your-note' }, 'Status note'),
         note,
-        el('div', { class: 'phone-row' }, saveNote, el('span', { class: 'phone-note' }, '80 chars; circle only.')),
+        el('div', { class: 'phone-row' }, saveNote, pn('80 chars; circle only.')),
       ),
     )
 
@@ -7546,7 +7594,7 @@ function openSettings() {
     const savePhone = async () => {
       const value = phone.value.replace(/\s+/g, ' ').trim()
       if (!phoneValid(value)) {
-        toast('3–15 digits; + for country.')
+        toast('3–15 digits; + country.')
         phone.focus()
         return
       }
@@ -7582,7 +7630,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           saveNumber,
-          el('span', { class: 'phone-note' }, 'Circle only.'),
+          pn('Circle only.'),
         ),
       ),
     )
@@ -7596,7 +7644,7 @@ function openSettings() {
           'div',
           { class: 'phone-row' },
           el('button', { class: 'btn small', type: 'button', onclick: () => openDevices() }, 'Manage devices'),
-          el('span', { class: 'phone-note' }, 'Sign out a device.'),
+          pn('Sign out a device.'),
         ),
       ),
     )
@@ -7611,11 +7659,7 @@ function openSettings() {
       { class: `btn small key-create ${hasKey ? '' : 'primary'}`, type: 'button' },
       hasKey ? 'Create a new key' : 'Create a key',
     )
-    const keyNote = el(
-      'span',
-      { class: 'phone-note' },
-      hasKey ? 'New key saved.' : 'No key yet. Make one.',
-    )
+    const keyNote = pn(hasKey ? 'New key saved.' : 'No key yet. Make one.')
     const paintKey = () => {
       newKey.textContent = hasKey ? 'Create a new key' : 'Create a key'
       newKey.classList.toggle('primary', !hasKey)
@@ -7778,7 +7822,7 @@ function openSettings() {
     let pushBusy = false
     let pushTouched = false
     const pushInput = switchInput('Notifications')
-    const pushNote = el('span', { class: 'phone-note' }, '')
+    const pushNote = pn('')
     const testBtn = el(
       'button',
       {
@@ -7794,7 +7838,7 @@ function openSettings() {
           }
         },
       },
-      'Send test notification',
+      'Send test alert',
     )
     const paintPush = (note: string, canToggle = true) => {
       pushInput.checked = pushOn
@@ -7804,9 +7848,7 @@ function openSettings() {
     }
     const pushOffNote = 'Off. Tap for alerts.'
     // iPhone web push has no action buttons; Android and desktop alerts do.
-    const pushActionsNote = el(
-      'span',
-      { class: 'phone-note' },
+    const pushActionsNote = pn(
       platformKind() === 'ios'
         ? 'iPhone alerts open Orbit. No Reply button.'
         : 'Android and desktop alerts have Reply and Open buttons.',
@@ -7858,7 +7900,7 @@ function openSettings() {
     })
     const prefSwitch = (label: string, key: string, onNote: string, offNote: string) => {
       const input = switchInput(label)
-      const note = el('span', { class: 'phone-note' }, '')
+      const note = pn('')
       const paint = () => {
         input.checked = localStorage.getItem(key) === 'on'
         note.textContent = input.checked ? onNote : offNote
@@ -7873,7 +7915,7 @@ function openSettings() {
     }
     const privacy = el('div', { class: 'field' }, el('label', {}, 'Privacy'))
     const tonePref = switchInput('Tone assist')
-    const toneNote = el('span', { class: 'phone-note' }, '')
+    const toneNote = pn('')
     const paintTone = () => {
       tonePref.checked = toneOn() && S.config.ai
       tonePref.disabled = !S.config.ai
@@ -7896,11 +7938,11 @@ function openSettings() {
     })
     privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Tone assist'), tonePref), toneNote)
     const previewPref = switchInput('Push previews')
-    const previewNote = el('span', { class: 'phone-note' }, '')
+    const previewNote = pn('')
     const paintPreview = () => {
       const on = previewOn()
       previewPref.checked = on
-      previewNote.textContent = on ? 'On. Sender and text go to push.' : 'Off. No message text.'
+      previewNote.textContent = on ? 'On. Sender and text sent.' : 'Off. No message text.'
     }
     paintPreview()
     previewPref.addEventListener('change', () => {
@@ -7919,7 +7961,7 @@ function openSettings() {
     })
     privacy.append(el('label', { class: 'toggle-row' }, el('span', {}, 'Push previews'), previewPref), previewNote)
     const devPref = switchInput('Device checkup')
-    const devNote = el('span', { class: 'phone-note' }, '')
+    const devNote = pn('')
     const paintDev = () => {
       devPref.checked = checkupOn()
       devNote.textContent = devPref.checked ? 'On. Shared with the circle.' : 'Off. Not shared.'
@@ -7956,7 +7998,7 @@ function openSettings() {
       : S.canInstall || kind === 'desktop'
         ? 'Install Orbit'
         : kind === 'ios'
-          ? 'Install on iPhone/iPad'
+          ? 'Install on iOS'
           : 'Install on Android'
     const getApp = el(
       'button',
@@ -7976,9 +8018,9 @@ function openSettings() {
           'p',
           { class: 'hint' },
           kind === 'ios'
-            ? 'Safari: Share → Home Screen.'
+            ? 'Safari: Share → Home.'
             : kind === 'android'
-              ? 'Chrome: menu → Install.'
+              ? 'Chrome: menu, Install.'
               :         'Use the address bar.',
         ),
       )
@@ -8010,7 +8052,7 @@ function openSettings() {
     const clearLocalBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Clear local data') as HTMLButtonElement
     clearLocalBtn.addEventListener('click', async () => {
       if (
-        !confirm('Clear local data? Sign-in stays.')
+        !confirm('Clear local data? Key stays.')
       )
         return
       clearLocalBtn.disabled = true
@@ -8027,7 +8069,7 @@ function openSettings() {
         { class: 'field' },
         el('label', {}, 'This device'),
         el('div', { class: 'phone-row' }, selfCheckBtn, checkupBtn, clearLocalBtn),
-        el('span', { class: 'phone-note' }, 'Private checks.'),
+        pn('Private checks.'),
       ),
     )
 
@@ -8088,7 +8130,7 @@ function openSettings() {
           deleteDataBtn,
           el('button', { class: 'btn small', type: 'button', onclick: () => openPrivacyNote() }, 'Privacy note'),
         ),
-        el('span', { class: 'phone-note' }, 'Export zip; delete wipes.'),
+        pn('Export; delete wipes.'),
       ),
     )
     panel.append(
@@ -8107,7 +8149,7 @@ function openSettings() {
             signOut()
           },
         },
-        'Sign out of this device',
+        'Sign out',
       ),
     )
 
@@ -8118,7 +8160,7 @@ function openSettings() {
           class: 'btn danger mt10',
           type: 'button',
           onclick: async () => {
-            if (!confirm('Leave? Content is erased.')) return
+            if (!confirm('Leave? Content goes.')) return
             try {
               await api('/api/leave', { method: 'POST' })
             } catch (e) {
@@ -8189,7 +8231,7 @@ function openWidgetHelp(url: string) {
       el(
         'p',
         { class: 'fine' },
-        'Open Orbit in a browser.',
+        'Open Orbit in browser.',
       ),
     )
     const link = el('div', { class: 'linkrow' }, el('code', {}, url))
@@ -8537,7 +8579,7 @@ class Live {
         if (data.action === 'remove' || data.action === 'release') {
           if (data.action === 'remove' && updated.id === S.me?.id) {
             signOut()
-            toast('Removed from the circle.', 5000)
+            toast('Removed from circle.', 5000)
             break
           }
           S.members = S.members.filter((m) => m.id !== updated.id)
@@ -9107,7 +9149,7 @@ function b64ToBytes(value: string): Uint8Array {
 
 async function enablePush(): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    toast('Use app for alerts.', 3200)
+    toast('Alerts need app.', 3200)
     return false
   }
   try {
@@ -9125,10 +9167,10 @@ async function enablePush(): Promise<boolean> {
         applicationServerKey: b64ToBytes(S.config.pushKey!) as BufferSource,
       }))
     await api('/api/push/subscribe', { body: pushBody(sub.toJSON()) })
-    toast('Alerts are on.')
+    toast('Alerts on.')
     return true
   } catch (e) {
-    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update alerts.')
+    alertFail(e)
     return false
   }
 }
@@ -9140,7 +9182,7 @@ async function savePushPrefs(): Promise<void> {
     const sub = await reg.pushManager.getSubscription()
     if (sub) await api('/api/push/subscribe', { body: pushBody(sub.toJSON()) })
   } catch {
-    toast('Could not update alerts.', 3200)
+          toast('Alerts not saved.', 3200)
   }
 }
 
@@ -9155,7 +9197,7 @@ async function disablePush(): Promise<boolean> {
     toast('Alerts off here.')
     return true
   } catch (e) {
-    toast(e instanceof ApiError ? errorText(e.code) : 'Could not update alerts.')
+    alertFail(e)
     return false
   }
 }
@@ -9285,6 +9327,12 @@ document.addEventListener('visibilitychange', () => {
 setInterval(tickMomentLabels, 30_000)
 
 installErrorBoundary()
-boot().then(() => hideBoot())
+boot().then(
+  () => hideBoot(),
+  (e) => {
+    hideBoot()
+    throw e
+  },
+)
 
 export {}

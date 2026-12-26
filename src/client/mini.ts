@@ -2,6 +2,28 @@
 
 import { TOKEN_KEY, isWidgetInstalled, markWidgetInstalled, platformKind } from './widget'
 
+const lsGet = (k: string): string => {
+  try {
+    return localStorage.getItem(k) || ''
+  } catch {
+    return ''
+  }
+}
+const lsSet = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v)
+  } catch {
+    /* private mode */
+  }
+}
+const lsDel = (k: string) => {
+  try {
+    localStorage.removeItem(k)
+  } catch {
+    /* private mode */
+  }
+}
+
 const MT = {
   home: 'Keep it on your home screen',
   sheet: 'Add from Safari’s share sheet.',
@@ -49,7 +71,7 @@ const PULSE_ART: Record<string, string> = {
 const SEND_ICON =
   '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.6 20.4 21 12 3.6 3.6l.1 6.6 11 1.8-11 1.8z"/></svg>'
 
-let token = localStorage.getItem(TOKEN_KEY) || ''
+let token = lsGet(TOKEN_KEY)
 const SNAP_KEY = 'orbit.snap.v1'
 const INSTALL_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10.5m0 0 3.6-3.6M12 13.5 8.4 9.9"/><path d="M5 16.5V19a1.6 1.6 0 0 0 1.6 1.6h10.8A1.6 1.6 0 0 0 19 19v-2.5"/></svg>'
@@ -78,7 +100,7 @@ const THEMES: Record<string, { a: string; g: string }> = {
   mint: { a: '#5eead4', g: '#b8fff4' },
   sky: { a: '#7cc7ff', g: '#c7e8ff' },
 }
-const storedTheme = localStorage.getItem('orbit.theme') || 'amber'
+const storedTheme = lsGet('orbit.theme') || 'amber'
 const customTheme = /^#[0-9a-f]{6}$/i.test(storedTheme) ? storedTheme : ''
 const mixMini = (a: string, b: string, t: number) => {
   const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)]
@@ -175,7 +197,7 @@ function summary(m: Msg): string {
 
 function readWidgetSnap(): { me: Me; circle: Circle; members: Me[]; messages: Msg[] } | null {
   try {
-    const raw = localStorage.getItem(SNAP_KEY)
+    const raw = lsGet(SNAP_KEY)
     if (!raw) return null
     const snap = JSON.parse(raw)
     if (!snap || !snap.me || !snap.circle || !Array.isArray(snap.members) || !Array.isArray(snap.messages)) return null
@@ -391,8 +413,8 @@ function endSession() {
   messages = []
   presence.clear()
   try {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(SNAP_KEY)
+    lsDel(TOKEN_KEY)
+    lsDel(SNAP_KEY)
     ;(navigator as any).clearAppBadge?.()
   } catch {
     /* private mode */
@@ -579,7 +601,7 @@ window.addEventListener('message', (ev) => {
   const changed = value !== token
   token = value
   try {
-    localStorage.setItem(TOKEN_KEY, value)
+    lsSet(TOKEN_KEY, value)
   } catch {
     /* private mode: the in-memory token still works */
   }

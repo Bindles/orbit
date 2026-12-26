@@ -131,7 +131,61 @@ function errorText(code: string): string {
 }`,
     )
   }
-  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate + errTemplate
+  // Remaining static look-up tables and consent notices ride in the cached
+  // shell too. Source keeps the literals for the unit checks; the shipped app
+  // reads them once from this template.
+  const tableBlocks = [
+    [/const TONE_NOTICE = '([^']*)'/, 'tone', (v) => `const TONE_NOTICE = TABLES.tone`],
+    [/const PREVIEW_NOTICE = '([^']*)'/, 'preview', (v) => `const PREVIEW_NOTICE = TABLES.preview`],
+    [/const CHECKUP_NOTICE = '([^']*)'/, 'checkup', (v) => `const CHECKUP_NOTICE = TABLES.checkup`],
+    [
+      /const EMOJIS = \[([^\]]*)\]/,
+      'emojis',
+      () => `const EMOJIS: string[] = TABLES.emojis`,
+      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
+    ],
+    [
+      /const TONES = \[([^\]]*)\]/,
+      'tones',
+      () => `const TONES: string[] = TABLES.tones`,
+      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
+    ],
+    [
+      /const ARROWS = \[([^\]]*)\]/,
+      'arrows',
+      () => `const ARROWS: string[] = TABLES.arrows`,
+      (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
+    ],
+    [
+      /const TINTS = \[([^\]]*)\]/,
+      'tints',
+      () => `const TINTS: number[] = TABLES.tints`,
+      (v) => v.split(',').map((n) => Number(n.trim())),
+    ],
+    [
+      /const STATE_WORD: Record<string, string> = \{([^}]*)\}/,
+      'state',
+      () => `const STATE_WORD: Record<string, string> = TABLES.state`,
+      (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
+    ],
+    [
+      /const checkupPerm: Record<string, string> = \{([^}]*)\}/,
+      'perm',
+      () => `const checkupPerm: Record<string, string> = TABLES.perm`,
+      (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
+    ],
+  ]
+  const tables = {}
+  for (const [re, key, replace, parse] of tableBlocks) {
+    const m = next.match(re)
+    if (!m) throw new Error(`static table ${key} could not be lifted`)
+    tables[key] = parse ? parse(m[1]) : m[1].replace(/\\'/g, "'")
+    next = next.replace(m[0], replace())
+  }
+  const rawTable = (v) => JSON.stringify(v).replace(/</g, '\\u003c')
+  const tableTemplate = `<template id="tables">${rawTable(tables)}</template>`
+  next = `const TABLES: Record<string, any> = JSON.parse(document.getElementById('tables')?.content?.textContent || '{}')\n${next}`
+  sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate + errTemplate + tableTemplate
   return next
 }
 

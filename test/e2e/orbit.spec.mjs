@@ -82,6 +82,14 @@ test('add a moment', async ({ page, circle }) => {
   const moments = await request('GET', '/api/moments', { token: circle.owner.token })
   expect(moments.status).toBe(200)
   expect(moments.data.moments.some((m) => m.title === title)).toBe(true)
+  const edited = `${title} (edited)`
+  page.removeAllListeners('dialog')
+  page.once('dialog', (dialog) => void dialog.accept(edited))
+  await visibleSheet(page).getByRole('button', { name: `Edit ${title}` }).click()
+  await expect(visibleSheet(page).locator('.moment')).toContainText(edited)
+  page.once('dialog', (dialog) => void dialog.accept())
+  await visibleSheet(page).getByRole('button', { name: `Delete ${edited}` }).click()
+  await expect(visibleSheet(page).locator('.moment').filter({ hasText: edited })).toHaveCount(0)
 })
 
 test('share an invite link', async ({ page, context, circle, browserName }) => {

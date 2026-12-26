@@ -35,6 +35,7 @@ const SESSION_TTL = 365 * 86400000
 const MAX_UPLOAD = 12 * 1024 * 1024
 const MAX_TEXT = 4000
 const EDIT_WINDOW = 15 * 60 * 1000
+const ASK_TTL = 7 * 86400000
 const KINDS = new Set(['text', 'pulse', 'voice', 'photo', 'system', 'ask', 'spark'])
 const REACTIONS = new Set(['❤️', '😂', '👍', '😮', '🙏'])
 const STATES = new Set(['here', 'busy', 'away', 'sleep'])
@@ -625,6 +626,10 @@ function memberEvent(m: MemberRow) {
   const hasPlace = !!out.place
   return { ...out, place: null, hasPlace }
 }
+
+// Unanswered asks stop showing after a week; answered asks stay in history.
+const isOpenMsg = (row: MessageRow) =>
+  row.kind !== 'ask' || !!(row.meta && row.meta.includes('"answer":')) || row.created_at >= Date.now() - ASK_TTL
 
 async function messageOut(env: Env, origin: string, row: MessageRow) {
   let meta: Record<string, unknown> = {}
@@ -1710,7 +1715,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const session = resolveAuth(env, ctx, ref, parts[0])
     if (!session) return fail('unauthorized', 401)
     const { member, circle } = session
-    const rows = resultRows<MessageRow>(parts[2]).slice().reverse()
+    const rows = resultRows<MessageRow>(parts[2]).slice().reverse().filter(isOpenMsg)
     const pinnedRow = resultRows<MessageRow>(parts[3])[0]
     const countRow = (resultRows<Record<string, unknown>>(parts[5])[0] || {}) as Record<string, unknown>
     return json({
@@ -1765,7 +1770,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const session = resolveAuth(env, ctx, ref, parts[0])
     if (!session) return fail('unauthorized', 401)
     const { member } = session
-    let rows = resultRows<MessageRow>(parts[1])
+    let rows = resultRows<MessageRow>(parts[1]).filter(isOpenMsg)
     if (after <= 0) rows = rows.slice().reverse()
     const pinnedRow = resultRows<MessageRow>(parts[2])[0]
     return json({
@@ -2530,7 +2535,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       ),
       env.DB.prepare('SELECT id, label, client, created_at, last_seen_at FROM sessions WHERE member_id = ?').bind(member.id),
     ])
-    const rows = resultRows<MessageRow>(parts[0])
+    const rows = resultRows<MessageRow>(parts[0]).filter(isOpenMsg)
     const momentRows = resultRows<any>(parts[1])
     const memberRows = resultRows<{ id: string; name: string; hue: number; created_at: number; removed_at: number | null }>(
       parts[2],
@@ -3085,6 +3090,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (action === '/answer' && method === 'POST') {
       if (!(await allow(env, `answer:${member.id}`, 60, 600_000))) return fail('rate_limited', 429)
       if (row.kind !== 'ask') return fail('not_ask', 409)
+      if (row.deleted || !isOpenMsg(row)) return fail('not_found', 404)
       let meta: Record<string, any> = {}
       try {
         meta = row.meta ? JSON.parse(row.meta) : {}
@@ -3134,7 +3140,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   const momentMatch = path.match(/^\/api\/moments\/([A-Za-z0-9_]+)(\/done)?$/)
-  if (momentMatch && method === 'POST') {
+  if (momentMatch && method === 'POST' && momentMatch[2]) {
     if (!(await allow(env, `momentdone:${member.id}`, 120, 3600_000))) return fail('rate_limited', 429)
     const id = momentMatch[1]
     const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
@@ -3144,6 +3150,31 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ?').bind(id).run()
     publish(env, ctx, circle.id, 'moments', { action: 'done', id })
     return json({ ok: true })
+  }
+
+  if (momentMatch && !momentMatch[2] && (method === 'PATCH' || method === 'PUT' || method === 'DELETE')) {
+    if (!(await allow(env, `moment:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    const id = momentMatch[1]
+    const row = await env.DB.prepare('SELECT * FROM moments WHERE id = ? AND circle_id = ?')
+      .bind(id, circle.id)
+      .first<any>()
+    if (!row) return fail('not_found', 404)
+    if (row.created_by !== member.id) return fail('forbidden', 403)
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM moments WHERE id = ?').bind(id).run()
+      publish(env, ctx, circle.id, 'moments', { action: 'done', id })
+      return json({ ok: true })
+    }
+    const body = (await req.json().catch(() => null)) as any
+    const title = String(body?.title ?? '').trim().slice(0, 120)
+    if (!title) return fail('empty')
+    const at = body?.at === undefined ? row.at : body.at ? Number(body.at) : null
+    if (at !== null && (!Number.isFinite(at) || at < 0)) return fail('invalid_time')
+    const kind = body?.kind === 'note' ? 'note' : row.kind
+    await env.DB.prepare('UPDATE moments SET title = ?, at = ?, kind = ? WHERE id = ?').bind(title, at, kind, id).run()
+    const moment = { id, title, at, kind, createdBy: row.created_by, createdAt: row.created_at }
+    publish(env, ctx, circle.id, 'moments', { action: 'edit', id, moment })
+    return json({ moment })
   }
 
   if (path === '/api/tone' && method === 'POST') {

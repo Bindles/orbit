@@ -4,8 +4,9 @@
 // Usage: bun run build && bun run perf:launch
 import { spawn, spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { chromium, devices } from 'playwright'
 
 const root = join(import.meta.dirname, '..')
@@ -182,6 +183,7 @@ async function oneRun(browser, fixture, run) {
   const page = await context.newPage()
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_RATE })
+  await cdp.send('Performance.enable')
 
   await page.goto(BASE + '/', { waitUntil: 'commit' })
   await page.waitForFunction(() => window.__perf && window.__perf.usable != null, undefined, { timeout: 20_000 })
@@ -245,13 +247,126 @@ async function oneRun(browser, fixture, run) {
       }),
   )
 
+  const readBytes = () =>
+    page.evaluate(() => {
+      const nav = performance.getEntriesByType('navigation')[0]
+      const resources = performance.getEntriesByType('resource')
+      const all = nav ? [nav, ...resources] : resources
+      let encoded = 0
+      let transfer = 0
+      let requests = 0
+      for (const entry of all) {
+        encoded += entry.encodedBodySize || 0
+        transfer += entry.transferSize || 0
+        if (entry.encodedBodySize || entry.transferSize) requests++
+      }
+      return { encoded, transfer, requests }
+    })
+  const coldBytes = await readBytes()
+  await page.waitForTimeout(900)
+
+  // Warm launch: reload with the service worker active and the saved snapshot.
+  await page.reload({ waitUntil: 'commit' })
+  await page.waitForFunction(() => window.__perf && window.__perf.usable != null, undefined, { timeout: 20_000 })
+  const warm = await page.evaluate(() => {
+    const fcp = performance.getEntriesByName('first-contentful-paint')[0]?.startTime
+    return {
+      paint: fcp ?? null,
+      roomOpen: window.__perf.roomOpen,
+      usable: window.__perf.usable,
+    }
+  })
+  const warmBytes = await readBytes()
+  const swReady = await page.evaluate(async () => {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration()
+      return !!reg && !!reg.active
+    } catch {
+      return false
+    }
+  })
+
+  // Page switches: nanosecond-free click-to-painted timing for People and Play.
+  const switchTo = (view, title) =>
+    page.evaluate(
+      ({ view, title }) =>
+        new Promise((resolve, reject) => {
+          const button = document.querySelector(`.nav-btn[data-view="${view}"]`)
+          if (!button) return reject(new Error(`nav button ${view} missing`))
+          const start = performance.now()
+          button.click()
+          const deadline = start + 10_000
+          const check = () => {
+            const h2 = document.querySelector('.sheet h2')
+            const panel = document.querySelector('.sheet')
+            if (h2 && h2.textContent?.trim() === title && panel && panel.getBoundingClientRect().width > 0) {
+              requestAnimationFrame(() => resolve(performance.now() - start))
+              return
+            }
+            if (performance.now() > deadline) return reject(new Error(`${view} switch timeout`))
+            requestAnimationFrame(check)
+          }
+          requestAnimationFrame(check)
+        }),
+      { view, title },
+    )
+  const backToChat = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const start = performance.now()
+          history.back()
+          const deadline = start + 10_000
+          const check = () => {
+            const sheet = document.querySelector('.sheet')
+            const textarea = document.querySelector('.composer textarea')
+            if (!sheet && textarea && textarea.getBoundingClientRect().width > 0) {
+              requestAnimationFrame(() => resolve(performance.now() - start))
+              return
+            }
+            if (performance.now() > deadline) return reject(new Error('back timeout'))
+            requestAnimationFrame(check)
+          }
+          requestAnimationFrame(check)
+        }),
+    )
+  const peopleMs = await switchTo('people', 'In your orbit')
+  await backToChat()
+  const playMs = await switchTo('play', 'A little orbit')
+  await backToChat()
+
+  // Memory: force a GC, then read the JS heap and the DOM size.
+  try {
+    await cdp.send('HeapProfiler.collectGarbage')
+  } catch {
+    /* metrics still work without an explicit GC */
+  }
+  const metrics = await cdp.send('Performance.getMetrics')
+  const metric = (name) => metrics.metrics.find((m) => m.name === name)?.value ?? null
+  const heapUsed = metric('JSHeapUsedSize')
+  const heapTotal = metric('JSHeapTotalSize')
+  const domNodes = await page.evaluate(() => document.querySelectorAll('*').length)
+
   await context.close()
   return {
-    'first paint (FCP)': launch.paint,
-    'first room open': launch.roomOpen,
-    'usable room list': launch.usable,
+    'cold first paint (FCP)': launch.paint,
+    'cold first room open': launch.roomOpen,
+    'cold usable room list': launch.usable,
     'send and see message': sendMs,
     'back to the list': backMs,
+    'warm first paint (FCP)': warm.paint,
+    'warm first room open': warm.roomOpen,
+    'warm usable room list': warm.usable,
+    'page switch People': peopleMs,
+    'page switch Play': playMs,
+    'startup bytes cold': coldBytes.encoded,
+    'startup requests cold': coldBytes.requests,
+    'startup bytes warm': warmBytes.encoded,
+    'startup requests warm': warmBytes.requests,
+    'service worker active': swReady ? 1 : 0,
+    'JS heap used MB': heapUsed == null ? null : Math.round((heapUsed / 1048576) * 100) / 100,
+    'JS heap total MB': heapTotal == null ? null : Math.round((heapTotal / 1048576) * 100) / 100,
+    'DOM nodes': domNodes,
   }
 }
 
@@ -290,15 +405,31 @@ try {
     `\nChromium ${devices['Pixel 7'].viewport.width}x${devices['Pixel 7'].viewport.height}, ` +
       `deviceScaleFactor 2, 4x CPU throttle, ${RUNS} runs (median):`,
   )
-  console.log('| Metric | Median | Runs (ms) |')
+  console.log('| Metric | Median | Runs |')
   console.log('| --- | ---: | --- |')
   for (const key of keys) {
     const values = runs.map((run) => run[key]).filter((value) => value != null)
     console.log(
-      `| ${key} | ${values.length ? round(median(values)) + ' ms' : 'n/a'} | ` +
+      `| ${key} | ${values.length ? String(round(median(values))) : 'n/a'} | ` +
         `${values.map((value) => round(value)).join(', ')} |`,
     )
   }
+  const pub = join(root, 'dist', 'public')
+  let shellGzip = 0
+  let shellRaw = 0
+  const parts = []
+  for (const f of ['index.html', 'styles.css', 'app.js']) {
+    try {
+      const buf = readFileSync(join(pub, f))
+      const gz = gzipSync(buf, { level: 9 }).length
+      shellGzip += gz
+      shellRaw += buf.length
+      parts.push(`${f} ${buf.length} B raw / ${gz} B gzip`)
+    } catch {
+      /* missing build file: skip */
+    }
+  }
+  console.log(`\nTotal shell bytes (uncompressed sum ${shellRaw} B, gzip sum ${shellGzip} B): ${parts.join('; ')}`)
 } catch (e) {
   console.error('Perf run failed: ' + (e?.message || e))
   exitCode = 1

@@ -9,6 +9,7 @@ import {
   selfCheckLines,
   snapshotFits,
 } from '../src/client/reliability.ts'
+import { safeStorage } from '../src/client/storage.ts'
 
 const checks = []
 const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, detail })
@@ -92,6 +93,59 @@ check(
     !plan.keys.includes('orbit.fs') &&
     !plan.caches.includes('third-party-cache'),
   `${plan.keys.join(', ')} | ${plan.caches.join(', ')}`,
+)
+
+// Guarded storage: blocked localStorage must not stop startup or lose settings.
+const blocked = safeStorage(
+  Object.defineProperty({}, 'localStorage', {
+    get() {
+      throw new Error('SecurityError')
+    },
+  }),
+)
+blocked.setItem('orbit.theme', 'violet')
+blocked.setItem('orbit.draft.c1', 'hello')
+blocked.removeItem('orbit.draft.c1')
+check(
+  'safe storage falls back to memory when localStorage is blocked',
+  blocked.getItem('orbit.theme') === 'violet' &&
+    blocked.getItem('orbit.draft.c1') === null &&
+    blocked.getItem('missing') === null &&
+    blocked.keys().join(',') === 'orbit.theme',
+  blocked.keys().join(','),
+)
+
+let stored = { 'orbit.theme': 'amber' }
+const full = safeStorage({
+  localStorage: {
+    getItem: (k) => stored[k] ?? null,
+    setItem: (k, v) => {
+      if (k === 'orbit.snap.v1') throw new Error('QuotaExceededError')
+      stored[k] = v
+    },
+    removeItem: (k) => delete stored[k],
+  },
+})
+full.setItem('orbit.snap.v1', 'large')
+full.setItem('orbit.theme', 'mint')
+check(
+  'safe storage keeps a write in memory when the disk is full',
+  full.getItem('orbit.snap.v1') === 'large' &&
+    full.getItem('orbit.theme') === 'mint' &&
+    stored['orbit.theme'] === 'mint' &&
+    full.keys().includes('orbit.snap.v1'),
+  full.keys().join(','),
+)
+
+const miniSource = readFileSync('src/client/mini.ts', 'utf8')
+check(
+  'startup guards: app storage is wrapped, boot failure leaves the boot screen, mini reads are guarded',
+  /const localStorage = safeStorage\(window\)/.test(appSource) &&
+    /boot\(\)\.then\(\s*\n\s*\(\) => hideBoot\(\),\s*\n\s*\(e\) => \{\s*\n\s*hideBoot\(\)/.test(appSource) &&
+    /const lsGet = /.test(miniSource) &&
+    /lsGet\(TOKEN_KEY\)/.test(miniSource) &&
+    /lsGet\('orbit.theme'\)/.test(miniSource),
+  'storage wrapper, boot catch, mini helpers',
 )
 
 let failed = 0
