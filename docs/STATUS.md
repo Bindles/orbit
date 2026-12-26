@@ -3,18 +3,20 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `bfbf1200f9` (version `0.9.0`), branch `main`, deployed to
-preview and production (see push state in the final card report).
+Latest local build `cb8b439435` (version `0.9.0`), branch `main`, deployed to
+preview and production (code commit `6849671` plus the docs commit; see push
+state in the final card report).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-Both environments are published and run build `bfbf1200f9` (deployed 26
+Both environments are published and run build `cb8b439435` (deployed 26
 December 2026); each serves `/build.json` with `{app: 'orbit', version:
-'0.9.0', build: 'bfbf1200f9'}`.
+'0.9.0', build: 'cb8b439435'}` and a healthy `/api/health`.
 
 ## Done
 
+- M5 native-feel pass (26 December 2026, build `cb8b439435`, code commit `6849671`): verified the install path — manifest (`Orbit`, `start_url: /`, `display: standalone`, colours `#07060c`, 192/512 any icons, 512 maskable icon, four shortcuts), generated icon pixel sizes (192, 512, 512 maskable, 180 touch), 22 iOS splash links and head meta all agree; M6 now checks them. The offline bar keeps **You are offline. Messages send when you are back online.** and adds a 44 px **Retry** that asks the server again, keeps the last room, says **Still offline. Try again.** when the network stays out and hides with **Back online.** on recovery; the service worker serves the cached shell, the last room comes from the local snapshot (`orbit.snap.v1`), and `/api/*` is never cached. New browser flow loads a room, goes offline, closes the page, reopens a new page offline, checks the room and Retry, taps Retry while offline, then goes online. Android feel: safe-area padding covers left/right notch sides as well as top/bottom on app, nav, sheet, close button and gate; `html, body` hide overflow and overscroll; `.app` and lists contain overscroll; buttons and rows give press feedback; back still closes the top sheet, then parent, then room. Sizes: `app.js` **33,127 B gzip** (18,073 B under cap), startup client 47.1 kB, lazy 44.8 kB, total **91.9 kB <= 95 kB**, Worker 29.6 kB. Local `perf:launch` (5 runs, PC busy): startup bytes **42,848 B** median (range 42,797–42,875, gate <=43,000) passes; cold FCP 272 ms, room 755.9 ms, People 133.4 ms failed under Fortnite load (~18.6 CPU-s in 3 s) and are discarded. Retry after Fortnite went idle still missed (cold FCP 236 ms, room 616.1 ms, People 126.6 ms; startup bytes 42,854 B, range 42,806–42,887) with `rustc` jobs active; quiet-PC cold gates are still unverified. Live production (Pixel 7 emulation, 5 warm-browser trials): cold FCP **232 ms** median (204–508 ms), cold room title wall **398 ms** median (359–1,135 ms), repeat FCP **68 ms** median (60–88 ms), repeat room title wall **176 ms** median (151–424 ms); repeats served by SW 5/5, cache `orbit-cb8b439435` 9 entries after cold install; temp circle deleted (200/401). Not a real phone; no phone pass on this build. Checks: **494 total** (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17), proof 6/6; **full e2e 19/19 in Chromium, Firefox and WebKit** (45.7 s, 148.6 s, 114.4 s; 343.6 s total). Deployed preview and production build `cb8b439435`; both published and both verify `/build.json` and `/api/health`.
 - Boot spike fix, boot cache and fast partial (26 December 2026, build `bfbf1200f9`): `/api/boot` caches a full payload for 10 seconds per session hash in memory and the edge Cache API; hits skip the schema check and D1 (`x-orbit-boot: hit`, `no-store` to the browser). Writes bump the generation and clear the memory cache. Core (auth, members, messages, pinned, moments, reserved) and extras (counts, sparks, random memories) run in parallel; if extras take over 250 ms boot returns the core with `x-orbit-boot: partial` and finishes/caches the full payload in the background. Cause: 20 warm production calls were 110–152 ms (median 119 ms) and 8,330 B, so query/JSON cost is not slow; the 5,969 ms spike appeared on a new-context first boot, pointing at cold Worker isolate / first D1 round trip (schema read), with no reproducible lock wait. Live proof: production 20 calls — first full **132 ms** (server 98 ms), 19 hits **15–31 ms**, median **22 ms**, **slowest 132 ms**; preview 20 calls — first 106 ms, hits 18–32 ms, slowest 106 ms; temporary circles deleted (200/401). Live 5-trial launch (Pixel 7 emulation, PC busy): cold FCP **196 ms** median (192–252 ms), cold room title **382 ms** median (304–1,000 ms), repeat room title **121 ms** median (116–135 ms), cold boot TTFB 36–364 ms, repeat 22–43 ms. Fresh-browser 3.4–4.7 s first paint did not reproduce: static `/privacy` (no Orbit JS) took 444 ms FCP, fresh Orbit 236–416 ms, old script first trial 332 ms — browser process startup / transient PC load, not Orbit work. Worker 29.6 kB; startup bytes 42,619–42,622 B median pass; FCP/room/People gates need a quiet-PC rerun (loaded runs 340 ms / 962.7 ms / 139.7 ms and 296 ms / 844 ms / 150 ms discarded). Checks: 491 total, proof 6/6; **full WebKit e2e passed 18/18** on this build.
 - Live cold launch, asset caching and slim service worker (26 December 2026, build `b49548c176`): versioned JS/CSS and chunks return one-year immutable headers; the service worker precaches only 7 shell entries (was 36), serves hashed chunks cache-first and caches lazy assets on first use with the deploy update path kept. Auto-preloads are removed; lazy chunks warm only after first input. Worker boot defers the expiry sweep with `ctx.waitUntil`. **Live production (Chromium Pixel 7 profile, unthrottled, 5 warm-browser trials):** cold FCP **248 ms** median (232–276 ms, 5/5 under 1.5 s), cold room title **477 ms** median (one 6,613 ms trial hit a 5,969 ms `/api/boot` TTFB spike while FCP stayed 256 ms), repeat FCP **124 ms** / room title **170 ms** (worst 231 ms, under 700 ms). Cold requests **12 → 4**; cold wire bytes **~65.3 → 44.6 kB**; SW install entries **36 → 7**. TTFB floor: nav 30–55 ms, `/api/boot` 110–190 ms typically. Fresh Playwright browser process first trial was 3,432–4,672 ms FCP while app requests finished in ≤330 ms (browser-start/PC-load caveat; emulation, not a real phone). Startup bytes cold 42,616 B median (range 42,574–42,645 B, gate <=43,000 B) passes; cold FCP/room/People could not be verified on a quiet PC this session (loaded run 392 ms / 1,048.2 ms / 100 ms was discarded; last quiet run on `5dc004134c` passed all four gates). Sizes: `app.js` 33,014 B / 32.2 kB gzip, startup client 46.9 kB, lazy 44.8 kB, total shipped **91.6 kB <= 95 kB**, Worker 28.9 kB. Checks: 489 total, proof 6/6; full e2e Chromium 18/18, Firefox 18/18, WebKit 17/18 (one 45 s timeout under load; isolated WebKit reruns pass).
 - Milestones M1 to M6 are built, tested and in the repo.
@@ -146,27 +148,30 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 
 ## Numbers on this build
 
-- App core gzip: **33,014 B / 51,200 B** (18,186 B under the cap; proof needs
-  1,536 B margin). Startup client **46.9 kB / 55 kB**; lazy chunks+CSS
-  **44.8 kB / 55 kB**; total shipped client **91.6 kB / 95 kB**; Worker
+- App core gzip: **33,127 B / 51,200 B** (18,073 B under the cap; proof needs
+  1,536 B margin). Startup client **47.1 kB / 55 kB**; lazy chunks+CSS
+  **44.8 kB / 55 kB**; total shipped client **91.9 kB / 95 kB**; Worker
   **29.6 kB / 30 kB**.
-- Launch on the phone profile (`docs/PERF.md`), build `bfbf1200f9`: startup
-  bytes cold 42,619 B (range 42,574–42,657 B), 4 requests. Cold FCP/room/People
-  need a quiet rerun: the loaded 5-run gave 340 ms / 962.7 ms / 139.7 ms and was
-  discarded. Last quiet run on `5dc004134c`: cold FCP 120 ms, room 309.2 ms,
-  People 31.9 ms, Play 79.1 ms, send 61.3 ms, back 26.3 ms, startup 42,620 B.
-- Live production closest-device run (build `bfbf1200f9`, Pixel 7 emulation,
-  unthrottled, 5 warm-browser trials, busy PC): cold FCP **196 ms** median
-  (192–252 ms), room title **382 ms** median (304–1,000 ms), repeat room title
-  **121 ms** median (116–135 ms); cold boot TTFB 36–364 ms, repeat 22–43 ms;
-  4 cold requests, 44.6 kB cold wire bytes; SW cache 7 shell entries. 20 boot
-  calls: first full 132 ms, 19 hits 15–31 ms, slowest 132 ms. Not a real phone;
-  real-device pass still needed.
+- Launch on the phone profile (`docs/PERF.md`), build `cb8b439435`: startup
+  bytes cold **42,848 B** median in the Fortnite-loaded run (range
+  42,797–42,875 B, 4 requests) and **42,854 B** median on retry (range
+  42,806–42,887 B); **passes**. Cold FCP/room/People need a quiet rerun: the
+  loaded 5-runs gave 272 ms / 755.9 ms / 133.4 ms and 236 ms / 616.1 ms /
+  126.6 ms, both discarded as gates. Last quiet run on `5dc004134c`: cold FCP
+  120 ms, room 309.2 ms, People 31.9 ms, Play 79.1 ms, send 61.3 ms, back
+  26.3 ms, startup 42,620 B.
+- Live production closest-device run (build `cb8b439435`, Pixel 7 emulation,
+  unthrottled, 5 warm-browser trials): cold FCP **232 ms** median (204–508 ms),
+  cold room title wall **398 ms** median (359–1,135 ms), repeat FCP **68 ms**
+  median (60–88 ms), repeat room title wall **176 ms** median (151–424 ms);
+  repeats served by SW 5/5 with nav TTFB 2 ms; cache `orbit-cb8b439435` had 9
+  entries after cold install; cold wire bytes 44,836 B (3 resources plus the
+  document). Temporary circle deleted (200/401). Not a real phone; real-device
+  pass still needed.
 - Checks: typecheck and build pass; 21 migration, 252 feature, 157 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17 (491 total); proof
-  6/6; full WebKit e2e passed 18/18 on the final build (61.5 s test time).
-  Quiet-PC perf rerun is still needed while the PC is busy; the full
-  three-browser run on this final build was not repeated after WebKit went green.
+  8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17 (494 total); proof
+  6/6; full e2e passed 19/19 in Chromium (45.7 s), Firefox (148.6 s) and WebKit
+  (114.4 s), 343.6 s total. Quiet-PC perf rerun is still needed.
 
 ## Waits on you
 
@@ -174,14 +179,14 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
    `docs/SPEC.md` section 8. Default until you decide: ring my own device plus
    send a ping to a member.
 2. **Phone test**: follow `docs/PHONE_TEST.md` on your phone (Android or iPhone)
-   and send back the results and the build hash (`bfbf1200f9`, the deployed
+   and send back the results and the build hash (`cb8b439435`, the deployed
    preview/production build). A real phone run is still open; this card only ran
    a Pixel 7 browser emulation from the PC.
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate) each have a default,
    so work can start without them.
-4. **Deploy to preview and production** is done for build `bfbf1200f9`; both
-   hosts return `/build.json` with `build: bfbf1200f9`.
+4. **Deploy to preview and production** is done for build `cb8b439435`; both
+   hosts return `/build.json` with `build: cb8b439435`.
 
 ## Open and known limits
 
@@ -190,21 +195,19 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
 - The 3x startup-byte target is still open on the long goal: startup bytes are
-  42,619 B (46.9 kB startup client), total shipped client gzip 91.6 kB under the
-  95 kB cap. People first switch was 31.9 ms on `5dc004134c` (under 42.7) and
-  Play 79.1 ms; a quiet-PC rerun on `bfbf1200f9` is still needed for the FCP,
-  room and People gates. A real phone pass is still open; live production
-  emulation on a busy PC shows cold FCP 196 ms median and repeat room title
-  121 ms median, and boot calls now return from the cache after the first full
-  call (slowest 132 ms in the 20-call probe).
+  42,854 B median on `cb8b439435` (47.1 kB startup client), total shipped
+  client gzip 91.9 kB under the 95 kB cap. People first switch was 31.9 ms on
+  `5dc004134c` (under 42.7) and Play 79.1 ms; a quiet-PC rerun on `cb8b439435`
+  is still needed for the FCP, room and People gates. A real phone pass is still
+  open; live production Pixel 7 emulation shows cold FCP 232 ms median and
+  repeat FCP 68 ms median (room title wall 398 ms cold, 176 ms repeat).
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 
 ## Next
 
-- Quiet-PC local rerun of `bun run perf:launch` on build `bfbf1200f9` to confirm
+- Quiet-PC local rerun of `bun run perf:launch` on build `cb8b439435` to confirm
   the cold FCP, cold room open and People gates (startup bytes already pass;
-  full WebKit e2e is green). Optionally rerun the full three-browser e2e on the
-  final build.
-- Real phone pass on build `bfbf1200f9` (Android/iPhone, see `docs/PHONE_TEST.md`).
+  full three-browser e2e 19/19 is green).
+- Real phone pass on build `cb8b439435` (Android/iPhone, see `docs/PHONE_TEST.md`).
 - The phone test and Nick's "initiate" answer still wait on Nick.

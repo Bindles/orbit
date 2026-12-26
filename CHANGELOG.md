@@ -3,6 +3,19 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.21] — 2026-12-26
+
+M5 native-feel pass, local build `cb8b439435`, code commit `6849671`.
+
+- **Install path verified**: manifest has `Orbit`/`Orbit`, `start_url: /`, `scope: /`, `display: standalone`, `display_override`, `theme_color` and `background_color` `#07060c`, 192/512 any icons, 512 maskable icon and four shortcuts; the generated PNG pixels (192, 512, 512 maskable, 180 touch) match, every iOS splash link resolves (22 files), and head meta agrees. New M6 checks cover the manifest, pixels, splash links and meta. The install button, install card, Settings entry, native prompt and fallback hint stay as built.
+- **Offline state and Retry**: the offline bar keeps **You are offline. Messages send when you are back online.** and now has a 44 px **Retry**. Retry asks the server again, keeps the last room on screen, shows **Still offline. Try again.** when the network is still out, and hides the bar with **Back online.** when it recovers. The service worker serves the cached shell; the last room comes from the saved local snapshot (`orbit.snap.v1`), and `/api/*` is never cached. New browser flow loads a room, goes offline, closes the page, reopens a new page offline, checks the last room and offline bar, taps Retry while offline, then goes online. A second test keeps the reload-in-airplane-mode flow.
+- **Android feel**: safe-area padding now covers left and right notch sides as well as top and bottom on the app, nav, sheet, sheet close button and gate; `html, body` hide overflow and overscroll; `.app` has `overscroll-behavior: none` and `.gate` contains its own scroll. Buttons add a slight brightness lift and rows/cards scale on press; transparent tap highlight and `touch-action: manipulation` remain. Back still closes the top sheet, then the parent sheet, then returns to the room (existing browser and M6 checks).
+- **Sizes**: `app.js` 33,127 B gzip (18,073 B under the 50 kB cap); startup client 47.1 kB / 55 kB; lazy 44.8 kB / 55 kB; total shipped **91.9 kB <= 95 kB**; Worker **29.6 kB / 30 kB**.
+- **Local launch (5 runs, PC busy)**: startup bytes cold **42,848 B** median (range 42,797–42,875 B, gate <=43,000 B) passes; cold FCP 272 ms, cold room open 755.9 ms and People 133.4 ms failed under Fortnite load (~18.6 CPU-seconds in 3 s, about six cores) and are discarded as gates. A retry after Fortnite went idle still missed (cold FCP 236 ms, room 616.1 ms, People 126.6 ms; startup bytes 42,854 B median, range 42,806–42,887 B) while `rustc` jobs ran; quiet-PC cold gates remain unverified.
+- **Live production (Chromium Pixel 7 emulation, 5 warm-browser trials)**: cold FCP **232 ms** median (204–508 ms), cold room title wall **398 ms** median (359–1,135 ms); repeat FCP **68 ms** median (60–88 ms), repeat room title wall **176 ms** median (151–424 ms); repeats served by the service worker 5/5 with nav TTFB 2 ms; cache `orbit-cb8b439435` had 9 entries after cold install; cold wire bytes 44,836 B (3 resources plus document). Temporary circle deleted (200/401). Not a real phone.
+- **Checks**: typecheck, build and `bun run check` pass **494** (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19 in Chromium, Firefox and WebKit** (45.7 s, 148.6 s, 114.4 s; 343.6 s total).
+- **Emulation/no phone**: closest check was Playwright Chromium Pixel 7 emulation; no real phone pass on this build. Preview and production both publish `cb8b439435`; `/build.json` and `/api/health` verified on both.
+
 ## [1.3.20] — 2026-12-26
 
 Boot spike fix, short boot cache and fast partial, local build `bfbf1200f9`.

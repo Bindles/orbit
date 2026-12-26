@@ -590,3 +590,57 @@ finished in ≤330 ms. New probes could not reproduce it:
   checks boot cache hit plus write invalidation. `bun run test:proof` passes 6/6.
 - `app.js` 33,014 B gzip; startup client 46.9 kB / 55 kB; lazy 44.8 kB / 55 kB;
   total shipped **91.6 kB ≤ 95 kB**; Worker **29.6 kB / 30 kB**.
+
+## M5 native-feel pass (26 December 2026)
+
+Build `cb8b439435`, code commit `6849671`. UI changes: offline Retry, safe-area
+left/right padding, press feedback and contained overscroll.
+
+### Local `perf:launch` (5 runs, Chromium 412×839, 4× CPU throttle)
+
+The PC was busy on both attempts, so the cold gates below are **not valid
+quiet-PC proof**.
+
+| Metric | Run 1 (Fortnite load) | Run 2 (rustc jobs) | Gate | Result |
+| --- | ---: | ---: | ---: | --- |
+| Cold FCP | 272 ms | 236 ms | <= 125 ms | missed; not accepted |
+| Cold room open | 755.9 ms | 616.1 ms | <= 320 ms | missed; not accepted |
+| Cold People switch | 133.4 ms | 126.6 ms | <= 42.7 ms | missed; not accepted |
+| Cold startup bytes | **42,848 B** | **42,854 B** | <= 43,000 B | **PASS** |
+| Cold startup requests | 4 | 4 | — | — |
+
+Run 1 range for startup bytes: 42,797–42,875 B; run 2: 42,806–42,887 B.
+CPU sample during run 1: Fortnite used **18.56 CPU-seconds in 3 s** (about six
+cores). A third run was not attempted; run 2 still missed with `rustc` active.
+Loaded run medians are discarded as gate proof. The last quiet local run on
+`5dc004134c` passed all four gates; a quiet rerun on `cb8b439435` is still needed.
+
+### Live production (Pixel 7 emulation, 5 warm-browser trials)
+
+| Metric | Median | Range |
+| --- | ---: | --- |
+| Cold FCP | **232 ms** | 204–508 ms |
+| Cold room title wall | **398 ms** | 359–1,135 ms |
+| Repeat FCP | **68 ms** | 60–88 ms |
+| Repeat room title wall | **176 ms** | 151–424 ms |
+
+Cold `/api/boot` resource duration was 55–357 ms (median 58 ms); cold wire bytes
+were 44,836 B across 3 resources plus the document. Repeat trials were served by
+the service worker 5/5 with nav TTFB 2 ms; after cold install the cache key was
+`orbit-cb8b439435` with 9 entries. Temporary live circles were deleted (200/401).
+This is **Chromium Pixel 7 emulation, not a real phone**, and no phone pass was
+run on this build.
+
+### Sizes and checks
+
+- `app.js` **33,127 B gzip** (18,073 B under the 50 kB cap); startup client
+  **47.1 kB / 55 kB**; lazy 44.8 kB / 55 kB; total shipped **91.9 kB <= 95 kB**;
+  Worker **29.6 kB / 30 kB**.
+- `bun run check` passes **494** (21 migration, 252 feature, 157 smoke, M5.1 8/8,
+  M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6.
+- Full e2e passes **19/19** in each browser: Chromium 45.7 s, Firefox 148.6 s,
+  WebKit 114.4 s (343.6 s total). The new flow closes the page while offline,
+  reopens a new page, shows the last room and offline Retry, taps Retry while
+  offline, then recovers online.
+- Deployed preview and production build `cb8b439435`; both published and both
+  return the same `/build.json` and healthy `/api/health`.

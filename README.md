@@ -158,7 +158,7 @@ database.
   device checkup cards (empty start, sanitised fields, own vs admin visibility,
   foreign origin 403, clear, removal clears the stored card, 30/hour limit on
   save and clear), and a `429` check for every mutating route.
-- `test/smoke.mjs` — 153 checks: strict CSP and baseline security headers on
+- `test/smoke.mjs` — 157 checks: strict CSP and baseline security headers on
   the shell, mini, bundles, manifest, static privacy page and its CSS, signed
   media and API; HSTS on HTTPS; a `/privacy` page with no scripts that shares
   its text with the app bundle; the privacy helper follows the preview host's
@@ -178,7 +178,7 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 8, 19 and 17 checks (54 more). `test/m5-3.mjs`
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 8, 22 and 17 checks (57 more). `test/m5-3.mjs`
 now also covers guarded storage and the boot failure path.
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
@@ -193,14 +193,16 @@ binaries once with `bun run playwright install chromium firefox webkit`.
 
 Each browser prints a summary line from `test/e2e/reporter.mjs` with passed,
 failed, skipped (with reason) and time, for example:
-`firefox: passed 17, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
+`firefox: passed 19, failed 0, skipped 0, time 15.8s`. Every test gets a fresh
 browser context and its own test circle, then removes that circle in its
-fixture and checks that the old session and sign-in key stop working. The 17
+fixture and checks that the old session and sign-in key stop working. The 19
 flows cover: sign in with a key and open the room, send a message, edit it,
 react, add a moment, copy an invite link and join with it, open the settings
 sheets (devices, self-check, privacy note, install, mute and quiet hours),
 open the keyboard menu on a message, close sheets with the back gesture,
-reload in airplane mode with the cached chat, leave a circle (the leaver is
+reload in airplane mode with the cached chat and offline Retry, close the page
+while offline and reopen a new page with the last room, offline Retry and
+online recovery, leave a circle (the leaver is
 the browser user), keep toasts short, above the composer and at most two at
 once, open the right target on a notification tap (the room, the where
 cue, Play and the Reply composer), set the circle colour in the admin
@@ -356,6 +358,17 @@ falls back quietly where one is missing.
 - **Native photo actions.** The photo viewer has **Share** (the system share
   sheet with a real image file where supported) and **Save**, with the same
   keyboard focus trap as the rest of the overlays.
+- **Offline bar and Retry.** When the phone is offline, Orbit opens from the
+  service worker's cached shell and paints the last room from the local
+  snapshot; `/api/*` replies are never cached. The bar says **You are offline.**
+  and offers a 44 px **Retry** that asks the server again, keeps the
+  room, shows **Still offline. Try again.** while the network stays out, and
+  hides on recovery. Closing the page and reopening it offline still shows the
+  last room.
+- **Edge-to-edge comfort.** Safe-area padding covers the top, bottom and notch
+  sides on the app, nav, sheet, sheet close button and gate; overscroll is
+  contained on the shell, lists and gate, and buttons, rows and cards give
+  press feedback without the grey Android tap flash.
 - **Back closes what is open.** The Android back gesture and the browser back
   button dismiss the current sheet, palette, message menu or emoji tray before
   they can leave the installed app. The app only adds the history entry while
@@ -605,25 +618,29 @@ it opens production.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
   `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
   the client total or 30 kB for the Worker. Total shipped client gzip is
-  91.6 kB on build `bfbf1200f9`, under the 95 kB cap.
+  91.9 kB on build `cb8b439435`, under the 95 kB cap; `app.js` is 33,127 B gzip.
 - **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
   paint is <=125 ms, cold room open <=320 ms, cold startup bytes are
   <=43,000 B and People's first switch is <=42.7 ms. Build `5dc004134c` met all
   four on a quiet PC: 120 ms, 309.2 ms, 42,620 B and 31.9 ms (range 31.1–35.7 ms).
-  On build `bfbf1200f9` startup bytes pass at 42,619 B median (42,574–42,657 B);
-  the FCP, room and People gates still need a quiet-PC rerun (the loaded run was
-  discarded). Play switch was 145.7 ms and is now 79.1 ms (range 66–90 ms);
+  On build `cb8b439435` startup bytes pass at 42,854 B median (42,806–42,887 B);
+  the FCP, room and People gates still need a quiet-PC rerun (both loaded runs
+  were discarded). Play switch was 145.7 ms and is now 79.1 ms (range 66–90 ms);
   the 120 ms lazy warm-up keeps send at 61.3 ms.
 - **Live cold launch and boot cache.** Versioned JS/CSS and chunks return
   one-year immutable headers; the service worker precaches only 7 shell entries
   and serves hashed chunks cache-first, with the deploy update path kept. Cold
-  app requests are 4 (was 12) and cold wire bytes are 44.6 kB (was ~65.3 kB).
+  app requests are 4 (was 12) and cold wire bytes are 44.8 kB on build
+  `cb8b439435` (was ~65.3 kB).
   `/api/boot` is cached for 10 seconds per session hash (memory and edge cache)
   and returns a partial payload if the extra queries take over 250 ms. On
-  production build `bfbf1200f9`: 20 boot calls — slowest full call 132 ms, then
-  19 cache hits 15–31 ms; cold FCP 196 ms median (192–252 ms; target <1.5 s),
-  repeat room title 121 ms median (116–135 ms; target <700 ms). See
-  `docs/PERF.md` for the TTFB floor, the spike investigation and caveats.
+  production build `cb8b439435` (Pixel 7 emulation, 5 warm-browser trials): cold
+  FCP **232 ms** median (204–508 ms; target <1.5 s), cold room title wall
+  **398 ms** median (359–1,135 ms), repeat FCP **68 ms** median (60–88 ms),
+  repeat room title wall **176 ms** median (151–424 ms; target <700 ms); repeats
+  were served by the service worker 5/5. The earlier boot cache run on
+  `bfbf1200f9` had 20 calls — slowest full call 132 ms, then 19 hits 15–31 ms.
+  See `docs/PERF.md` for the TTFB floor, the spike investigation and caveats.
 - **Boot core + lazy chunks.** The first screen loads only the core; Play,
   People, Moments, Settings, admin/checkup, gate, share target, locate, palette,
   media and live realtime are content-hashed chunks loaded on first use and

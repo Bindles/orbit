@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-26 for the boot cache, fast partial and cold-path proof; numbers filled from local build `bfbf1200f9` and live production.
+Last updated: 2026-12-26 for the M5 native-feel pass, offline Retry and safe-area polish; numbers filled from local build `cb8b439435` and live production.
 
 ## 1. What Orbit is
 
@@ -269,6 +269,7 @@ Built in T30: the admin is the circle's first active member (Nick as creator; if
 - 2026-12-26: Startup shell cut: chat rendering/composer CSS moved to lazy `chat.css`, icons/tables/decks/art moved to a lazy `shell` chunk, People shared CSS inline and People chunk preloaded after first input/click. Cold targets met: first paint 124 ms <=125, room open 302.9 ms <=320, startup bytes 45,519 B <=46,000. People switch not recovered to 42.7 ms (58.2 ms final median); total shipped client gzip 90.5 kB <= Nick's 95 kB cap. (Nick's faster-and-lighter card; `docs/PERF.md`)
 - 2026-12-26: People first switch, Play paint and startup byte cuts. People first sheet renders header, 2 cards and 3 rows first, rest after idle; People CSS splits to lazy `people.css`; file/invite helpers move to lazy `features/files.ts`; emoji glyph in Play category and multi-radial spark-card paint deferred/simplified. Cold targets met: FCP 120 ms, room open 309.2 ms, startup bytes 42,620 B <=43,000 (from 45,519 B), People switch 31.9 ms <=42.7 (range 31.1–35.7); Play 145.7 → 79.1 ms (range 66–90). Total shipped client gzip 91.7 kB <=95 kB. Closest live run (Pixel 7 emulation, production, busy PC) was slow (cold 4 s, People 0.49 s); no real phone available. (Nick's People/Play/startup card; `docs/PERF.md`)
 - 2026-12-26: Performance stack and startup hardening: guarded storage with memory fallback, boot failure reaches the fault line, perf script measures warm launch, page switches, startup bytes and memory. 15x faster and 3x lighter not reached; warm launch 3–8% faster, cold flat, bytes flat. Budget unchanged. (Nick's performance card; honest report in `docs/PERF.md`)
+- 2026-12-26: M5 native-feel pass: manifest, icon pixels, 22 splash links and head meta verified aligned; offline bar adds a 44 px Retry that keeps the last room, showing **Still offline. Try again.** when the network stays out and hiding on recovery; safe areas cover top, bottom and notch sides on app, nav, sheet and gate; overscroll is contained and controls give press feedback. Cold/repeat launch measured again: local startup bytes 42,854 B median passes, local cold FCP/room/People gates missed under busy-PC load and stay unverified on a quiet PC; live production Pixel 7 emulation cold FCP 232 ms median, repeat FCP 68 ms median. Real phone pass blocked (no phone). (Nick's M5 native-feel card; `docs/STATUS.md`, `docs/PERF.md`)
 - Pending: scope of "initiate". (Nick to decide)
 
 ## 13. Open questions for Nick
