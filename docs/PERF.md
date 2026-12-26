@@ -99,3 +99,82 @@ run noise noted above; the toast change adds no work to the launch path. App
 gzip is 49,431 B (233 B above the 1.5 kB proof floor); client total 74.4 kB;
 Worker 29.8 kB. `bun run check` passes 416 checks, `bun run test:proof` passes
 6/6, and `bun run test:e2e` passes 12/12 flows in Chromium, Firefox and WebKit.
+
+## Performance stack and startup hardening (26 December 2026)
+
+Build `33646eeb28` against the U3 baseline `41620ab88e`. Same command
+(`bun run build && bun run perf:launch`), 5 cold runs, medians. `scripts/perf.mjs`
+now also measures warm launch (reload with the service worker active and the
+saved snapshot), page switches (click nav to painted sheet title), startup bytes
+(sum of encoded body sizes the first document loads: HTML, CSS, JS, icon), JS
+heap after GC and DOM node count.
+
+| Metric | Before (`41620ab88e`) | After (`33646eeb28`) | Change |
+| --- | ---: | ---: | ---: |
+| Cold first paint (FCP) | 132 ms | 132 ms | 0% |
+| Cold first room open | 329.7 ms | 368.3 ms | +11.7% (noise; same code ran 336.1 ms) |
+| Cold usable room list | 329.8 ms | 368.6 ms | +11.8% (noise) |
+| Warm first paint (FCP) | 132 ms | 104 ms | -21.2% |
+| Warm first room open | 172.9 ms | 167.2 ms | -3.3% (same code ran 159.2 ms, -7.9%) |
+| Warm usable room list | 173.0 ms | 167.2 ms | -3.4% |
+| Page switch People | 35.2 ms | 32.3 ms | -8.2% |
+| Page switch Play | 82.0 ms | 120.8 ms | +47% on a noisy run; same code ran 82.9 ms |
+| Send and see message | 60.7 ms | 60.5 ms | -0.3% |
+| Back to the list | 24.5 ms | 24.5 ms | 0% |
+| Startup bytes, cold (gzip on wire) | 81,993 B | 82,005 B | +12 B (+0.01%) |
+| Startup requests, cold | 8 | 8 | 0 |
+| Startup bytes, warm (decoded from disk cache) | 244,144 B | 243,774 B | -370 B (-0.2%) |
+| Startup requests, warm | 6 | 6 | 0 |
+| Total shell gzip (index + CSS + app) | 69,310 B | 69,345 B | +35 B (+0.05%) |
+| JS heap used / total (after GC) | 1.8 / 2.6 MB | 1.8 / 2.6 MB | 0% |
+| DOM nodes | 394 | 394 | 0 |
+
+Run-to-run noise on this profile is ±20–40 ms; the first cold run in each batch
+is always slowest. The cold and Play rows above sit inside that noise; no code
+on those paths changed except the guarded storage wrapper.
+
+### Target verdict (honest)
+
+- **15x faster on launch or navigation: not reached.** Warm launch is 3–8%
+faster and warm FCP is 21% faster on this build. Cold launch is flat. The profile
+shows the cost is parse and execute of one 148 kB `app.js` (about 120–140 ms of
+the cold path under 4x CPU) plus first layout. A 15x cut needs a small boot core
+with lazy feature chunks or a native container; that split was not done here.
+- **3x lighter startup bytes: not reached.** Cold startup bytes are flat
+(+0.01%) and total shell gzip is +35 B. The storage wrapper and boot guard cost
+about 150 B gzip; copy trims offset most of it. The budget is unchanged: app
+49,593 B / 51,200 B (71 B above the 1,536 B proof floor), client total 76,776 B /
+76,800 B (24 B spare), Worker 29,601 B / 30,720 B.
+- **Stability: improved.** A blocked or full `localStorage` (private mode,
+blocked storage, quota) no longer crashes startup or loses settings: reads and
+writes fall back to memory, and all saved data and drafts use the guarded
+wrapper. A failed `boot()` now removes the boot screen and forwards to the
+existing global error boundary (fault line with Reload) instead of leaving the
+boot screen up forever. The service worker and snapshot guards stay in place.
+
+### What changed
+
+1. `scripts/perf.mjs` adds warm launch, page switches, startup bytes, heap and
+DOM metrics, and total shell bytes reporting.
+2. `src/client/storage.ts` adds `safeStorage`: tries the real `localStorage`,
+falls back to memory when access throws or writes fail, and exposes `keys()` for
+clear-data and draft cleanup.
+3. `app.ts` uses the guarded store for every saved value and wraps `boot()` so a
+rejection hides the boot screen and reaches the fault boundary. `mini.ts` uses
+small guarded read/write/delete helpers for its token, theme and snapshot.
+4. Copy trims on seven unasserted toasts and the client total keep both caps.
+5. Unit checks: `test/m5-3.mjs` adds 3 checks (blocked storage fallback, full-disk
+write fallback, startup guards) for 8/8.
+
+Tried and reverted: skipping the first-paint row measurement and ring paint and
+moving them to the next frame. Layout still runs before the usability check,
+and the deferred work landed on page switches; the measured cold room open rose
+to 367 ms and Play to 132 ms, so the change was reverted.
+
+### Checks on this build
+
+- `bun run check` — pass: 21 migration, 252 feature, 153 smoke, M5.1 8/8,
+M5.2 2/2, M5.3 8/8, M6 19/19, M7 17/17 (480 total).
+- `bun run test:proof` — 6/6 pass, app gzip 49,593 B / 51,200 B.
+- `bun run test:e2e` — 18/18 flows in Chromium, Firefox and WebKit.
+- Build hash `33646eeb28`; `bun run board check` passes (44 cards).

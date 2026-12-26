@@ -3,6 +3,28 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.15] — 2026-12-26
+
+Performance stack and startup hardening, local build `33646eeb28` (includes U3 moments and asks control, build `41620ab88e`); not deployed.
+
+- **Startup storage guard**: `src/client/storage.ts` adds `safeStorage`. If the browser blocks `localStorage` or a write fails (private mode, blocked storage, full disk), the app keeps settings, token, snapshot and drafts in memory instead of crashing startup. Every saved value in the app uses the guard; Orbit Now uses guarded read/write/delete helpers.
+- **Boot failure path**: a rejected `boot()` now removes the boot screen and forwards to the global error boundary (fault line with Reload) instead of leaving the boot screen up forever.
+- **Measurements**: `scripts/perf.mjs` now measures warm launch, page switches (People and Play), startup bytes cold and warm, JS heap, DOM nodes and total shell bytes. Numbers and method are in `docs/PERF.md`.
+- **Honest target result**: 15x faster and 3x lighter were **not reached**. Warm launch improved 3–8% (warm first paint -21%), cold launch is flat within noise, and startup bytes are flat (+0.01%). The cost is parse/execute of one 148 kB `app.js`; a 15x cut needs a boot-core split or a native container. Copy trims kept the unchanged budget: app gzip 49,593 B / 51,200 B (71 B above the 1,536 B proof floor), client total 76,776 B / 76,800 B, Worker 29,601 B / 30,720 B.
+- **Tests**: `test/m5-3.mjs` adds 3 checks (blocked storage fallback, full-disk write fallback, startup guards) for 8/8. Checks: 480 total, proof 6/6, e2e 18/18 in Chromium, Firefox and WebKit.
+- This build also carries U3 moments and asks control (see 1.3.14); it was uncommitted in the tree and is committed with this card.
+
+## [1.3.14] — 2026-12-25
+
+Moments and asks control (U3) and a proof-floor trim bank, local build `41620ab88e`; not deployed.
+
+- **Trim bank before U3**: nine lookup tables (`TONE_NOTICE`, `PREVIEW_NOTICE`, `CHECKUP_NOTICE`, `EMOJIS`, `TONES`, `ARROWS`, `TINTS`, `STATE_WORD`, `checkupPerm`) move to a build-time `<template id="tables">` in the shell HTML, while source keeps the literals source-reading tests check; untested copy trims and the `alertFail`, `closeOverlays`, `hint`, `fine` and `pn` helpers remove duplicate code. This bought 327 B gzip on `app.js` (49,659 → 49,332 B; proof-floor spare 5 → 332 B) and 22 B on the client total (76,516 → 76,494 B; spare 284 → 306 B).
+- **Moments**: creators get Edit and Del buttons on their moments; PATCH `/api/moments/:id` changes the title (and optional time), DELETE removes it, non-creators get 403, and edits and deletes share the 60/hour limit.
+- **Asks**: an asker sees **Cancel ask** on an unanswered ask; it calls the existing message delete route (new copy: **Ask canceled**) and the ask can no longer be answered. Unanswered asks older than 7 days stop showing on boot, message pages and export; answered asks stay.
+- **Size**: app gzip 49,557 B / 51,200 B (1,643 B under the cap; 107 B above the 1,536 B proof floor), client total 76,719 B (81 B under 76,800 B), Worker 29,601 B (1,119 B under 30,720 B).
+- **Tests**: `test/features.mjs` adds 15 checks (252: ask cancel and expiry, moment edit/delete, UI wiring, edit/delete rate limits); the e2e add-a-moment flow also edits and deletes a moment (18 flows).
+- **Checks (local)**: typecheck and build pass; 21 migration, 252 feature, 153 smoke, M5.1 8/8, M5.2 2/2, M5.3 5/5, M6 19/19 and M7 17/17 checks (477 total); proof 6/6; 18/18 e2e flows in Chromium, Firefox and WebKit; `bun run board check` passes (44 cards).
+
 ## [1.3.13] — 2026-12-25
 
 Offline text outbox (U2), local build `9c076cbb94`; not deployed.

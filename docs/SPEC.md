@@ -3,7 +3,7 @@
 Living document. This is the single source of truth for what Orbit is and where it is going.
 Rule: this file is the source of truth. Keep it current. Update it in the same commit as the code it describes.
 
-Last updated: 2026-12-25 for U2 offline text outbox; numbers filled from local build `9c076cbb94`.
+Last updated: 2026-12-26 for the performance stack and startup hardening; numbers filled from local build `33646eeb28`.
 
 ## 1. What Orbit is
 
@@ -46,16 +46,20 @@ Nick, his girlfriend, and her family. A small closed circle of real people who t
 
 - Milestones M1 to M6 are built, committed and pushed to GitHub `Bindles/orbit` (branch `main`).
 - M6 delivered browser end to end tests (11 flows green in Chromium, Firefox and WebKit; 12 with the M7 toast flow; 13 with the T29 routing flow; 14 with the T30 admin flow; 15 with the T31 checkup flow; 16 with the T32 locate flow; 17 with the U1 failed upload retry flow; 18 with the U2 offline text outbox flow), cold launch performance work, and a trim pass.
-- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time). T30 admin dashboard is done in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings → **Admin dashboard** sets the circle colour scheme (Midnight, Dawn, Grove and Tide) with a short change log, applies it live and as the launch default, and members can still override Atmosphere or use the circle scheme. T31 device checkup cards is done in local build `c9b6edb739` (not deployed): Settings → **Privacy** has a **Device checkup** switch off by default with a consent sheet, Settings → This device → **Device checkup** opens the member's own card, settings save battery level, charging, free storage, connection type, app version, server last-seen time and notification permission, and the admin dashboard lists **Device cards** for active members with **Not shared** when off. T32 locate cards is done in local build `294cf98fe6` (not deployed): the **Locate** button in the where row and the **Locate** palette action open a sheet of small cards for fresh shared spots (label or **Shared spot**, person, updated time and a **Map** link), newest first, one spot per member, only while sharing is on and the spot is under 30 minutes old; the member's own card saves a spot label of up to 40 characters, and the off state offers **Share my spot**. U1 failed upload retry is done in local build `66e5e74c3b` (not deployed): a failed photo or voice upload keeps its bubble, file preview and caption with a **Retry** button in the bubble; the composer text becomes the caption; closing a sheet keeps the failed bubble in memory, and Retry while offline keeps it until the connection returns. U2 offline text outbox is done in local build `9c076cbb94` (not deployed): text sent offline stays pending and in the offline snapshot; a reload restores the bubble with the same `clientId` and reconnect flushes once (the `online` event or a 2.5 s retry timer); a failed send shows the error line with **Retry**, and the Worker returns the existing row for a repeated `clientId`.
+- M7 started: T28 unified toasts is done in local build `b6d03c390e` (not deployed). Settings states the push action rule per platform: iPhone alerts open Orbit with no Reply button; Android and desktop alerts have Reply and Open buttons (build `d9c12c20ca`). T29 notifications routing and controls is done in local build `fe6db59580` (not deployed): tap routing, **Mute this room**, and **Quiet hours** (off by default, 22:00–07:00 device time). T30 admin dashboard is done in local build `54334b7b97` (not deployed): the circle's first active member is the admin; Settings → **Admin dashboard** sets the circle colour scheme (Midnight, Dawn, Grove and Tide) with a short change log, applies it live and as the launch default, and members can still override Atmosphere or use the circle scheme. T31 device checkup cards is done in local build `c9b6edb739` (not deployed): Settings → **Privacy** has a **Device checkup** switch off by default with a consent sheet, Settings → This device → **Device checkup** opens the member's own card, settings save battery level, charging, free storage, connection type, app version, server last-seen time and notification permission, and the admin dashboard lists **Device cards** for active members with **Not shared** when off. T32 locate cards is done in local build `294cf98fe6` (not deployed): the **Locate** button in the where row and the **Locate** palette action open a sheet of small cards for fresh shared spots (label or **Shared spot**, person, updated time and a **Map** link), newest first, one spot per member, only while sharing is on and the spot is under 30 minutes old; the member's own card saves a spot label of up to 40 characters, and the off state offers **Share my spot**. U1 failed upload retry is done in local build `66e5e74c3b` (not deployed): a failed photo or voice upload keeps its bubble, file preview and caption with a **Retry** button in the bubble; the composer text becomes the caption; closing a sheet keeps the failed bubble in memory, and Retry while offline keeps it until the connection returns. U2 offline text outbox is done in local build `9c076cbb94` (not deployed): text sent offline stays pending and in the offline snapshot; a reload restores the bubble with the same `clientId` and reconnect flushes once (the `online` event or a 2.5 s retry timer); a failed send shows the error line with **Retry**, and the Worker returns the existing row for a repeated `clientId`. U3 moments and asks control is done in local build `41620ab88e` (not deployed): creators can edit or delete their moments, the asker can cancel an unanswered ask, and unanswered asks expire after 7 days.
 - Preview and production both run build `32a06ac0f2` (version `0.9.0`).
   Live: https://orbit-1e0esj.freebuff.site/ . Preview: https://orbit-1e0esj-preview.freebuff.site/ .
 - U8 honest platform docs done (25 December 2026): README states the browser baseline (current and previous major Chrome, Edge and Safari; iOS/iPadOS 16.4+ for push; Firefox is not supported), the push actions and limits for iPhone/iPad, Android and desktop, and the preview-only Windows shell. The real-device matrix (U7) and the phone run are still pending (see `docs/PHONE_TEST.md`).
 - The one open scope question is the meaning of "initiate": it still needs Nick's word (see sections 8 and 13).
 
-Measured on local build `9c076cbb94` (launch numbers last measured on `b6d03c390e`; not re-measured for U1 or U2):
-- App bundle: **49,659 B gzip / 51,200 B cap** (1,541 B under; proof floor is 1,536 B under, so 5 B spare). Client total **76,516 B gzip** (284 B under the 76,800 B cap); Worker **29,360 B gzip** (1,360 B under the 30,720 B cap).
-- Cold launch, Chromium phone profile (`Pixel 7`, 4x CPU, 5 cold runs, median; method in `docs/PERF.md`, build `b6d03c390e`): first paint **140 ms**; first room open **375.2 ms**; usable room **375.6 ms**; send and see the message **63.4 ms**; back to the list **23.4 ms**. The deployed build `32a06ac0f2` measured 132 / 357.2 / 357.5 / 62.8 / 23.6 ms; the difference is run noise.
-- Checks: typecheck and build pass; **21** migration, **237** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **5/5**, M6 **19/19** and M7 **17/17** unit checks (462 total); proof **6/6**; board check (44 cards); e2e **18/18** flows in Chromium, Firefox and WebKit.
+Performance stack and startup hardening (26 December 2026, build `33646eeb28`, includes U3). Measurements use `bun run perf:launch` (Chromium `Pixel 7`, 4x CPU, 5 runs, median; method and full table in `docs/PERF.md`).
+- **Target verdict (honest):** 15x faster and 3x lighter were **not reached**. Warm launch went 172.9 → 167.2 ms (159.2 ms on another run of the same code; warm first paint 132 → 104 ms); cold launch and startup bytes are flat inside run noise. The cost is parse/execute of one 148 kB `app.js`; a 15x cut needs a boot core with lazy feature chunks or a native container. Copy trims kept the unchanged budget.
+- Stability: `src/client/storage.ts` (`safeStorage`) falls back to memory when `localStorage` is blocked or full; every saved value, snapshot and draft in the app and the Orbit Now reads use guarded access; a rejected `boot()` hides the boot screen and forwards to the global error boundary (fault line with Reload). 3 new unit checks in `test/m5-3.mjs`.
+
+Measured on local build `33646eeb28`:
+- App bundle: **49,593 B gzip / 51,200 B cap** (1,607 B under; proof floor is 1,536 B under, so 71 B spare). Client total **76,776 B gzip** (24 B under the 76,800 B cap); Worker **29,601 B gzip** (1,119 B under the 30,720 B cap).
+- Launch medians (build `33646eeb28`): cold first paint **132 ms**; cold first room open **368.3 ms** (336.1 ms on another run); cold usable room **368.6 ms**; warm first paint **104 ms**; warm room **167.2 ms** (159.2 ms on another run); People switch **32.3 ms**; Play switch **120.8 ms** (82.9 ms on another run); send **60.5 ms**; back **24.5 ms**; startup bytes cold **82,005 B** (8 requests); warm cached shell **243,774 B**; total shell gzip **69,345 B**; JS heap **1.8 MB** (total 2.6 MB); **394** DOM nodes.
+- Checks: typecheck and build pass; **21** migration, **252** feature, **153** smoke, M5.1 **8/8**, M5.2 **2/2**, M5.3 **8/8**, M6 **19/19** and M7 **17/17** unit checks (480 total); proof **6/6**; board check (44 cards); e2e **18/18** flows in Chromium, Firefox and WebKit.
 
 ## 7. Next milestone (M7): native feel and administration
 
@@ -151,6 +155,25 @@ cards) and 18/18 e2e flows in Chromium, Firefox and WebKit pass. App gzip
 client total 76,516 B (284 B under 76,800 B), Worker 29,360 B (1,360 B under
 30,720 B).
 
+U3 moments and asks control is done in local build `41620ab88e` (not deployed).
+Moment creators can edit (title and optional time) or delete their own moments
+with **Edit** and **Del**; PATCH/DELETE `/api/moments/:id` check ownership
+(non-creators 403) and share the 60/hour limit. An asker can cancel an
+unanswered ask with **Cancel ask**; it calls the message delete route, shows
+**Ask canceled**, and cannot be answered. Unanswered asks older than 7 days
+stop showing on boot, message pages and export; answered asks stay. Before U3,
+a `<template id="tables">` lift for nine lookup tables, untested copy trims
+and small helpers (`alertFail`, `closeOverlays`, `hint`, `fine`, `pn`) banked
+327 B gzip on `app.js` (49,659 → 49,332 B; proof spare 5 → 332 B) and 22 B on
+the client total (76,516 → 76,494 B). `test/features.mjs` adds 15 checks (252),
+and the add-a-moment e2e flow also edits and deletes a moment (18 flows).
+Typecheck, build, 21 migration, 252 feature, 153 smoke, M5.1 8/8, M5.2 2/2,
+M5.3 5/5, M6 19/19, M7 17/17 (477 total), proof 6/6, board check (44 cards) and
+18/18 e2e flows in Chromium, Firefox and WebKit pass. Final sizes: app gzip
+49,557 B / 51,200 B (1,643 B under the cap; proof floor 1,536 B under, 107 B
+spare), client total 76,719 B (81 B under 76,800 B), Worker 29,601 B (1,119 B
+under 30,720 B).
+
 ## 8. Feature scope
 
 ### Chat
@@ -228,7 +251,9 @@ Built in T30: the admin is the circle's first active member (Nick as creator; if
 - 2026-12-25: T32 locate cards: Locate lists fresh shared spots as small cards (label or Shared spot, person, updated time, Map link), newest first, one spot per member and no trail; cards need sharing on and hide after 30 minutes; own spot label up to 40 characters; blank labels store null. (M7 gate in section 7; section 8 Locate)
 - 2026-12-25: U1 failed upload retry: a failed photo or voice upload keeps its bubble, file preview, caption and Retry in memory; closing a sheet keeps it, offline Retry keeps it, and a reload clears it (not in the offline snapshot). (M2 robustness)
 - 2026-12-25: U2 offline text outbox: text sent offline stays pending in the snapshot, survives reload with the same `clientId`, and flushes once on reconnect; failed send shows Retry; Worker dedupe prevents copies. (M2 robustness)
+- 2026-12-25: U3 moments and asks control: creators can edit or delete their moments; the asker can cancel an unanswered ask; unanswered asks expire after 7 days. A trim bank before U3 bought 327 B gzip of proof-floor room. (M2 robustness)
 - 2026-12-25: U6 app update path check and U6/V1 board moves are synced with the deploy-cache test in `test/m6.mjs`. (M2/M3)
+- 2026-12-26: Performance stack and startup hardening: guarded storage with memory fallback, boot failure reaches the fault line, perf script measures warm launch, page switches, startup bytes and memory. 15x faster and 3x lighter not reached; warm launch 3–8% faster, cold flat, bytes flat. Budget unchanged. (Nick's performance card; honest report in `docs/PERF.md`)
 - Pending: scope of "initiate". (Nick to decide)
 
 ## 13. Open questions for Nick

@@ -1,17 +1,17 @@
-# Orbit status for Nick — 25 December 2026
+# Orbit status for Nick — 26 December 2026
 
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `9c076cbb94` (version `0.9.0`), branch `main`, committed and
+Latest local build `33646eeb28` (version `0.9.0`), branch `main`, committed and
 pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
 Both environments are published and run build `32a06ac0f2` (deployed 24 December
-2026). Build `9c076cbb94` is on `main` only; the deploy waits on the account that
-owns the Orbit site in Sites.
+2026). Build `33646eeb28` (perf stack + startup hardening + U3) is on `main`
+only; the deploy waits on the account that owns the Orbit site in Sites.
 
 ## Done
 
@@ -70,6 +70,26 @@ owns the Orbit site in Sites.
   timer). A failed send shows the error line with **Retry** and puts the text
   back in the composer; Worker dedupe returns the existing row for the same
   `clientId`. 1 new check (237) and a new browser flow cover it.
+- U3 moments and asks control: creators get Edit and Del on their own moments
+  (PATCH/DELETE `/api/moments/:id`; non-creators get 403; edits and deletes
+  share the 60/hour limit). An asker sees **Cancel ask** on an unanswered ask;
+  the ask shows **Ask canceled** and cannot be answered. Unanswered asks older
+  than 7 days stop showing on boot, message pages and export; answered asks
+  stay. Before U3, a `<template id="tables">` lift for nine lookup tables,
+  untested copy trims and small helpers banked 327 B gzip on `app.js` (49,659 →
+  49,332 B; proof spare 5 → 332 B) and 22 B on the client total (76,516 →
+  76,494 B). 15 new feature checks (252, including edit/delete 429s) and the
+  extended add-a-moment browser flow cover it.
+- Perf stack and startup hardening (26 December 2026, build `33646eeb28`):
+  `docs/PERF.md` has the full before/after table. Warm launch 172.9 → 167.2 ms
+  (159.2 ms on another run of the same code), warm first paint 132 → 104 ms;
+  cold launch flat within noise; startup bytes flat (+0.01%); heap 1.8 MB and
+  394 DOM nodes unchanged. **15x faster and 3x lighter were not reached**: the
+  cost is parse/execute of one 148 kB `app.js`, so the next real step is a boot
+  core with lazy feature chunks or a native container. Stability improved:
+  blocked or full `localStorage` falls back to memory (`src/client/storage.ts`),
+  and a failed `boot()` now shows the fault line with Reload. 3 new unit checks
+  (M5.3 8/8, total 480), proof 6/6, e2e 18/18 in three browsers.
 - V1 Windows shell decision: desktop window title and shortcut description now
   say **Orbit Preview** (`72a5fcc`); `test/m6.mjs` covers both labels. Build
   unchanged.
@@ -96,16 +116,18 @@ owns the Orbit site in Sites.
 
 ## Numbers on this build
 
-- App gzip: **49,659 B / 51,200 B** (1,541 B under the cap). Proof needs a
-  1,536 B margin, so 5 B spare.
-- Client total **76,516 B gzip** (284 B under the 76,800 B cap); Worker
-  **29,360 B gzip** (1,360 B under the 30,720 B cap).
-- Cold launch on the phone profile (`docs/PERF.md`), last measured on build
-  `b6d03c390e`: first paint 140 ms; first room open 375.2 ms; usable room
-  375.6 ms; send and see 63.4 ms; back to the list 23.4 ms. U1 and U2 are not
-  re-measured on the phone profile.
-- Checks: typecheck and build pass; 21 migration, 237 feature, 153 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 5/5, M6 19/19, M7 17/17 (462 total); proof 6/6; board
+- App gzip: **49,593 B / 51,200 B** (1,607 B under the cap). Proof needs a
+  1,536 B margin, so 71 B spare.
+- Client total **76,776 B gzip** (24 B under the 76,800 B cap); Worker
+  **29,601 B gzip** (1,119 B under the 30,720 B cap).
+- Launch on the phone profile (`docs/PERF.md`), build `33646eeb28`: cold first
+  paint 132 ms; cold room open 368.3 ms (336.1 ms on another run, noise);
+  warm first paint 104 ms; warm room 167.2 ms (159.2 ms on another run);
+  People switch 32.3 ms; Play switch 120.8 ms (82.9 ms on another run);
+  send 60.5 ms; back 24.5 ms; startup bytes cold 82,005 B; warm cached shell
+  243,774 B; JS heap 1.8 MB; 394 DOM nodes.
+- Checks: typecheck and build pass; 21 migration, 252 feature, 153 smoke, M5.1
+  8/8, M5.2 2/2, M5.3 8/8, M6 19/19, M7 17/17 (480 total); proof 6/6; board
   check (44 cards); e2e 18/18 flows in Chromium, Firefox and WebKit.
 
 ## Waits on you
@@ -122,7 +144,7 @@ owns the Orbit site in Sites.
 4. **Deploy to preview and production.** The Orbit Freebuff site
    (`5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62`) is not in the Freebuff account this
    session can reach (Sites reports `environment_not_found`). Deploy build
-   `9c076cbb94` from the account that owns the Orbit site, preview first.
+   `41620ab88e` from the account that owns the Orbit site, preview first.
 
 ## Open and known limits
 
@@ -130,14 +152,14 @@ owns the Orbit site in Sites.
 - Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- Proof margin has 5 B spare: the next app change needs matching trims or a
+- Proof margin has 107 B spare: the next app change needs matching trims or a
   budget decision.
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 
 ## Next
 
-- M7 cards T28 to T32, U1 failed upload retry and U2 offline text outbox are
-  done (local build `9c076cbb94`, not deployed). The M7 real-phone pass waits
-  on the preview deploy.
+- M7 cards T28 to T32, U1 failed upload retry, U2 offline text outbox and U3
+  moments and asks control are done (local build `41620ab88e`, not deployed).
+  The M7 real-phone pass waits on the preview deploy.
 - The phone test and Nick's "initiate" answer still wait on Nick.

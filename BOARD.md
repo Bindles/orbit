@@ -50,13 +50,6 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - done-when: D1 export and an independent R2 object copy are scheduled. Restoring D1 and media to preview is tested. If an independent media copy is not possible, record the accepted media RPO in writing. RPO (most data we can lose) and RTO (time to restore) are written down.
 - next: Export D1, restore it on preview, decide where R2 copies live, and write RPO/RTO in `docs/OPERATIONS.md`.
 
-### U3 — Moments and asks control
-- milestone: M2
-- priority: P1
-- size: S
-- done-when: The creator can edit or delete a moment. The asker can cancel an ask. Unanswered asks expire after 7 days. Tests cover each.
-- next: Add edit/delete routes and UI, and expire old asks on boot or read.
-
 ### U4 — Push on/off control
 - milestone: M2
 - priority: P1
@@ -153,6 +146,13 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - note: Local build `512046680d`: `docs/PRIVACY.md` is the single source. The build generates the static `/privacy` page (no JavaScript) and `privacy.css`, injects the same sections into the Settings sheet, and the gate and Settings link to the page. The service worker leaves `/privacy` to the network. README has a shorter summary. Preview live check on `60e9cb70c7` (21 Dec 2026): `/privacy` and `/privacy.html` return the static page (200, HTML, no script) with security headers. The earlier preview build `cefc403f58` exposed a redirect loop: the preview asset layer redirects `/privacy.html` to `/privacy`, which is the same Worker route. `60e9cb70c7` adds `src/privacy.ts`, follows that same-origin redirect once, and adds a smoke check for direct serve, one redirect and a repeated redirect. Browser pass on preview `fa17b3076c` (22 Dec 2026): the gate **Privacy note** link opened `/privacy` (200, all sections, `privacy.css`, no app script, no loop) with the service worker controlling the tab, and **Back to Orbit** returned to the gate; Settings → **Privacy note** opened the in-app sheet with the same sections.
 
 ## Done
+
+### U3 — Moments and asks control
+- milestone: M2
+- priority: P1
+- size: S
+- done-when: The creator can edit or delete a moment. The asker can cancel an ask. Unanswered asks expire after 7 days. Tests cover each.
+- note: Done in local build `41620ab88e` (not deployed). Creators get Edit and Del on their moments (PATCH/DELETE `/api/moments/:id`; non-creators 403; shared 60/hour limit); the asker gets Cancel ask on unanswered asks (existing delete route; cannot be answered after); unanswered asks older than 7 days stop showing on boot, message pages and export while answered asks stay. Trim bank before U3: `<template id="tables">` lift for nine lookup tables, untested copy trims and small helpers bought 327 B gzip on `app.js` (49,659 → 49,332 B; proof spare 5 → 332 B) and 22 B on client total; U3 added 225 B gzip (final app 49,557 B, 1,643 B under cap, 107 B above proof floor; total 76,719 B; Worker 29,601 B). 252 feature checks (15 new), proof 6/6 and 18 e2e flows pass.
 
 ### U2 — Offline text outbox
 - milestone: M2

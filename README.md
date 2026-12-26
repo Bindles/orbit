@@ -33,8 +33,8 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (~49.6 kB gzip
-app bundle, ~76.5 kB for the whole shell), one Cloudflare Worker (28.7 kB gzip,
+No framework, no web fonts, no analytics. One TypeScript client (49,593 B gzip
+app bundle, 76,776 B for the whole shell), one Cloudflare Worker (29.6 kB gzip,
 with a small WASM image codec), D1 for data, R2 for media, managed realtime for
 the live socket, and a small Rust shell for Windows. The build fails if the app
 passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
@@ -91,7 +91,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 462 checks
+bun run check              # typecheck, build, server, reset, 480 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -131,9 +131,9 @@ database.
   row, a fresh database has every table, column and index, step 4 adds the circle
   admin column and keeps existing circles, and step 5 adds the member device
   column and keeps existing members.
-- `test/features.mjs` — 237 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring, offline text outbox wiring,
+- `test/features.mjs` — 252 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring, offline text outbox wiring,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
-  asks/answers, reactions, sparks, boot play metadata, the single boot
+  asks/answers, ask cancel and 7-day expiry, moment edit/delete, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,
   key rotation and revocation, state write rate limits, message write rate
   limits (the 429 message is not stored), reaction removal on
@@ -169,7 +169,8 @@ database.
   thumbnails, one-time re-admit, and removal of the leaver's asks, photos,
   thumbnails and moments.
 
-The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 5, 17 and 17 checks (49 more).
+The M5.1, M5.2, M5.3, M6 and M7 unit suites add 8, 2, 8, 19 and 17 checks (54 more). `test/m5-3.mjs`
+now also covers guarded storage and the boot failure path.
 Circle creation is rate-limited per IP (8/hour), hence `test:reset` before a
 re-run.
 
