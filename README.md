@@ -35,14 +35,16 @@ keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
 No framework, no web fonts, no analytics. One TypeScript client: a small boot
-core (32.4 kB gzip) plus lazy feature chunks, a lazy shell chunk (icons, prompt
-decks, empty art), lazy `chat.css`, `features.css` and `people.css`, all loaded
-on demand and cached by the service worker. The worker precaches only the
+core (32.3 kB gzip) plus lazy feature chunks (including `install`), lazy
+`chat.css` and `features.css` (People shares `features.css`), and cached static
+`/shell.json` for the icon sprite, prompt decks and empty art, all loaded on
+demand and cached by the service worker. The worker precaches only the
 first-screen shell and serves versioned assets cache-first; versioned JS/CSS
-uses one-year immutable headers. Cold startup transfers about **42.6 kB**
-(42,574–42,645 B measured; down from 82,005 B, -48.0%); startup shell 47.2 kB
-gzip, lazy chunks+CSS 45.9 kB gzip, total shipped **93.2 kB** (under Nick's 95 kB cap). One Cloudflare Worker
-(29.6 kB displayed; 30,321 B gzip, under the 30 kB cap, with a small WASM image codec), D1 for data, R2 for media,
+uses one-year immutable headers. Cold startup transfers about **42.8 kB**
+(42,777–42,849 B in the loaded run; startup shell 47.1 kB gzip), lazy
+chunks+CSS 41.2 kB gzip, counted client total **88.3 kB** (91.4 kB including
+`/shell.json`; under Nick's 95 kB cap). One Cloudflare Worker
+(29.7 kB displayed; 30,320 B gzip, under the 30 kB cap, with a small WASM image codec), D1 for data, R2 for media,
 managed realtime for the live socket, and a small Rust shell for Windows. The
 build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
 chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB (the cap stays at
@@ -58,7 +60,7 @@ chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB (the cap stays at
 │   ├── thumb-sizes.ts       shared thumbnail widths + signed thumbnail URL
 │   └── client/
 │       ├── app.ts           boot core (vanilla TS) + lazy feature loaders
-│       ├── features/        lazy chunks: play, people, moments, settings, admin, gate, share, locate, palette, media, live
+│       ├── features/        lazy chunks: play, people, moments, settings, install, admin, admintools, gate, share, locate, palette, media, live
 │       ├── lazy.ts          cached chunk loader with retry on failure
 │       ├── styles.css       first-screen stylesheet; features.css loads with the first feature chunk
 │       ├── sw.js            service worker: shell cache, push, share target, offline

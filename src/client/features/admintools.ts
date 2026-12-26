@@ -1,7 +1,6 @@
 // Lazy feature chunk: admin tools (checkup, self-check, devices).
 import type { Checkup, DeviceSession } from '../app'
 const {
-  KEY_NEED,
   S,
   api,
   checkupCard,
@@ -19,6 +18,7 @@ const {
   selfCheckLines,
   toast,
 } = (window as any).__orbit as typeof import('../app')
+const KEY_NEED = 'Make a sign-in key first.'
 
 export function openCheckup() {
   openSheet((panel) => {

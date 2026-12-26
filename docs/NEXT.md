@@ -81,6 +81,86 @@ in `docs/OPERATIONS.md`/`docs/RELEASE.md`. Also do a real-phone pass on backup
 download/restore and rollback media. Next card: finish those, then option 2
 after the phone run. Do not start option 3.
 
+## Status after client size trim card (26 December 2026, build `3f81a05bac`)
+
+The counted client total dropped from **95,299 B (93.2 kB print)** to **90,366 B
+(88.3 kB print)**, a cut of **4,933 B**, while keeping circle media backup and
+rollback intact. The new lazy `/shell.json` data file is **10,975 B raw / 3,265 B
+gzip**; it is served as cached static data outside the JS/CSS ceiling like
+`/privacy` and `/migrations.json`. Counting it too brings the full shipped
+client to **93,631 B (91.4 kB print)**, still **3,649 B under** the 97,280 B cap.
+
+| Item (gzip, level 9) | Before (B) | After (B) | Change (B) |
+| --- | ---: | ---: | ---: |
+| `app.js` | 33,174 | 33,049 | -125 |
+| `mini.js` | 4,302 | 4,302 | 0 |
+| `styles.css` | 6,167 | 6,167 | 0 |
+| `chat.css` | 2,774 | 2,774 | 0 |
+| `features.css` | 7,002 | 7,002 | 0 |
+| `people.css` | 2,120 | removed | -2,120 |
+| `mini.css` | 2,218 | 2,218 | 0 |
+| `offline.css` | 570 | 570 | 0 |
+| `offline.html` | 359 | 359 | 0 |
+| `index.html` | 1,511 | 1,512 | +1 |
+| `chunks/admin` | 1,625 | 1,625 | 0 |
+| `chunks/admintools` | 1,914 | 1,924 | +10 |
+| `chunks/chunk` (shared `files.ts`) | 1,456 | 1,456 | 0 |
+| `chunks/gate` | 2,479 | 2,479 | 0 |
+| `chunks/install` | new | 1,952 | +1,952 |
+| `chunks/live` | 2,545 | 2,545 | 0 |
+| `chunks/locate` | 887 | 887 | 0 |
+| `chunks/media` | 2,243 | 2,243 | 0 |
+| `chunks/moments` | 1,080 | 1,080 | 0 |
+| `chunks/palette` | 3,997 | 3,997 | 0 |
+| `chunks/people` | 3,301 | 3,301 | 0 |
+| `chunks/play` | 1,897 | 1,897 | 0 |
+| `chunks/settings` | 6,513 | 5,054 | -1,459 |
+| `chunks/share` | 1,973 | 1,973 | 0 |
+| `chunks/shell` | 3,192 | removed | -3,192 |
+| `/shell.json` (lazy static data) | n/a | 3,265 | +3,265 outside total |
+| **Startup client** | 48,301 | 48,177 | -124 |
+| **Lazy chunks + CSS** | 46,998 | 42,189 | -4,809 |
+| **Client total (counted)** | **95,299** | **90,366** | **-4,933** |
+| **Worker `worker.js`** (94,717 B raw) | 30,321 | 30,320 | -1 |
+
+Worker cap is 30,720 B: **400 B under**. Client cap is 97,280 B: **6,914 B
+under** counted, **3,649 B under** with `/shell.json` included.
+
+What changed:
+
+- Removed the duplicate `people.css` (2.1 kB gzip); `features.css` already had
+the same People, sheet and button rules, plus the newer safe-area versions.
+People now loads `features.css`, and the first input still warms People.
+- Moved the icon sprite, prompt decks and empty-state art from a lazy JS chunk to
+cached `/shell.json`, fetched with the build version only after first input or
+on Play open. No new request at boot: cold requests stay 4.
+- Split install, privacy-note and Orbit Now helpers out of `settings` into a
+new lazy `install` chunk; `settings` fell 6,513 → 5,054 B gzip.
+- Moved four Settings/Admin-only notice strings out of `app.js` into their lazy
+chunks; `app.js` fell 125 B and startup client fell 124 B.
+- No new dependency, no install, no R2 spend, no production change, no restore
+drill.
+
+Checks (all green): `bun run check` **517** (21 migration, 275 feature, 157
+smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6;
+board 44 cards; full e2e **19/19** in Chromium (39.1 s), Firefox (67.3 s) and
+WebKit (40.1 s), 174.1 s total.
+
+Boot numbers (`bun run perf:launch`, local build, 4× CPU throttle, 5 runs,
+median): cold first paint **216 ms** (runs 300, 208, 216, 228, 212); repeat /
+warm first paint **200 ms** (188–288 ms); repeat room open **327.7 ms**
+(324.1–358.9 ms); cold room open 588.7 ms; People switch 91.8 ms; Play switch
+189 ms; cold startup bytes **42,815 B** (range 42,777–42,849 **PASS** <=43,000),
+4 cold requests, 3 repeat requests. The cold FCP, room and People timing gates
+failed because `UnrealEditorFortnite-Win64-Shipping` was running on the PC
+(warm FCP was 200 ms against 88 ms on the last quiet run); the run is recorded
+as measured and the quiet-PC timing pass remains open.
+
+Still open: a quiet-PC `perf:launch` pass; real-phone checks including backup
+media; R5/R6 independent R2 media copy, scheduled D1 export, preview restore and
+rollback drill with preview data, and RPO/RTO in `docs/OPERATIONS.md` /
+`docs/RELEASE.md`.
+
 ## Quick cold-gate check later
 
 The local cold gates need a quiet PC because Fortnite or `rustc` can use several

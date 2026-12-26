@@ -15,7 +15,7 @@ const featureSource = readdirSync('src/client/features')
   .join('\n')
 const clientSource = appSource + '\n' + featureSource
 const squashedClient = clientSource.replace(/[ \n\t]+/g, ' ')
-const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/chat.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8') + '\n' + readFileSync('src/client/people.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
+const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/chat.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
 const hasRule = (start, needle) =>
   css
     .split(start)

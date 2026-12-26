@@ -207,7 +207,6 @@ export const LS = {
   desktopShell: 'orbit.desktop-shell',
   keyNudge: 'orbit.key.nudge',
 }
-export const KEY_NEED = 'Make a sign-in key first.'
 export const toneOn = () => localStorage.getItem(LS.tone) === 'on'
 export const previewOn = () => localStorage.getItem(LS.preview) === 'on'
 export const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'
@@ -220,9 +219,6 @@ export const pushBody = (sub: PushSubscriptionJSON) => ({
 })
 export const switchInput = (label: string) =>
   el('input', { class: 'push-switch', type: 'checkbox', role: 'switch', 'aria-label': label }) as HTMLInputElement
-export const TONE_NOTICE = 'Text goes to Freebuff, an outside provider.'
-export const PREVIEW_NOTICE = 'Push (Apple, Google or Mozilla): sender and text. Off: no message text.'
-export const CHECKUP_NOTICE = 'Share device details. Stop any time.'
 
 export const S = {
   token: localStorage.getItem(LS.token) || '',
@@ -4313,6 +4309,7 @@ export function resetCheckupSent() {
   checkupSent = 0
 }
 const lazyError = () => toast('Could not load. Try again.', 2600)
+const assetVer = () => document.querySelector('link[href*="styles.css"]')?.getAttribute('href')?.replace(/^.*styles\.css/, '') || ''
 const cssSlots: Record<string, Promise<void>> = {}
 function loadCss(file: string): Promise<void> {
   const existing = cssSlots[file] as Promise<void> | undefined
@@ -4320,8 +4317,7 @@ function loadCss(file: string): Promise<void> {
   const p = new Promise<void>((resolve) => {
     const link = document.createElement('link')
     link.rel = 'stylesheet'
-    const ver = document.querySelector('link[href*="styles.css"]')?.getAttribute('href')?.replace(/^.*styles\.css/, '') || ''
-    link.href = '/' + file + ver
+    link.href = '/' + file + assetVer()
     link.onload = link.onerror = () => resolve()
     document.head.append(link)
   })
@@ -4330,10 +4326,14 @@ function loadCss(file: string): Promise<void> {
 }
 const loadFeatureCss = () => loadCss('features.css')
 const loadChatCss = () => loadCss('chat.css')
-const loadPeopleCss = () => loadCss('people.css')
 
-// Shell assets (icon sprite, prompt decks, empty-state art) are a lazy chunk.
-const loadShell = lazyLoader(() => import('./shell'), lazyError)
+// Shell assets (icon sprite, prompt decks, empty-state art) are lazy static data,
+// fetched with the build version only after the first paint or on demand.
+const loadShell = lazyLoader(async () => {
+  const res = await fetch('/shell.json' + assetVer())
+  if (!res.ok) throw new Error('shell')
+  return res.json() as Promise<{ icons?: string; decks?: { sparks?: Spark[]; dares?: string[] }; art?: string }>
+}, lazyError)
 let shellReady: Promise<void> | null = null
 let shellApplied = false
 function applyShell(data: { icons?: string; decks?: { sparks?: Spark[]; dares?: string[] }; art?: string }) {
@@ -4353,7 +4353,7 @@ function applyShell(data: { icons?: string; decks?: { sparks?: Spark[]; dares?: 
 function ensureShell(): Promise<void> {
   if (!shellReady) {
     shellReady = loadShell()
-      .then((m) => applyShell(m.SHELL))
+      .then((data) => applyShell(data))
       .catch((e) => {
         shellReady = null
         throw e
@@ -4363,7 +4363,7 @@ function ensureShell(): Promise<void> {
 }
 const chunkLoad = <T>(load: () => Promise<T>) => () => loadFeatureCss().then(load)
 const loadPeople = lazyLoader(
-  () => Promise.all([loadPeopleCss(), import('./features/people')]).then(([, m]) => m),
+  () => Promise.all([loadFeatureCss(), import('./features/people')]).then(([, m]) => m),
   lazyError,
 )
 const loadMoments = lazyLoader(chunkLoad(() => import('./features/moments')), lazyError)
@@ -4372,6 +4372,7 @@ const loadPlay = lazyLoader(
   lazyError,
 )
 const loadSettings = lazyLoader(chunkLoad(() => import('./features/settings')), lazyError)
+const loadInstall = lazyLoader(chunkLoad(() => import('./features/install')), lazyError)
 const loadAdmin = lazyLoader(chunkLoad(() => import('./features/admin')), lazyError)
 const loadAdminTools = lazyLoader(chunkLoad(() => import('./features/admintools')), lazyError)
 
@@ -4398,7 +4399,7 @@ function kickIdle() {
   idleKicked = true
   // Warm People first (CSS + chunk), then the rest a moment later so the
   // first switch is fast without competing with the current interaction.
-  void Promise.all([loadPeopleCss(), import('./features/people')])
+  void Promise.all([loadFeatureCss(), import('./features/people')])
     .catch(() => undefined)
     .finally(() => setTimeout(warmRest, 120))
 }
@@ -4581,16 +4582,16 @@ export function openPlay(): void {
   runPart(loadPlay, (x) => x.openPlay())
 }
 export function openInstall(): void {
-  runPart(loadSettings, (x) => x.openInstall())
+  runPart(loadInstall, (x) => x.openInstall())
 }
 export function openPrivacyNote(): void {
-  runPart(loadSettings, (x) => x.openPrivacyNote())
+  runPart(loadInstall, (x) => x.openPrivacyNote())
 }
 export function openSettings(): void {
   runPart(loadSettings, (x) => x.openSettings())
 }
 export function openWidget(): void {
-  runPart(loadSettings, (x) => x.openWidget())
+  runPart(loadInstall, (x) => x.openWidget())
 }
 export function openCheckup(): void {
   runPart(loadAdminTools, (x) => x.openCheckup())
@@ -5671,18 +5672,14 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   $,
   ACCENTS,
   ApiError,
-  CHECKUP_NOTICE,
   DARES,
   ICON,
-  KEY_NEED,
   LS,
-  PREVIEW_NOTICE,
   S,
   SHARE_CACHE,
   SPARKS,
   STATE_WORD,
   Sound,
-  TONE_NOTICE,
   get activeView() {
     return activeView
   },
@@ -5797,6 +5794,7 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   openMoments,
   openPalette,
   openPeople,
+  openPrivacyNote,
   get openPeopleSheet() {
     return openPeopleSheet
   },

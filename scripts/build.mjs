@@ -16,7 +16,7 @@ const watch = process.argv.includes('--watch')
 // builds lift it into a shared inline sprite and leave only a tiny <use> map
 // in app.js, removing the repeated SVG attributes from the gzip budget.
 const sprite = { html: '', mini: '', names: 0 }
-let shellModuleCode = ''
+let shellJson = ''
 function buildSprite(source) {
   const block = source.match(/(?:export )?const ICON = \{([\s\S]*?)\n\}/)
   if (!block) return null
@@ -84,7 +84,7 @@ function buildSprite(source) {
   // Lazy chunks reach the core through window.__orbit, so the shipped entry
   // needs no exports; dropping them lets esbuild mangle every core name.
   next = next.replace(/^export \{[^\n]*\}\n?/gm, '').replace(/^export (const|let|var|function|async function|class|type|interface) /gm, '$1 ')
-  shellModuleCode = 'export const SHELL = ' + JSON.stringify(shell).replace(/</g, '\\u003c')
+  shellJson = JSON.stringify(shell).replace(/</g, '\\u003c')
   sprite.html = ''
   return next
 }
@@ -169,10 +169,6 @@ const spritePlugin = {
     b.onLoad({ filter: /src[\\/]client[\\/]app\.ts$/ }, async (args) => {
       const source = await readFile(args.path, 'utf8')
       return { contents: buildSprite(source) ?? source, loader: 'ts' }
-    })
-    b.onLoad({ filter: /src[\\/]client[\\/]shell\.ts$/ }, async () => {
-      if (!shellModuleCode) buildSprite(await readFile(path.join(root, 'src/client/app.ts'), 'utf8'))
-      return { contents: shellModuleCode, loader: 'js' }
     })
   },
 }
@@ -332,9 +328,9 @@ async function headersFile() {
     '/styles.css',
     '/chat.css',
     '/features.css',
-    '/people.css',
     '/mini.js',
     '/mini.css',
+    '/shell.json',
     '/chunks/*',
   ]
   return [
@@ -376,7 +372,7 @@ async function listChunks() {
 
 async function stampVersion() {
   const hash = createHash('sha256')
-  for (const f of ['app.js', 'styles.css', 'chat.css', 'features.css', 'people.css', 'mini.js', 'mini.css', 'privacy.css']) {
+  for (const f of ['app.js', 'styles.css', 'chat.css', 'features.css', 'mini.js', 'mini.css', 'privacy.css']) {
     hash.update(await readFile(path.join(pub, f)))
   }
   for (const f of await listChunks()) hash.update(await readFile(path.join(pub, f)))
@@ -391,7 +387,7 @@ async function stampVersion() {
   for (const f of ['offline.html', 'offline.css']) {
     hash.update(await readFile(path.join(root, 'src/client', f)))
   }
-  if (shellModuleCode) hash.update(shellModuleCode)
+  if (shellJson) hash.update(shellJson)
   if (sprite.mini) hash.update(sprite.mini)
   // Worker code and the version are part of the build identity too: a
   // worker-only or version-only change must produce a new build hash.
@@ -403,7 +399,7 @@ async function stampVersion() {
 
 async function copyStatic() {
   if (watch) {
-    for (const f of ['styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'privacy.css', 'offline.css']) {
+    for (const f of ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css']) {
       await cp(path.join(root, 'src/client', f), path.join(pub, f))
     }
   }
@@ -426,6 +422,7 @@ async function copyStatic() {
     }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
+  await writeFile(path.join(pub, 'shell.json'), shellJson, 'utf8')
   // A static page, readable without JavaScript; served at /privacy and /privacy.html.
   const privacyHtml = privacyPage(PRIVACY)
   await writeFile(path.join(pub, 'privacy.html'), privacyHtml, 'utf8')
@@ -471,7 +468,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
+    ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -558,7 +555,7 @@ async function appBuild() {
   await workerBuild(version)
 
   const sizes = []
-  for (const f of ['app.js', 'mini.js', 'styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
+  for (const f of ['app.js', 'mini.js', 'styles.css', 'chat.css', 'features.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
     const buf = await readFile(path.join(pub, f))
     sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
   }
@@ -575,7 +572,7 @@ async function appBuild() {
     .filter(([f]) => f !== 'worker.js' && f !== 'photon_rs_bg.wasm')
     .reduce((a, [, , gz]) => a + gz, 0)
   const lazyGz = sizes
-    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css' || f === 'chat.css' || f === 'people.css')
+    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css' || f === 'chat.css')
     .reduce((a, [, , gz]) => a + gz, 0)
   const startupGz = total - lazyGz
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))

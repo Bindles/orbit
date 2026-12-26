@@ -3,6 +3,16 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.26] — 2026-12-26
+
+Client size trim, local build `3f81a05bac`.
+
+- **Sizes**: counted client total 95,299 → **90,366 B gzip** (93.2 → **88.3 kB print**, -4,933 B); `app.js` 33,174 → **33,049 B**; startup client 48,301 → **48,177 B**; lazy chunks+CSS 46,998 → **42,189 B**; Worker 30,321 → **30,320 B gzip** (94,717 B raw, 400 B under the 30,720 B cap). Full table in `docs/NEXT.md`.
+- **What moved or was cut**: removed duplicate `people.css` (2,120 B gzip; `features.css` already had the same People, sheet and button rules plus newer safe-area versions and now serves People); moved icon sprite, prompt decks and empty-state art from a lazy JS chunk to cached static `/shell.json` (10,975 B raw / 3,265 B gzip, fetched after first input or on Play open; outside the JS/CSS total, counting it gives 93,631 B full client, still 3,649 B under cap); split install/privacy/Orbit Now helpers from `settings` into lazy `chunks/install` (settings 6,513 → 5,054 B); moved four Settings/Admin-only notice strings out of `app.js` into their lazy chunks. Circle media backup and rollback are unchanged. Cold boot still makes 4 requests; no new request at boot.
+- **Boot run (loaded PC, measured)**: local `perf:launch` 5 runs, median cold FCP 216 ms, repeat FCP 200 ms, repeat room open 327.7 ms, cold room open 588.7 ms, People 91.8 ms, Play 189 ms, cold startup bytes **42,815 B** (PASS <=43,000; 4 requests, repeat 3). Cold FCP, room and People gates missed while `UnrealEditorFortnite-Win64-Shipping` was running; quiet-PC pass remains open.
+- **Checks**: `bun run check` pass **517** (21 migration, 275 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; e2e **19/19** in Chromium (39.1 s), Firefox (67.3 s) and WebKit (40.1 s), 174.1 s total. `test/lazy.mjs` now checks the `install` chunk and `/shell.json`; `test/m6.mjs` and `test/m7.mjs` read the stylesheet without the deleted `people.css`.
+- **Deploy**: PENDING. Production was not touched and stays on `2781f81a24`; no restore drill, no R2 spend, no installs.
+
 ## [1.3.25] — 2026-12-26
 
 Media travels with backup and rollback, local build `db6c4af0c0`.

@@ -69,9 +69,10 @@ const dynamicImports = [...appSource.matchAll(/import\('\.\/features\/([a-z]+)'\
 check(
   'every feature is a lazy dynamic import outside the core startup path',
   featureFiles.length >= 5 &&
-    ['play', 'people', 'moments', 'settings', 'admin', 'admintools', 'gate', 'share', 'locate', 'palette', 'media', 'live'].every((n) =>
+    ['play', 'people', 'moments', 'settings', 'install', 'admin', 'admintools', 'gate', 'share', 'locate', 'palette', 'media', 'live'].every((n) =>
       dynamicImports.includes(n),
     ) &&
+    appSource.includes("const loadInstall = lazyLoader(chunkLoad(() => import('./features/install')), lazyError)") &&
     appSource.includes("const loadAdminTools = lazyLoader(chunkLoad(() => import('./features/admintools')), lazyError)") &&
     appSource.includes('runPart(loadAdminTools, (x) => x.openCheckup())') &&
     appSource.includes('runPart(loadAdmin, (x) => x.openAdmin())') &&
@@ -90,12 +91,15 @@ check(
     buildSource.includes('chunkNames'),
 )
 check(
-  'shell data (icons, prompt decks, empty art) is a lazy chunk and chat CSS loads after first screen',
-  /import\('\.\/shell'\)/.test(appSource) &&
+  'shell data (icons, prompt decks, empty art) is lazy JSON fetched after first screen and chat CSS loads after first screen',
+  appSource.includes("fetch('/shell.json' + assetVer())") &&
     appSource.includes("loadCss('chat.css')") &&
-    appSource.includes("loadCss('people.css')") &&
-    /src[\\/]client[\\/]shell\.ts/.test(buildSource) &&
-    !/^import .*shell'/m.test(appSource),
+    appSource.includes("loadCss('features.css')") &&
+    !appSource.includes('people.css') &&
+    buildSource.includes("writeFile(path.join(pub, 'shell.json'), shellJson") &&
+    !/^import .*shell'/m.test(appSource) &&
+    !/^import .*features\//m.test(appSource) &&
+    appSource.includes("window.addEventListener(name, kickIdle"),
 )
 check(
   'failed chunk load shows a clear retry message',

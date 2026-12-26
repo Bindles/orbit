@@ -5,6 +5,27 @@
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 
+## Client size trim release (26 December 2026, build `3f81a05bac`)
+
+- Local checks: typecheck, build (30 kB Worker cap), `bun run check` (517
+  total: 21 migration, 275 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8,
+  lazy 7/7, M6 22/22, M7 17/17), proof 6/6, board 44 cards, e2e 19/19 in
+  Chromium (39.1 s), Firefox (67.3 s) and WebKit (40.1 s), 174.1 s total.
+  Worker 30,320 B gzip / 30,720 B cap (400 B under; 94,717 B raw); `app.js`
+  33,049 B gzip; startup client 48,177 B; lazy chunks+CSS 42,189 B; counted
+  client total 90,366 B / 88.3 kB print (was 95,299 B / 93.2 kB). `/shell.json`
+  is 10,975 B raw / 3,265 B gzip cached lazy data outside the JS/CSS total;
+  counting it gives full client 93,631 B (91.4 kB), still 3,649 B under cap.
+- Loaded local `perf:launch` (UnrealEditorFortnite running): cold FCP 216 ms,
+  repeat FCP 200 ms, repeat room 327.7 ms, cold startup bytes 42,815 B (PASS
+  <=43,000), People 91.8 ms, Play 189 ms; timing gates missed under load. No
+  quiet-PC run; no real phone; no restore drill on production; no new R2 spend.
+- Preview deploy `orbit-client-trim-20261226-preview`: PENDING. Production was
+  not touched and stays on `2781f81a24`. No cap change, no schema migration.
+- Still open: quiet-PC cold gates; real-phone checks including backup media;
+  R5/R6 independent R2 media copy, scheduled D1 export, preview restore and
+  rollback drill, and RPO/RTO.
+
 ## Media backup release (26 December 2026, build `db6c4af0c0`)
 
 - Local checks: typecheck, build (30 kB Worker cap), `bun run check` (517
