@@ -178,3 +178,92 @@ M5.2 2/2, M5.3 8/8, M6 19/19, M7 17/17 (480 total).
 - `bun run test:proof` — 6/6 pass, app gzip 49,593 B / 51,200 B.
 - `bun run test:e2e` — 18/18 flows in Chromium, Firefox and WebKit.
 - Build hash `33646eeb28`; `bun run board check` passes (44 cards).
+
+## Boot core + lazy feature chunks (26 December 2026)
+
+Build `275eed7510` against `33646eeb28`. Same command (`bun run build &&
+perf:launch`), 5 cold runs, medians. `scripts/perf.mjs` now reads startup bytes
+right after the first usable screen, before any tap or send, so lazy chunks
+fetched by later switches are not counted as launch bytes. `bytes after first
+switches` is reported separately: the People and Play switches load their own
+chunks plus `features.css`.
+
+| Metric | Before (`33646eeb28`) | After (`275eed7510`) | Change |
+| --- | ---: | ---: | ---: |
+| Cold first paint (FCP) | 132 ms | 132 ms | 0% |
+| Cold first room open | 368.3 ms | 338.6 ms | -8.1% (inside ±20–40 ms noise) |
+| Cold usable room list | 368.6 ms | 339.4 ms | -7.9% |
+| Warm first paint (FCP) | 104 ms | 92 ms | -11.5% |
+| Warm first room open | 167.2 ms | 154 ms | -7.9% |
+| Warm usable room list | 167.2 ms | 154 ms | -7.9% |
+| Page switch People | 32.3 ms | 42.7 ms | +32% (first use loads chunk + feature CSS) |
+| Page switch Play | 120.8 ms | 118.9 ms | -1.6% |
+| Send and see message | 60.5 ms | 67.3 ms | +11% (noise; send path unchanged) |
+| Back to the list | 24.5 ms | 33.2 ms | +36% (noise; back path unchanged) |
+| Startup bytes, cold | 82,005 B | **51,619 B** | **-37.0%** |
+| Startup requests, cold | 8 | **4** | -4 |
+| Bytes after first switches | 82,005 B | 93,213 B | +13.7% (feature chunks + CSS) |
+| Startup bytes, warm (disk cache) | 243,774 B | 159,848 B | -34.4% |
+| Startup requests, warm | 6 | 4 | -2 |
+| Total shell gzip (index + core CSS + app) | 69,345 B | 49,552 B | -28.5% |
+| `app.js` gzip | 49,593 B | **32,639 B** | **-34.2%** |
+| JS heap used / total (after GC) | 1.8 / 2.6 MB | 1.9 / 2.8 MB | +0.1 / +0.2 MB |
+| DOM nodes | 394 | 394 | 0 |
+
+### Target verdict (honest)
+
+- **3x lighter startup bytes: not reached.** Cold startup bytes dropped from
+  82,005 B to 51,619 B (-37%, 1.59x lighter), not to ~27,331 B (a third). The
+  app core is 32,639 B gzip, core CSS 10,906 B, HTML 6,007 B and the remaining
+  ~2.1 kB is favicon/manifest. The chat shell itself (stream window, bubbles,
+  composer, gate) is still most of that core; reaching a third would need more
+  chat core moved out of the first screen (or a smaller rendering path) plus
+  cutting non-critical CSS/HTML further.
+- **15x faster launch: not reached.** Cold first paint is unchanged at 132 ms
+  and cold room open improves about 8% (338.6 ms vs 368.3 ms, within run noise).
+  Warm launch is about 8–12% faster. A 15x cut still needs a native container;
+  the best honest launch gain here is single-digit to low-double-digit percent,
+  while bytes and first-screen JS drop by about a third.
+- **Cost of splitting:** total shipped client gzip grew from 76,776 B to
+  87.6 kB because separate gzip streams lose the shared dictionary and the
+  windows runtime adapter (`window.__orbit`) adds a little code. The old single
+  75 kB client total cap is now enforced as **startup client 75 kB** (55.6 kB on
+  this build) plus a **lazy chunks+CSS 40 kB** cap (31.9 kB on this build); the
+  50 kB app cap (32,639 B) and 30 kB Worker cap (29.6 kB) stay unchanged. Total
+  shipped bytes are reported above, not hidden.
+- **Stability:** every feature chunk loads through `lazyLoader`: concurrent
+  taps share one fetch, a failed fetch clears the slot, shows **Could not load.
+  Try again.** and the next tap retries. Safe storage and the boot rejection
+  guard stay in place. The realtime socket chunk loads after the first usable
+  screen (or on first pointer/key input), so it does not delay the room.
+
+### What changed
+
+1. Boot core (`src/client/app.ts`, 32,639 B gzip) now holds only the first
+   screen: gate path, chat stream/bubbles/composer, orbit, sheets base, boot
+   and snapshot. Meter, list update, gate, share target, locate, palette/emoji/
+   tone, media/lightbox, realtime and the five feature surfaces are separate
+   dynamic-import chunks in `src/client/features/` (11 chunks: play, people,
+   moments, settings, admin, gate, share, locate, palette, media, live).
+2. Feature chunks receive core helpers through one `window.__orbit` object;
+   the core keeps mangled names and no chunk imports the core. All chunk file
+   names carry a content hash.
+3. `styles.css` keeps the first-screen CSS (10.7 kB gzip, was 13.4 kB);
+   `features.css` (3.7 kB gzip) loads once with the first Play/People/Moments/
+   Settings/admin chunk. The boot mark is an inline SVG and the 9.9 kB boot PNG
+   preload is gone.
+4. The service worker precaches `features.css` and every hashed chunk at
+   install; `/build.json` serves `{app, version, build}` for deploy probes.
+5. Tests: `test/lazy.mjs` adds 6 checks (cache, failure clears slot, retry,
+   dynamic imports, SW precache, retry message); `test/lazy.mjs` is in
+   `bun run test`. Existing source checks now scan all client chunks and both
+   stylesheets; smoke also checks `/build.json`.
+
+### Checks on this build
+
+- `bun run check` — pass: 21 migration, 252 feature, 154 smoke, M5.1 8/8,
+  M5.2 2/2, M5.3 8/8, lazy 6/6, M6 19/19, M7 17/17 (487 total).
+- `bun run test:proof` — 6/6 pass, app gzip 32,639 B / 51,200 B (18,561 B
+  under).
+- `bun run test:e2e` — 18/18 flows in Chromium, Firefox and WebKit.
+- Build hash `275eed7510`.

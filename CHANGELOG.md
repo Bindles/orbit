@@ -3,6 +3,18 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.16] — 2026-12-26
+
+Boot core + lazy feature chunks, local build `275eed7510`.
+
+- **Client split**: `src/client/app.ts` is now a small first-screen core (32,639 B gzip, down from 49,593 B / -34%) with 11 lazy chunks in `src/client/features/`: play, people, moments, settings, admin/checkup, gate, share target, locate, palette/tone, media/lightbox and live realtime. Chunks load on demand through `lazyLoader`, share one runtime adapter, and are cached by the service worker with content-hashed names.
+- **Startup bytes**: cold startup bytes are **51,619 B** (down from 82,005 B, -37%, 1.59x lighter) with 4 requests instead of 8; core CSS is split into `styles.css` (10.7 kB gzip) and lazy `features.css` (3.7 kB gzip), and the boot mark is inline SVG so the 9.9 kB PNG preload is gone. **The 3x lighter target (~27.3 kB) was not reached**; the chat core and core CSS are still most of the startup shell.
+- **Launch speed**: cold first paint is unchanged at 132 ms; cold room open 338.6 ms vs 368.3 ms (-8%, within noise); warm first paint 92 ms vs 104 ms (-12%); warm room 154 ms vs 167 ms (-8%). **15x faster was not reached**; without a native container the honest gain is ~8–12% on warm/cold launch while bytes drop by about a third. First use of People costs 42.7 ms vs 32.3 ms because it loads its chunk and feature CSS.
+- **Stability**: failed chunk loads show **Could not load. Try again.** and clear the slot for retry; concurrent loads share one fetch. Safe storage and the boot rejection guard stay. Realtime connects after first usable screen or first input, not before.
+- **Budget**: `app.js` 32,639 B / 51,200 B, startup client 55.6 kB / 75 kB (lazy chunks+CSS 31.9 kB / new 40 kB cap), Worker 29.6 kB / 30 kB. Total shipped client gzip is 87.6 kB, up from 76,776 B because split gzip streams lose the shared dictionary; this is reported in `docs/PERF.md` rather than hidden.
+- **Deploy probes**: the build now writes `/build.json` with `{app, version, build}`.
+- **Tests**: new `test/lazy.mjs` adds 6 checks (loader cache, failure/retry, dynamic imports, SW precache, retry message); source checks scan all chunks and both stylesheets; smoke checks `/build.json`. Checks: 21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 6/6, M6 19/19, M7 17/17 (487 total); proof 6/6; e2e 18/18 in Chromium, Firefox and WebKit.
+
 ## [1.3.15] — 2026-12-26
 
 Performance stack and startup hardening, local build `33646eeb28` (includes U3 moments and asks control, build `41620ab88e`); not deployed.

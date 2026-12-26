@@ -3,15 +3,15 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `33646eeb28` (version `0.9.0`), branch `main`, committed and
-pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
+Latest local build `275eed7510` (version `0.9.0`), branch `main`, deployed to
+preview and production and pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-Both environments are published and run build `32a06ac0f2` (deployed 24 December
-2026). Build `33646eeb28` (perf stack + startup hardening + U3) is on `main`
-only; the deploy waits on the account that owns the Orbit site in Sites.
+Both environments are published and run build `275eed7510` (deployed 26
+December 2026); each serves `/build.json` with `{app: 'orbit', version:
+'0.9.0', build: '275eed7510'}`.
 
 ## Done
 
@@ -80,6 +80,20 @@ only; the deploy waits on the account that owns the Orbit site in Sites.
   49,332 B; proof spare 5 → 332 B) and 22 B on the client total (76,516 →
   76,494 B). 15 new feature checks (252, including edit/delete 429s) and the
   extended add-a-moment browser flow cover it.
+- Boot core + lazy feature chunks (26 December 2026, build `275eed7510`):
+  `src/client/app.ts` is a 32,639 B gzip first-screen core (-34% from 49,593 B)
+  with 11 lazy chunks (play, people, moments, settings, admin/checkup, gate,
+  share, locate, palette, media, live) loaded on demand through `lazyLoader`
+  with retry, and cached by the service worker. Core CSS is split from
+  `features.css`, the boot PNG preload is replaced by inline SVG, and
+  `/build.json` is written by the build. Cold startup bytes are **51,619 B**
+  (from 82,005 B, **-37%**, 4 requests from 8); cold room open 338.6 ms (from
+  368.3 ms, noise); warm room 154 ms (from 167.2 ms). **3x lighter (~27.3 kB)
+  and 15x faster were not reached**; the chat core/CSS still dominate startup,
+  and a 15x launch cut needs a native container. Total shipped gzip grew 76.8 →
+  87.6 kB from split gzip streams; budget now checks startup client 75 kB and
+  lazy chunks+CSS 40 kB. `test/lazy.mjs` adds 6 checks (487 total), proof 6/6,
+  e2e 18/18 in three browsers.
 - Perf stack and startup hardening (26 December 2026, build `33646eeb28`):
   `docs/PERF.md` has the full before/after table. Warm launch 172.9 → 167.2 ms
   (159.2 ms on another run of the same code), warm first paint 132 → 104 ms;
@@ -116,19 +130,17 @@ only; the deploy waits on the account that owns the Orbit site in Sites.
 
 ## Numbers on this build
 
-- App gzip: **49,593 B / 51,200 B** (1,607 B under the cap). Proof needs a
-  1,536 B margin, so 71 B spare.
-- Client total **76,776 B gzip** (24 B under the 76,800 B cap); Worker
-  **29,601 B gzip** (1,119 B under the 30,720 B cap).
-- Launch on the phone profile (`docs/PERF.md`), build `33646eeb28`: cold first
-  paint 132 ms; cold room open 368.3 ms (336.1 ms on another run, noise);
-  warm first paint 104 ms; warm room 167.2 ms (159.2 ms on another run);
-  People switch 32.3 ms; Play switch 120.8 ms (82.9 ms on another run);
-  send 60.5 ms; back 24.5 ms; startup bytes cold 82,005 B; warm cached shell
-  243,774 B; JS heap 1.8 MB; 394 DOM nodes.
-- Checks: typecheck and build pass; 21 migration, 252 feature, 153 smoke, M5.1
-  8/8, M5.2 2/2, M5.3 8/8, M6 19/19, M7 17/17 (480 total); proof 6/6; board
-  check (44 cards); e2e 18/18 flows in Chromium, Firefox and WebKit.
+- App core gzip: **32,639 B / 51,200 B** (18,561 B under the cap; proof needs
+  1,536 B margin). Startup client **55.6 kB / 75 kB**; lazy chunks+CSS
+  **31.9 kB / 40 kB**; total shipped client 87.6 kB; Worker **29.6 kB / 30 kB**.
+- Launch on the phone profile (`docs/PERF.md`), build `275eed7510`: cold first
+  paint 132 ms; cold room open 338.6 ms; warm first paint 92 ms; warm room
+  154 ms; People switch 42.7 ms; Play switch 118.9 ms; send 67.3 ms; back
+  33.2 ms; startup bytes cold 51,619 B (from 82,005 B, -37%); bytes after first
+  switches 93,213 B; startup bytes warm 159,848 B; JS heap 1.9 MB; 394 DOM nodes.
+- Checks: typecheck and build pass; 21 migration, 252 feature, 154 smoke, M5.1
+  8/8, M5.2 2/2, M5.3 8/8, lazy 6/6, M6 19/19, M7 17/17 (487 total); proof
+  6/6; e2e 18/18 flows in Chromium, Firefox and WebKit.
 
 ## Waits on you
 
@@ -141,10 +153,8 @@ only; the deploy waits on the account that owns the Orbit site in Sites.
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate) each have a default,
    so work can start without them.
-4. **Deploy to preview and production.** The Orbit Freebuff site
-   (`5f2a9c41-7d63-4b18-9e05-c7a1b3d84e62`) is not in the Freebuff account this
-   session can reach (Sites reports `environment_not_found`). Deploy build
-   `41620ab88e` from the account that owns the Orbit site, preview first.
+4. **Deploy to preview and production** is done for build `275eed7510`; verify
+   `/build.json` on both hosts has `build: 275eed7510`.
 
 ## Open and known limits
 
@@ -152,8 +162,10 @@ only; the deploy waits on the account that owns the Orbit site in Sites.
 - Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- Proof margin has 107 B spare: the next app change needs matching trims or a
-  budget decision.
+- The 3x startup-byte target is still open: the chat core and core CSS are
+  still 49.5 kB gzip of startup. Lazy chunks add total shipped gzip (87.6 kB vs
+  76.8 kB); further cuts need moving more chat work out of the core or trimming
+  the shell CSS/HTML.
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 

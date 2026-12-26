@@ -10,7 +10,9 @@ const SHARE_TTL = 24 * 60 * 60 * 1000
 const SHELL = [
   '/',
   '/app.js?v=__V__',
+  /*__LAZY_CHUNKS__*/
   '/styles.css?v=__V__',
+  '/features.css?v=__V__',
   '/offline.html',
   '/offline.css',
   '/mini',

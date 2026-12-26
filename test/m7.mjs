@@ -1,15 +1,21 @@
 // M7 unit checks: toasts use one style and short text, sit above the composer
 // and keyboard, and never stack more than two; push alerts route to the right
 // target and honour per-room mute and quiet hours.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { toastDrop, toastLift, toastText } from '../src/client/toast.ts'
 import { pushSkip } from '../src/push.ts'
 
 const checks = []
 const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, detail })
 const appSource = readFileSync('src/client/app.ts', 'utf8')
-const squashedApp = appSource.replace(/[ \n\t]+/g, ' ')
-const css = readFileSync('src/client/styles.css', 'utf8').replace(/[ \n\t]+/g, ' ')
+const featureSource = readdirSync('src/client/features')
+  .filter((f) => f.endsWith('.ts'))
+  .map((f) => readFileSync(join('src/client/features', f), 'utf8'))
+  .join('\n')
+const clientSource = appSource + '\n' + featureSource
+const squashedClient = clientSource.replace(/[ \n\t]+/g, ' ')
+const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
 const hasRule = (start, needle) =>
   css
     .split(start)
@@ -36,18 +42,18 @@ const drops = [0, 1, 2, 3, 4].map((n) => toastDrop(n))
 check(
   'a third toast drops the oldest so at most two are shown',
   drops.join(',') === '0,0,1,2,3' &&
-    squashedApp.includes('toastDrop(host.children.length)') &&
-    squashedApp.includes('host.firstElementChild?.remove()') &&
-    squashedApp.includes("el('div', { class: 'toast' }, toastText(message))"),
+    squashedClient.includes('toastDrop(host.children.length)') &&
+    squashedClient.includes('host.firstElementChild?.remove()') &&
+    squashedClient.includes("el('div', { class: 'toast' }, toastText(message))"),
   `drops for 0..4 active: ${drops.join(', ')}`,
 )
 
 // Every static toast message and error line is 48 characters or less.
-const toastLiterals = [...appSource.matchAll(/toast\((['"])((?:(?!\1).)*)\1/g)]
+const toastLiterals = [...clientSource.matchAll(/toast\((['"])((?:(?!\1).)*)\1/g)]
   .map((m) => m[2])
   .filter((text) => !text.includes('${'))
-const errorStart = appSource.indexOf('function errorText')
-const errorBlock = appSource.slice(errorStart, appSource.indexOf('return map[code]', errorStart))
+const errorStart = clientSource.indexOf('function errorText')
+const errorBlock = clientSource.slice(errorStart, clientSource.indexOf('return map[code]', errorStart))
 const errorLines = [...errorBlock.matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1])
 const allShort = [...toastLiterals, ...errorLines]
 const longest = allShort.reduce((best, text) => (text.length > best.length ? text : best), '')
@@ -64,9 +70,9 @@ check(
     toastLift(844, 0) === 0 &&
     toastLift(844, 830) === 0 &&
     toastLift(844, 30) === 0 &&
-    squashedApp.includes('dockEl.getBoundingClientRect().top') &&
-    squashedApp.includes("host.style.bottom = lift ? `${lift}px` : ''") &&
-    squashedApp.includes('placeToasts(host)'),
+    squashedClient.includes('dockEl.getBoundingClientRect().top') &&
+    squashedClient.includes("host.style.bottom = lift ? `${lift}px` : ''") &&
+    squashedClient.includes('placeToasts(host)'),
   'lift 232 px above a dock at 620 px; CSS fallback when no dock',
 )
 
@@ -77,8 +83,8 @@ check(
     hasRule('.toast {', 'line-height: 1.35') &&
     hasRule('.toast.out {', 'opacity: 0') &&
     hasRule(":root[data-keyboard='1'] .toasts {", '100dvh - var(--vvh, 100dvh)') &&
-    squashedApp.includes("t.classList.add('out')") &&
-    !squashedApp.includes("t.style.opacity = '0'"),
+    squashedClient.includes("t.classList.add('out')") &&
+    !squashedClient.includes("t.style.opacity = '0'"),
   'single .toast style; .toast.out fade; keyboard lift on .toasts',
 )
 
@@ -124,10 +130,10 @@ check(
     squashedWorker.includes('if (pushSkip(parsed, msg.kind)) continue') &&
     squashedSw.includes("targetUrl.search === '?view=play'") &&
     squashedSw.includes("client.postMessage({ type: reply ? 'orbit:reply' : 'orbit:open', url: targetUrl.href })") &&
-    squashedApp.includes("if (params.get('view') === 'play') openPlay()") &&
-    squashedApp.includes("params.get('where') === '1' && whereEl") &&
-    squashedApp.includes("if (ev.data.type === 'orbit:reply') focusReply()") &&
-    squashedApp.includes("focusRoom(typeof ev.data.url === 'string' ? ev.data.url : '')"),
+    squashedClient.includes("if (params.get('view') === 'play') openPlay()") &&
+    squashedClient.includes("params.get('where') === '1' && whereEl") &&
+    squashedClient.includes("if (ev.data.type === 'orbit:reply') focusReply()") &&
+    squashedClient.includes("focusRoom(typeof ev.data.url === 'string' ? ev.data.url : '')"),
   'message → room; ask → where cue; spark → Play; Reply → composer',
 )
 check(
@@ -141,16 +147,16 @@ check(
 )
 check(
   'Settings has mute and quiet-hours switches saved with push settings',
-  squashedApp.includes("prefSwitch('Mute this room', LS.mute, 'On. No alerts from this room.', 'Off. Alerts arrive here.')") &&
-    squashedApp.includes("prefSwitch('Quiet hours', LS.quiet, 'On. 22:00–07:00. Asks still arrive.', 'Off. Alerts always arrive.')") &&
-    squashedApp.includes("mute: 'orbit.push.mute'") &&
-    squashedApp.includes("quiet: 'orbit.push.quiet'") &&
-    squashedApp.includes("input.checked = localStorage.getItem(key) === 'on'") &&
-    squashedApp.includes("muted: localStorage.getItem(LS.mute) === 'on'") &&
-    squashedApp.includes("quiet: localStorage.getItem(LS.quiet) === 'on'") &&
-    squashedApp.includes('tz: -new Date().getTimezoneOffset()') &&
-    squashedApp.includes('void savePushPrefs()') &&
-    squashedApp.includes("window.Notification?.permission !== 'granted'"),
+  squashedClient.includes("prefSwitch('Mute this room', LS.mute, 'On. No alerts from this room.', 'Off. Alerts arrive here.')") &&
+    squashedClient.includes("prefSwitch('Quiet hours', LS.quiet, 'On. 22:00–07:00. Asks still arrive.', 'Off. Alerts always arrive.')") &&
+    squashedClient.includes("mute: 'orbit.push.mute'") &&
+    squashedClient.includes("quiet: 'orbit.push.quiet'") &&
+    squashedClient.includes("input.checked = localStorage.getItem(key) === 'on'") &&
+    squashedClient.includes("muted: localStorage.getItem(LS.mute) === 'on'") &&
+    squashedClient.includes("quiet: localStorage.getItem(LS.quiet) === 'on'") &&
+    squashedClient.includes('tz: -new Date().getTimezoneOffset()') &&
+    squashedClient.includes('void savePushPrefs()') &&
+    squashedClient.includes("window.Notification?.permission !== 'granted'"),
   'both switches default off in localStorage, repaint their notes and save the subscription',
 )
 
@@ -158,13 +164,13 @@ check(
 // colour scheme is stored on the circle with a short change log.
 check(
   'admin dashboard is owner-only and saves the circle colour scheme',
-  squashedApp.includes("S.members[0]?.id === S.me.id") &&
-    squashedApp.includes('openAdmin()') &&
-    squashedApp.includes("'Admin dashboard'") &&
-    squashedApp.includes("'/api/admin'") &&
-    squashedApp.includes('body: { atmo: key }') &&
-    squashedApp.includes('el(\'div\', { class: \'field\' }, el(\'label\', {}, \'Circle colour\'), row, note)') &&
-    squashedApp.includes("toast('Circle colour saved.')") &&
+  squashedClient.includes("S.members[0]?.id === S.me.id") &&
+    squashedClient.includes('openAdmin()') &&
+    squashedClient.includes("'Admin dashboard'") &&
+    squashedClient.includes("'/api/admin'") &&
+    squashedClient.includes('body: { atmo: key }') &&
+    squashedClient.includes('el(\'div\', { class: \'field\' }, el(\'label\', {}, \'Circle colour\'), row, note)') &&
+    squashedClient.includes("toast('Circle colour saved.')") &&
     squashedWorker.includes("ORDER BY created_at ASC LIMIT 1") &&
     squashedWorker.includes("if (first?.id !== member.id) return fail('not_admin', 403)") &&
     squashedWorker.includes("if (!ATMO_KEYS.includes(atmo)) return fail('invalid_atmo')") &&
@@ -174,11 +180,11 @@ check(
 )
 check(
   'circle colour is the default and each device can still override Atmosphere',
-  squashedApp.includes("localStorage.getItem(LS.atmos) || S.circle?.atmo || 'midnight'") &&
-    squashedApp.includes('markAtmo(atmoRow, local || S.circle?.atmo || \'midnight\')') &&
-    squashedApp.includes("'Use circle'") &&
-    squashedApp.includes("atmoNote.textContent = local ? `Your pick. Circle: ${name}.` : `Circle colour: ${name}.`") &&
-    squashedApp.includes("case 'circle':") &&
+  squashedClient.includes("localStorage.getItem(LS.atmos) || S.circle?.atmo || 'midnight'") &&
+    squashedClient.includes('markAtmo(atmoRow, local || S.circle?.atmo || \'midnight\')') &&
+    squashedClient.includes("'Use circle'") &&
+    squashedClient.includes("atmoNote.textContent = local ? `Your pick. Circle: ${name}.` : `Circle colour: ${name}.`") &&
+    squashedClient.includes("case 'circle':") &&
     squashedWorker.includes('const circleOut =') &&
     (squashedWorker.match(/circle: circleOut\(/g) || []).length === 4 &&
     squashedWorker.includes('atmo: adminState(c.admin).atmo'),
@@ -190,32 +196,32 @@ check(
 const migrationsSource = readFileSync('src/migrations.ts', 'utf8')
 check(
   'device checkup is off by default, asks consent and clears the card when off',
-  squashedApp.includes("checkup: 'orbit.checkup'") &&
-    squashedApp.includes("const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'") &&
-    squashedApp.includes("switchInput('Device checkup')") &&
-    squashedApp.includes("askPrivacy('Share device checkup?', CHECKUP_NOTICE, () => {") &&
-    squashedApp.includes("'On. Shared with the circle.'") &&
-    squashedApp.includes("'Off. Not shared.'") &&
-    squashedApp.includes("localStorage.setItem(LS.checkup, 'off')") &&
-    squashedApp.includes("api('/api/checkup', { method: 'DELETE' })") &&
-    squashedApp.includes("'Device checkup'") &&
-    squashedApp.includes('openCheckup()') &&
-    squashedApp.includes("'Off. Only you can see this card.'") &&
-    squashedApp.includes("'Not shared.'") &&
-    squashedApp.includes("'Not reported'") &&
-    squashedApp.includes("const NOREAD = 'Not readable'") &&
-    squashedApp.includes('nav.getBattery?.()') &&
-    squashedApp.includes('navigator.storage?.estimate?.()') &&
-    squashedApp.includes('c.effectiveType || c.type') &&
-    squashedApp.includes("typeof Notification === 'undefined' ? 'unsupported' : Notification.permission") &&
-    squashedApp.includes('Battery: ') &&
-    squashedApp.includes('Storage free: ') &&
-    squashedApp.includes('Connection: ') &&
-    squashedApp.includes('App version: ') &&
-    squashedApp.includes('Alerts: ') &&
-    squashedApp.includes('Last seen: ') &&
-    squashedApp.includes("el('label', {}, 'Device cards')") &&
-    squashedApp.includes("api<{ cards: CheckupCard[] }>('/api/checkup')"),
+  squashedClient.includes("checkup: 'orbit.checkup'") &&
+    squashedClient.includes("const checkupOn = () => localStorage.getItem(LS.checkup) === 'on'") &&
+    squashedClient.includes("switchInput('Device checkup')") &&
+    squashedClient.includes("askPrivacy('Share device checkup?', CHECKUP_NOTICE, () => {") &&
+    squashedClient.includes("'On. Shared with the circle.'") &&
+    squashedClient.includes("'Off. Not shared.'") &&
+    squashedClient.includes("localStorage.setItem(LS.checkup, 'off')") &&
+    squashedClient.includes("api('/api/checkup', { method: 'DELETE' })") &&
+    squashedClient.includes("'Device checkup'") &&
+    squashedClient.includes('openCheckup()') &&
+    squashedClient.includes("'Off. Only you can see this card.'") &&
+    squashedClient.includes("'Not shared.'") &&
+    squashedClient.includes("'Not reported'") &&
+    squashedClient.includes("const NOREAD = 'Not readable'") &&
+    squashedClient.includes('nav.getBattery?.()') &&
+    squashedClient.includes('navigator.storage?.estimate?.()') &&
+    squashedClient.includes('c.effectiveType || c.type') &&
+    squashedClient.includes("typeof Notification === 'undefined' ? 'unsupported' : Notification.permission") &&
+    squashedClient.includes('Battery: ') &&
+    squashedClient.includes('Storage free: ') &&
+    squashedClient.includes('Connection: ') &&
+    squashedClient.includes('App version: ') &&
+    squashedClient.includes('Alerts: ') &&
+    squashedClient.includes('Last seen: ') &&
+    squashedClient.includes("el('label', {}, 'Device cards')") &&
+    squashedClient.includes("api<{ cards: CheckupCard[] }>('/api/checkup')"),
   'off by default, consent sheet, DELETE on off, read-only fields with Not readable fallback, own sheet and admin Device cards',
 )
 check(
@@ -242,32 +248,32 @@ check(
 // person, updated time and the existing map link; sharing off hides them.
 check(
   'locate cards show label, person, updated time and a map link',
-  squashedApp.includes("icon: 'spot'") &&
-    squashedApp.includes("openLocate()") &&
-    squashedApp.includes("el('h2', {}, 'Locate')") &&
-    squashedApp.includes("class: 'device-row spot-card'") &&
-    squashedApp.includes("p.label || 'Shared spot'") &&
-    squashedApp.includes("`Person: ${name}`") &&
-    squashedApp.includes("`Updated ${seenText(p.at)}`") &&
-    squashedApp.includes('href: mapsHref(p)') &&
-    squashedApp.includes("'Spot label'") &&
-    squashedApp.includes("toast('Spot saved')") &&
+  squashedClient.includes("icon: 'spot'") &&
+    squashedClient.includes("openLocate()") &&
+    squashedClient.includes("el('h2', {}, 'Locate')") &&
+    squashedClient.includes("class: 'device-row spot-card'") &&
+    squashedClient.includes("p.label || 'Shared spot'") &&
+    squashedClient.includes("`Person: ${name}`") &&
+    squashedClient.includes("`Updated ${seenText(p.at)}`") &&
+    squashedClient.includes('href: mapsHref(p)') &&
+    squashedClient.includes("'Spot label'") &&
+    squashedClient.includes("toast('Spot saved')") &&
     squashedWorker.includes('body.label.trim().slice(0, 40) || null'),
   'label fallback, person, updated time, Map link, own label save; worker trims and caps labels',
 )
 check(
   'locate cards stay reciprocal, hide stale spots and show an off state',
-  squashedApp.includes('const SPOT_MS = 1800000') &&
-    squashedApp.includes('const freshPlace = (p?: Place | null): p is Place => !!p && Date.now() - p.at < SPOT_MS') &&
-    squashedApp.includes('const own = S.sharing ? S.myPlace || S.me?.place : null') &&
-    squashedApp.includes("if (!S.sharing) {") &&
-    squashedApp.includes("'Sharing is off.'") &&
-    squashedApp.includes("if (m.id !== S.me?.id && freshPlace(m.place)) spots.push([m.name, m.place, false])") &&
-    squashedApp.includes('spots.sort((a, b) => b[1].at - a[1].at)') &&
-    squashedApp.includes("method: 'POST', body: { lat: p.lat, lng: p.lng, acc: p.acc, label: input.value }") &&
+  squashedClient.includes('const SPOT_MS = 1800000') &&
+    squashedClient.includes('const freshPlace = (p?: Place | null): p is Place => !!p && Date.now() - p.at < SPOT_MS') &&
+    squashedClient.includes('const own = S.sharing ? S.myPlace || S.me?.place : null') &&
+    squashedClient.includes("if (!S.sharing) {") &&
+    squashedClient.includes("'Sharing is off.'") &&
+    squashedClient.includes("if (m.id !== S.me?.id && freshPlace(m.place)) spots.push([m.name, m.place, false])") &&
+    squashedClient.includes('spots.sort((a, b) => b[1].at - a[1].at)') &&
+    squashedClient.includes("method: 'POST', body: { lat: p.lat, lng: p.lng, acc: p.acc, label: input.value }") &&
     squashedWorker.includes('body.label.trim().slice(0, 40) || null') &&
-    !squashedApp.includes('placeHistory') &&
-    !squashedApp.includes('spotTrail'),
+    !squashedClient.includes('placeHistory') &&
+    !squashedClient.includes('spotTrail'),
   'off hides cards, only fresh reciprocal spots show, newest first, single spot per member (no trail)',
 )
 

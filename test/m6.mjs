@@ -1,6 +1,7 @@
 // M6 unit checks: back sheet order, top-of-list overscroll containment, the
 // cached offline page, share target fields and edge cases, shortcuts and badge.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { badgePlan, overlayBack, shareFields } from '../src/client/reliability.ts'
 
 const checks = []
@@ -8,8 +9,16 @@ const check = (name, pass, detail = '') => checks.push({ name, pass: !!pass, det
 
 const appSource = readFileSync('src/client/app.ts', 'utf8')
 const squashedApp = appSource.replace(/[ \n\t]+/g, ' ')
+// Feature code and feature CSS live in lazy chunks; client-wide checks scan
+// all of it, while core-only checks keep using appSource.
+const featureSource = readdirSync('src/client/features')
+  .filter((f) => f.endsWith('.ts'))
+  .map((f) => readFileSync(join('src/client/features', f), 'utf8'))
+  .join('\n')
+const clientSource = appSource + '\n' + featureSource
+const squashedClient = clientSource.replace(/[ \n\t]+/g, ' ')
 const workerSource = readFileSync('src/worker.ts', 'utf8')
-const css = readFileSync('src/client/styles.css', 'utf8').replace(/[ \n\t]+/g, ' ')
+const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
 const swSource = readFileSync('src/client/sw.js', 'utf8')
 const offlineHtml = readFileSync('src/client/offline.html', 'utf8')
 const offlineCss = readFileSync('src/client/offline.css', 'utf8')
@@ -173,8 +182,8 @@ check(
     fullShare.meta?.files?.length === 1 &&
     fullFields.body === 'Look at this\nhttps://example.com/trip' &&
     fullFields.source === 'Trip plan' &&
-    appSource.includes('const { body, source } = shareFields(meta)') &&
-    appSource.includes("if (source) preview.append(el('div', { class: 'share-source' }, source))"),
+    clientSource.includes('const { body, source } = shareFields(meta)') &&
+    clientSource.includes("if (source) preview.append(el('div', { class: 'share-source' }, source))"),
   fullFields.body ? 'title, text, link and one image reached the draft fields' : 'fields missing',
 )
 
@@ -283,9 +292,9 @@ const hasMiniRule = (start, needle) =>
       return end >= 0 && part.slice(0, end).includes(needle)
     })
 const a11yLabels =
-  squashedApp.includes("'aria-label': `Mark ${m.title} done`") &&
-  squashedApp.includes("'aria-label': 'What'") &&
-  squashedApp.includes("'aria-label': 'When (optional)'") &&
+  squashedClient.includes("'aria-label': `Mark ${m.title} done`") &&
+  squashedClient.includes("'aria-label': 'What'") &&
+  squashedClient.includes("'aria-label': 'When (optional)'") &&
   miniSource.includes("input.setAttribute('aria-label', 'Quick message')")
 const a11yTargets =
   hasRule('.moment .x {', 'min-width: 44px') &&
@@ -303,7 +312,7 @@ const a11yTargets =
   hasMiniRule('.note a, .note-link {', 'min-height: 44px')
 const a11yContrast = css.includes('--dim: #8f87ad') && miniCss.includes('--dim: #8f87ad')
 const sheetStart = appSource.indexOf('function openSheet')
-const sheetEnd = appSource.indexOf('function openPerson', sheetStart)
+const sheetEnd = appSource.indexOf('\nexport function ', sheetStart + 10)
 const sheetBody = sheetStart >= 0 && sheetEnd > sheetStart ? appSource.slice(sheetStart, sheetEnd) : ''
 const a11yFocus =
   sheetBody.includes("if (ev.key !== 'Tab') return") &&
@@ -336,15 +345,15 @@ check(
 // Privacy choices: tone assist and push previews default off, push carries no
 // message text unless the member agrees, and the tone button is hidden when off.
 const privacyDefaults =
-  appSource.includes("tone: 'orbit.tone'") &&
-  appSource.includes("preview: 'orbit.push.preview'") &&
-  squashedApp.includes("const toneOn = () => localStorage.getItem(LS.tone) === 'on'") &&
-  squashedApp.includes("const previewOn = () => localStorage.getItem(LS.preview) === 'on'") &&
-  squashedApp.includes('tonePref.checked = toneOn() && S.config.ai') &&
-  squashedApp.includes('previewPref.checked = on') &&
-  squashedApp.includes('toneBtn.hidden = !(toneOn() && S.config.ai') &&
-  !appSource.includes('toneBtn.disabled') &&
-  squashedApp.includes('if (!toneOn() || !text) return') &&
+  clientSource.includes("tone: 'orbit.tone'") &&
+  clientSource.includes("preview: 'orbit.push.preview'") &&
+  squashedClient.includes("const toneOn = () => localStorage.getItem(LS.tone) === 'on'") &&
+  squashedClient.includes("const previewOn = () => localStorage.getItem(LS.preview) === 'on'") &&
+  squashedClient.includes('tonePref.checked = toneOn() && S.config.ai') &&
+  squashedClient.includes('previewPref.checked = on') &&
+  squashedClient.includes('toneBtn.hidden = !(toneOn() && S.config.ai') &&
+  !clientSource.includes('toneBtn.disabled') &&
+  squashedClient.includes('if (!toneOn() || !text) return') &&
   workerSource.includes('preview: body?.preview === true') &&
   workerSource.includes('parsed.preview === true') &&
   workerSource.includes("if (!preview) return { title: author, body: 'New message. Open Orbit to read it.' }")
@@ -354,18 +363,18 @@ check(
   'local prefs default off; saved push preview flag defaults false; generic push body; hidden tone button',
 )
 const privacyAgree =
-  squashedApp.includes("askPrivacy('Use tone assist?', TONE_NOTICE") &&
-  squashedApp.includes("askPrivacy('Show push previews?', PREVIEW_NOTICE") &&
-  squashedApp.includes("'Agree and turn on'") &&
-  squashedApp.includes("'Not now'") &&
-  squashedApp.includes("localStorage.setItem(LS.tone, 'on')") &&
-  squashedApp.includes("localStorage.setItem(LS.preview, 'on')") &&
-  squashedApp.includes("localStorage.setItem(LS.preview, 'off')") &&
-  squashedApp.includes('pushBody(sub.toJSON())') &&
-  squashedApp.includes("preview: previewOn()") &&
-  appSource.includes('an outside provider') &&
-  appSource.includes('Apple, Google or Mozilla') &&
-  appSource.includes('no message text')
+  squashedClient.includes("askPrivacy('Use tone assist?', TONE_NOTICE") &&
+  squashedClient.includes("askPrivacy('Show push previews?', PREVIEW_NOTICE") &&
+  squashedClient.includes("'Agree and turn on'") &&
+  squashedClient.includes("'Not now'") &&
+  squashedClient.includes("localStorage.setItem(LS.tone, 'on')") &&
+  squashedClient.includes("localStorage.setItem(LS.preview, 'on')") &&
+  squashedClient.includes("localStorage.setItem(LS.preview, 'off')") &&
+  squashedClient.includes('pushBody(sub.toJSON())') &&
+  squashedClient.includes("preview: previewOn()") &&
+  clientSource.includes('an outside provider') &&
+  clientSource.includes('Apple, Google or Mozilla') &&
+  clientSource.includes('no message text')
 check(
   'turning a privacy choice on opens the agree sheet and the warning names who gets the text',
   privacyAgree,
@@ -375,7 +384,7 @@ check(
 // Notification wording matches what the browser can show: iPhone alerts open
 // Orbit with no Reply button; Android and desktop alerts carry both actions.
 const pushCopyPlatform =
-  squashedApp.includes(
+  squashedClient.includes(
     "platformKind() === 'ios' ? 'iPhone alerts open Orbit. No Reply button.' : 'Android and desktop alerts have Reply and Open buttons.'",
   ) &&
   swSource.includes("{ action: 'reply', title: 'Reply' }") &&
@@ -428,7 +437,7 @@ const u6Caches = {
   keys: async () => u6Keys.slice(),
   open: async () => ({
     add: async () => undefined,
-    keys: async () => Array.from({ length: 20 }, (_, i) => `/k${i}`),
+    keys: async () => Array.from({ length: 40 }, (_, i) => `/k${i}`),
     match: async () => undefined,
     put: async () => undefined,
   }),
@@ -463,9 +472,9 @@ const deployCleanup =
   !u6Deleted.includes('orbit-__V__') &&
   !u6Deleted.includes('orbit-share-v1') &&
   swSource.includes("const VERSION = 'orbit-__V__'") &&
-  squashedApp.includes("el('span', {}, 'Update available.')") &&
-  squashedApp.includes("onclick: () => location.reload() }, 'Reload'") &&
-  squashedApp.includes("navigator.serviceWorker.addEventListener('controllerchange'")
+  squashedClient.includes("el('span', {}, 'Update available.')") &&
+  squashedClient.includes("onclick: () => location.reload() }, 'Reload'") &&
+  squashedClient.includes("navigator.serviceWorker.addEventListener('controllerchange'")
 check(
   'a new deploy deletes old shell caches and shows Update available with Reload',
   deployCleanup,

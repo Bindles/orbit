@@ -338,6 +338,18 @@ const run = async () => {
   ok('shell serves HTML', home.status === 200 && home.text.includes('Orbit'))
   const js = await call('/app.js', { origin: null })
   ok('app bundle serves', js.status === 200 && js.text.length > 1000)
+  // Lazy feature chunks hold Settings, share, media and other feature copy.
+  let clientBundle = js.text
+  for (const chunk of [...new Set(js.text.match(/chunks\/[A-Za-z0-9_-]+\.js/g) || [])]) {
+    const res = await call('/' + chunk, { origin: null })
+    if (res.status === 200) clientBundle += '\n' + res.text
+  }
+  const build = await call('/build.json', { origin: null })
+  ok(
+    'build info serves app version and build hash',
+    build.status === 200 && build.data?.app === 'orbit' && !!build.data?.version && !!build.data?.build,
+    [build.status, build.data],
+  )
   const manifest = await call('/manifest.webmanifest', { origin: null })
   ok('manifest serves', manifest.status === 200 && manifest.data?.name === 'Orbit')
   ok(
@@ -403,8 +415,8 @@ const run = async () => {
     'privacy page and the in-app sheet share the docs/PRIVACY.md text',
     privacyPage.text.includes('Lost key rule') &&
       privacyPage.text.includes('honest description for a small private circle') &&
-      js.text.includes('Lost key rule') &&
-      js.text.includes('honest description for a small private circle'),
+      clientBundle.includes('Lost key rule') &&
+      clientBundle.includes('honest description for a small private circle'),
   )
 
   // The preview host redirects a direct /privacy.html asset fetch to /privacy,
@@ -456,7 +468,7 @@ const run = async () => {
     )
     ok(
       'app bundle keeps the No sign-in key badge and blocked sign-out text',
-      js.status === 200 && js.text.includes('No sign-in key') && js.text.includes('Make a sign-in key first'),
+      js.status === 200 && clientBundle.includes('No sign-in key') && clientBundle.includes('Make a sign-in key first'),
       'bundle text',
     )
   }

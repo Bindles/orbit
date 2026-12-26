@@ -33,11 +33,15 @@ iOS copies cookies into a new Home Screen web app, so the installed mini can
 keep working even when it has its own localStorage. If a device arrives without
 either, its gate links back to Orbit to repeat the handoff.
 
-No framework, no web fonts, no analytics. One TypeScript client (49,593 B gzip
-app bundle, 76,776 B for the whole shell), one Cloudflare Worker (29.6 kB gzip,
-with a small WASM image codec), D1 for data, R2 for media, managed realtime for
-the live socket, and a small Rust shell for Windows. The build fails if the app
-passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
+No framework, no web fonts, no analytics. One TypeScript client: a small boot
+core (32,639 B gzip, down from 49,593 B) plus 11 lazy feature chunks loaded on
+demand and cached by the service worker. Cold startup transfers **51,619 B**
+(down from 82,005 B, -37%); startup shell 55.6 kB gzip, lazy chunks+CSS
+31.9 kB gzip, total shipped 87.6 kB. One Cloudflare Worker (29.6 kB gzip, with a
+small WASM image codec), D1 for data, R2 for media, managed realtime for the
+live socket, and a small Rust shell for Windows. The build fails if the app core
+passes 50 kB gzip, the startup client 75 kB, lazy chunks+CSS 40 kB or the Worker
+30 kB.
 
 ```
 .
@@ -48,8 +52,10 @@ passes 50 kB gzip, the client total 75 kB or the Worker 30 kB.
 │   ├── thumbs.ts            image header/orientation parsing + Photon thumbnail encoding
 │   ├── thumb-sizes.ts       shared thumbnail widths + signed thumbnail URL
 │   └── client/
-│       ├── app.ts           the whole client (vanilla TS, one bundle)
-│       ├── styles.css       the whole stylesheet
+│       ├── app.ts           boot core (vanilla TS) + lazy feature loaders
+│       ├── features/        lazy chunks: play, people, moments, settings, admin, gate, share, locate, palette, media, live
+│       ├── lazy.ts          cached chunk loader with retry on failure
+│       ├── styles.css       first-screen stylesheet; features.css loads with the first feature chunk
 │       ├── sw.js            service worker: shell cache, push, share target, offline
 │       ├── index.html       app shell
 │       ├── mini.*           "Orbit Now": the installable one-screen widget surface
@@ -91,7 +97,7 @@ Local data lives in Wrangler's local D1/R2 stores. To start clean, delete the
 ## Checks
 
 ```bash
-bun run check              # typecheck, build, server, reset, 480 checks
+bun run check              # typecheck, build, server, reset, 487 checks
 bun run test:e2e           # Chromium + Firefox + WebKit browser flows, fresh circle per test
 ```
 
@@ -594,7 +600,14 @@ it opens production.
   appending a live message updates the transcript index instead of rebuilding
   all of it.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
-  `app.js`, 75 kB for the client total or 30 kB for the Worker.
+  `app.js`, 75 kB for the startup client, 40 kB for lazy chunks+CSS or 30 kB for
+  the Worker. Total shipped client gzip is reported separately (87.6 kB on the
+  split build).
+- **Boot core + lazy chunks.** The first screen loads only the core; Play,
+  People, Moments, Settings, admin/checkup, gate, share target, locate, palette,
+  media and live realtime are content-hashed chunks loaded on first use and
+  precached by the service worker. A failed load shows a clear retry message.
+  `/build.json` reports the running app version and build hash.
 - **No blur on the conversation.** `backdrop-filter` on a scrolling list is the
   most expensive thing an old phone can be asked to paint, so message bubbles
   and the composer are opaque.

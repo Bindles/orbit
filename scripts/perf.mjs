@@ -184,6 +184,21 @@ async function oneRun(browser, fixture, run) {
   const cdp = await context.newCDPSession(page)
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_RATE })
   await cdp.send('Performance.enable')
+  const readBytes = () =>
+    page.evaluate(() => {
+      const nav = performance.getEntriesByType('navigation')[0]
+      const resources = performance.getEntriesByType('resource')
+      const all = nav ? [nav, ...resources] : resources
+      let encoded = 0
+      let transfer = 0
+      let requests = 0
+      for (const entry of all) {
+        encoded += entry.encodedBodySize || 0
+        transfer += entry.transferSize || 0
+        if (entry.encodedBodySize || entry.transferSize) requests++
+      }
+      return { encoded, transfer, requests }
+    })
 
   await page.goto(BASE + '/', { waitUntil: 'commit' })
   await page.waitForFunction(() => window.__perf && window.__perf.usable != null, undefined, { timeout: 20_000 })
@@ -196,6 +211,9 @@ async function oneRun(browser, fixture, run) {
       usable: window.__perf.usable,
     }
   })
+  // Startup bytes are read before any interaction, so lazy feature chunks
+  // fetched by later taps are not counted as launch bytes.
+  const coldBytes = await readBytes()
 
   await page.locator('.composer textarea').waitFor({ state: 'visible', timeout: 10_000 })
   const body = `Perf send ${run + 1} ${Date.now()}`
@@ -247,22 +265,7 @@ async function oneRun(browser, fixture, run) {
       }),
   )
 
-  const readBytes = () =>
-    page.evaluate(() => {
-      const nav = performance.getEntriesByType('navigation')[0]
-      const resources = performance.getEntriesByType('resource')
-      const all = nav ? [nav, ...resources] : resources
-      let encoded = 0
-      let transfer = 0
-      let requests = 0
-      for (const entry of all) {
-        encoded += entry.encodedBodySize || 0
-        transfer += entry.transferSize || 0
-        if (entry.encodedBodySize || entry.transferSize) requests++
-      }
-      return { encoded, transfer, requests }
-    })
-  const coldBytes = await readBytes()
+  const postBytes = await readBytes()
   await page.waitForTimeout(900)
 
   // Warm launch: reload with the service worker active and the saved snapshot.
@@ -361,6 +364,7 @@ async function oneRun(browser, fixture, run) {
     'page switch Play': playMs,
     'startup bytes cold': coldBytes.encoded,
     'startup requests cold': coldBytes.requests,
+    'bytes after first switches': postBytes.encoded,
     'startup bytes warm': warmBytes.encoded,
     'startup requests warm': warmBytes.requests,
     'service worker active': swReady ? 1 : 0,

@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "check": "bun run scripts/check.mjs",
     "board": "bun run scripts/board.mjs",
-    "test": "bun run test/migrations.mjs && bun run test/features.mjs && bun run test/smoke.mjs && bun run test/m5-1.mjs && bun run test/m5-2.mjs && bun run test/m5-3.mjs && bun run test/m6.mjs && bun run test/m7.mjs",
+    "test": "bun run test/migrations.mjs && bun run test/features.mjs && bun run test/smoke.mjs && bun run test/m5-1.mjs && bun run test/m5-2.mjs && bun run test/m5-3.mjs && bun run test/lazy.mjs && bun run test/m6.mjs && bun run test/m7.mjs",
     "test:m5-1": "bun run test/m5-1.mjs",
     "test:m5-2": "bun run test/m5-2.mjs",
     "test:m5-3": "bun run test/m5-3.mjs",

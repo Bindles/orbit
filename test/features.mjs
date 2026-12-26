@@ -1287,14 +1287,23 @@ check(
   [badJoin.status, badPatchName.status, badCircle.status],
 )
 const appSrc = readFileSync('src/client/app.ts', 'utf8')
+// Feature code lives in lazy chunks; source checks for client behavior scan all
+// shipped client sources, while checks tied to core keep using appSrc alone.
+const clientSrc =
+  appSrc +
+  '\n' +
+  readdirSync('src/client/features')
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => readFileSync(join('src/client/features', f), 'utf8'))
+    .join('\n')
 const miniSrc = readFileSync('src/client/mini.ts', 'utf8')
 const workerSrc = readFileSync('src/worker.ts', 'utf8')
 check(
   'U3 moment and ask controls are wired',
-  appSrc.includes("api<{ moment: Moment }>(`/api/moments/${m.id}`, { method: 'PATCH', body: { title: t } })") &&
-    appSrc.includes("await api(`/api/moments/${m.id}`, { method: 'DELETE' })") &&
-    appSrc.includes("el('button', { class: 'btn small ghost', type: 'button', onclick: () => void cancelAsk(m) }, 'Cancel ask')") &&
-    appSrc.includes("toast('Ask canceled')"),
+  clientSrc.includes("api<{ moment: Moment }>(`/api/moments/${m.id}`, { method: 'PATCH', body: { title: t } })") &&
+    clientSrc.includes("await api(`/api/moments/${m.id}`, { method: 'DELETE' })") &&
+    clientSrc.includes("el('button', { class: 'btn small ghost', type: 'button', onclick: () => void cancelAsk(m) }, 'Cancel ask')") &&
+    clientSrc.includes("toast('Ask canceled')"),
   'controls',
 )
 const htmlValues = [...appSrc.matchAll(/\bhtml:\s*([^,}\n]+)/g)].map((m) => m[1].trim())
@@ -1316,9 +1325,9 @@ check(
 )
 check(
   'client renders shared titles and messages as DOM text, not HTML',
-  appSrc.includes("el('div', { class: 'share-source' }, source)") &&
-    appSrc.includes('copy.append(linkify(body))') &&
-    appSrc.includes('node.append(kid instanceof Node ? kid : String(kid))') &&
+  clientSrc.includes("el('div', { class: 'share-source' }, source)") &&
+    clientSrc.includes('copy.append(linkify(body))') &&
+    clientSrc.includes('node.append(kid instanceof Node ? kid : String(kid))') &&
     shareFields({ title: evilText, text: 'hello' }).source === evilText,
 )
 check(
@@ -1326,7 +1335,7 @@ check(
   !appSrc.includes('#t=') &&
     !miniSrc.includes('#t=') &&
     !miniSrc.includes('location.hash') &&
-    appSrc.includes('postMessage({ type: \'orbit-handoff\', token }, origin)') &&
+    clientSrc.includes('postMessage({ type: \'orbit-handoff\', token }, origin)') &&
     miniSrc.includes("ev.data?.type !== 'orbit-handoff'") &&
     /function writeSnapshot\([^)]*\)[\s\S]*?v: 1[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc) &&
     !/function writeSnapshot\([^)]*\)[\s\S]*?S\.token[\s\S]*?JSON\.stringify\(snap\)/.test(appSrc),
@@ -1666,11 +1675,11 @@ check(
 )
 check(
   'Settings exposes confirmed Delete my data and safe Leave error handling',
-  appSrc.includes("'Delete my data'") &&
-    appSrc.includes('/api/me/delete-data') &&
-    appSrc.includes('Delete all your messages? This cannot be undone.') &&
-    appSrc.includes("toast('You left the circle.'") &&
-    appSrc.includes("if (code === 'unauthorized')"),
+  clientSrc.includes("'Delete my data'") &&
+    clientSrc.includes('/api/me/delete-data') &&
+    clientSrc.includes('Delete all your messages? This cannot be undone.') &&
+    clientSrc.includes("toast('You left the circle.'") &&
+    clientSrc.includes("if (code === 'unauthorized')"),
 )
 check('delete-data counter seeded at the cap', await seedAttempts(`wipe:${ddMember.me.id}`, 3, 3600_000))
 const ddLimited = await post('/api/me/delete-data', {}, ddMember.token)
@@ -1679,17 +1688,17 @@ await clearAttempts('wipe:')
 
 check(
   'failed photo and voice uploads keep caption, blob and Retry in memory',
-  appSrc.includes("void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob), takeCaption())") &&
-    appSrc.includes("void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob), takeCaption())") &&
-    appSrc.includes("body: { kind: m.kind, body: m.body, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta }") &&
-    appSrc.includes("if (m.body) bubble.append(el('div', { class: 'cap' }, linkify(m.body)))") &&
-    appSrc.includes("if (m.failed) bubble.append(el('button', { class: 'send-retry'") &&
-    appSrc.includes("m.pending ? 'sending…' : m.failed ? 'Upload failed'") &&
-    appSrc.includes('m.retry = async () => {') &&
-    appSrc.includes('function failMedia(m: Msg)') &&
-    appSrc.includes("if (offlineNow) return toast('Offline. Try later.')") &&
-    appSrc.includes("messages: S.messages.filter((m) => (m.kind === 'text' || !m.pending) && !m.failed).slice(-SNAP_MESSAGES)") &&
-    appSrc.includes('m.pending || m.failed ||'),
+  clientSrc.includes("void sendMedia('photo', blob, { w, h }, URL.createObjectURL(blob), takeCaption())") &&
+    clientSrc.includes("void sendMedia('voice', blob, { duration: Math.round(seconds * 10) / 10 }, URL.createObjectURL(blob), takeCaption())") &&
+    clientSrc.includes("body: { kind: m.kind, body: m.body, clientId: m.clientId, mediaKey: m.meta.mediaKey, meta: m.meta }") &&
+    clientSrc.includes("if (m.body) bubble.append(el('div', { class: 'cap' }, linkify(m.body)))") &&
+    clientSrc.includes("if (m.failed) bubble.append(el('button', { class: 'send-retry'") &&
+    clientSrc.includes("m.pending ? 'sending…' : m.failed ? 'Upload failed'") &&
+    clientSrc.includes('m.retry = async () => {') &&
+    clientSrc.includes('function failMedia(m: Msg)') &&
+    clientSrc.includes("if (offlineNow) return toast('Offline. Try later.')") &&
+    clientSrc.includes("messages: S.messages.filter((m) => (m.kind === 'text' || !m.pending) && !m.failed).slice(-SNAP_MESSAGES)") &&
+    clientSrc.includes('m.pending || m.failed ||'),
   'captions ride with photo and voice, failed bubbles keep Retry, stay out of snapshots and survive reconcile',
 )
 

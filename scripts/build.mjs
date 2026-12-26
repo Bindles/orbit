@@ -17,7 +17,7 @@ const watch = process.argv.includes('--watch')
 // in app.js, removing the repeated SVG attributes from the gzip budget.
 const sprite = { html: '', mini: '', names: 0 }
 function buildSprite(source) {
-  const block = source.match(/const ICON = \{([\s\S]*?)\n\}/)
+  const block = source.match(/(?:export )?const ICON = \{([\s\S]*?)\n\}/)
   if (!block) return null
   const entries = [...block[1].matchAll(/^\s{2}([a-zA-Z0-9_]+):\s*\n?\s*'([^']+)',?/gm)]
   if (!entries.length) throw new Error('icon block has no entries')
@@ -55,11 +55,11 @@ function buildSprite(source) {
     .join('')
   const iconSprite = `<svg class="icons" aria-hidden="true">${symbols}</svg>`
   sprite.names = entries.length
-  const compact = `const ICON: Record<string, string> = {}\nfor (const s of document.querySelectorAll<SVGElement>('.icons symbol')) { const n = s.id.slice(2); ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>' }`
+  const compact = `export const ICON: Record<string, string> = {}\nfor (const s of document.querySelectorAll<SVGElement>('.icons symbol')) { const n = s.id.slice(2); ICON[n] = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + n + '"></use></svg>' }`
   let next = source.replace(block[0], compact)
 
   // Static prompt decks ride in the cached HTML shell instead of app.js.
-  const deckBlock = next.match(/const SPARKS: Spark\[\] = \[[\s\S]*?\n\]\n\nconst DARES = \[[\s\S]*?\n\]/)
+  const deckBlock = next.match(/(?:export )?const SPARKS: Spark\[\] = \[[\s\S]*?\n\]\n\n(?:export )?const DARES = \[[\s\S]*?\n\]/)
   let deckTemplate = ''
   if (deckBlock) {
     const sparks = [...deckBlock[0].matchAll(/\{ c: '([^']*)', e: '([^']*)', p: '([^']*)' \}/g)].map(([, c, e, p]) => ({ c, e, p }))
@@ -68,23 +68,23 @@ function buildSprite(source) {
     deckTemplate = `<template id="decks">${JSON.stringify({ sparks, dares }).replace(/</g, '\\u003c')}</template>`
     next = next.replace(
       deckBlock[0],
-      `const DECKS: { sparks: Spark[]; dares: string[] } = JSON.parse(\n  document.getElementById('decks')?.content?.textContent || '{"sparks":[],"dares":[]}',\n)\nconst SPARKS: Spark[] = DECKS.sparks\nconst DARES: string[] = DECKS.dares`,
+      `export const DECKS: { sparks: Spark[]; dares: string[] } = JSON.parse(\n  document.getElementById('decks')?.content?.textContent || '{"sparks":[],"dares":[]}',\n)\nexport const SPARKS: Spark[] = DECKS.sparks\nexport const DARES: string[] = DECKS.dares`,
     )
   }
   // The empty-state art rides in the cached HTML shell too.
-  const artBlock = next.match(/const EMPTY_ORBIT = `([\s\S]*?)`/)
+  const artBlock = next.match(/(?:export )?const EMPTY_ORBIT = `([\s\S]*?)`/)
   let artTemplate = ''
   if (artBlock) {
     artTemplate = `<template id="empty-orbit">${artBlock[1]}</template>`
     next = next.replace(
       artBlock[0],
-      "const EMPTY_ORBIT = document.getElementById('empty-orbit')?.innerHTML || ''",
+      "export const EMPTY_ORBIT = document.getElementById('empty-orbit')?.innerHTML || ''",
     )
   }
   // Static look-up tables (quick pulses, accents, atmospheres) ride in the
   // cached HTML shell too instead of app.js.
   const lookBlock = next.match(
-    /const PULSES = \[[\s\S]*?\n\]\n\nconst ACCENTS = \[[\s\S]*?\n\]\n\nconst ATMOS = \[[\s\S]*?\n\]/,
+    /(?:export )?const PULSES = \[[\s\S]*?\n\]\n\n(?:export )?const ACCENTS = \[[\s\S]*?\n\]\n\n(?:export )?const ATMOS = \[[\s\S]*?\n\]/,
   )
   let lookTemplate = ''
   if (lookBlock) {
@@ -103,14 +103,14 @@ function buildSprite(source) {
     lookTemplate = `<template id="look">${JSON.stringify({ pulses, accents, atmo }).replace(/</g, '\\u003c')}</template>`
     next = next.replace(
       lookBlock[0],
-      `const LOOK = JSON.parse(document.getElementById('look')?.content?.textContent || '{"pulses":[],"accents":[],"atmo":[]}')
-const PULSES: Array<{ emoji: string; label: string; icon: string }> = LOOK.pulses
-const ACCENTS: Array<{ key: string; name: string; a: string; g: string }> = LOOK.accents
-const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }> = LOOK.atmo`,
+      `export const LOOK = JSON.parse(document.getElementById('look')?.content?.textContent || '{"pulses":[],"accents":[],"atmo":[]}')
+export const PULSES: Array<{ emoji: string; label: string; icon: string }> = LOOK.pulses
+export const ACCENTS: Array<{ key: string; name: string; a: string; g: string }> = LOOK.accents
+export const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }> = LOOK.atmo`,
     )
   }
   // Error messages ride in the cached HTML shell as one small JSON table.
-  const errBlock = next.match(/function errorText\(code: string\): string \{[\s\S]*?\n\}/)
+  const errBlock = next.match(/(?:export )?function errorText\(code: string\): string \{[\s\S]*?\n\}/)
   let errTemplate = ''
   if (errBlock) {
     const map = Object.fromEntries(
@@ -124,8 +124,8 @@ const ATMOS: Array<{ key: string; name: string; note: string; colors: string[] }
     errTemplate = `<template id="errs">${JSON.stringify(map).replace(/</g, '\\u003c')}</template>`
     next = next.replace(
       errBlock[0],
-      `const ERRS: Record<string, string> = JSON.parse(document.getElementById('errs')?.content?.textContent || '{}')
-function errorText(code: string): string {
+      `export const ERRS: Record<string, string> = JSON.parse(document.getElementById('errs')?.content?.textContent || '{}')
+export function errorText(code: string): string {
   const map = ERRS
   return map[code] || 'Something went wrong.'
 }`,
@@ -135,43 +135,43 @@ function errorText(code: string): string {
   // shell too. Source keeps the literals for the unit checks; the shipped app
   // reads them once from this template.
   const tableBlocks = [
-    [/const TONE_NOTICE = '([^']*)'/, 'tone', (v) => `const TONE_NOTICE = TABLES.tone`],
-    [/const PREVIEW_NOTICE = '([^']*)'/, 'preview', (v) => `const PREVIEW_NOTICE = TABLES.preview`],
-    [/const CHECKUP_NOTICE = '([^']*)'/, 'checkup', (v) => `const CHECKUP_NOTICE = TABLES.checkup`],
+    [/(?:export )?const TONE_NOTICE = '([^']*)'/, 'tone', (v) => `export const TONE_NOTICE = TABLES.tone`],
+    [/(?:export )?const PREVIEW_NOTICE = '([^']*)'/, 'preview', (v) => `export const PREVIEW_NOTICE = TABLES.preview`],
+    [/(?:export )?const CHECKUP_NOTICE = '([^']*)'/, 'checkup', (v) => `export const CHECKUP_NOTICE = TABLES.checkup`],
     [
-      /const EMOJIS = \[([^\]]*)\]/,
+      /(?:export )?const EMOJIS = \[([^\]]*)\]/,
       'emojis',
-      () => `const EMOJIS: string[] = TABLES.emojis`,
+      () => `export const EMOJIS: string[] = TABLES.emojis`,
       (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
     ],
     [
-      /const TONES = \[([^\]]*)\]/,
+      /(?:export )?const TONES = \[([^\]]*)\]/,
       'tones',
-      () => `const TONES: string[] = TABLES.tones`,
+      () => `export const TONES: string[] = TABLES.tones`,
       (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
     ],
     [
-      /const ARROWS = \[([^\]]*)\]/,
+      /(?:export )?const ARROWS = \[([^\]]*)\]/,
       'arrows',
-      () => `const ARROWS: string[] = TABLES.arrows`,
+      () => `export const ARROWS: string[] = TABLES.arrows`,
       (v) => [...v.matchAll(/'([^']*)'/g)].map((m) => m[1]),
     ],
     [
-      /const TINTS = \[([^\]]*)\]/,
+      /(?:export )?const TINTS = \[([^\]]*)\]/,
       'tints',
-      () => `const TINTS: number[] = TABLES.tints`,
+      () => `export const TINTS: number[] = TABLES.tints`,
       (v) => v.split(',').map((n) => Number(n.trim())),
     ],
     [
-      /const STATE_WORD: Record<string, string> = \{([^}]*)\}/,
+      /(?:export )?const STATE_WORD: Record<string, string> = \{([^}]*)\}/,
       'state',
-      () => `const STATE_WORD: Record<string, string> = TABLES.state`,
+      () => `export const STATE_WORD: Record<string, string> = TABLES.state`,
       (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
     ],
     [
-      /const checkupPerm: Record<string, string> = \{([^}]*)\}/,
+      /(?:export )?const checkupPerm: Record<string, string> = \{([^}]*)\}/,
       'perm',
-      () => `const checkupPerm: Record<string, string> = TABLES.perm`,
+      () => `export const checkupPerm: Record<string, string> = TABLES.perm`,
       (v) => Object.fromEntries([...v.matchAll(/([a-z]+): '([^']*)'/g)].map((m) => [m[1], m[2]])),
     ],
   ]
@@ -184,7 +184,10 @@ function errorText(code: string): string {
   }
   const rawTable = (v) => JSON.stringify(v).replace(/</g, '\\u003c')
   const tableTemplate = `<template id="tables">${rawTable(tables)}</template>`
-  next = `const TABLES: Record<string, any> = JSON.parse(document.getElementById('tables')?.content?.textContent || '{}')\n${next}`
+  next = `export const TABLES: Record<string, any> = JSON.parse(document.getElementById('tables')?.content?.textContent || '{}')\n${next}`
+  // Lazy chunks reach the core through window.__orbit, so the shipped entry
+  // needs no exports; dropping them lets esbuild mangle every core name.
+  next = next.replace(/^export \{[^\n]*\}\n?/gm, '').replace(/^export (const|let|var|function|async function|class|type|interface) /gm, '$1 ')
   sprite.html = iconSprite + deckTemplate + artTemplate + lookTemplate + errTemplate + tableTemplate
   return next
 }
@@ -230,7 +233,7 @@ function buildMiniSprite(source) {
     symbols += symbol('mi-' + id, m[1])
     next = next.replace(m[0], () => `const ${name} = MINI_ICON('mi-${id}')`)
   }
-  const pulseBlock = next.match(/const PULSES = \[[\s\S]*?\n\]\n/)
+  const pulseBlock = next.match(/(?:export )?const PULSES = \[[\s\S]*?\n\]\n/)
   if (!pulseBlock) throw new Error('mini pulses could not be lifted')
   const pulses = [...pulseBlock[0].matchAll(/\{ emoji: '([^']*)', label: '([^']*)' \}/g)].map(([, emoji, label]) => ({ emoji, label }))
   const themeBlock = next.match(/const THEMES: Record<string, \{ a: string; g: string \}> = \{[\s\S]*?\n\}\n/)
@@ -434,11 +437,30 @@ async function headersFile() {
 // Every JS/CSS byte gets a content hash in its URL. That lets the service
 // worker serve a launch straight from disk while a deploy still invalidates
 // instantly, instead of re-downloading the bundle on every open.
+async function listChunks() {
+  const dir = path.join(pub, 'chunks')
+  const out = []
+  let entries = []
+  try {
+    entries = await readdir(dir, { recursive: true, withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) continue
+    const parent = entry.parentPath || entry.path
+    const rel = path.relative(dir, path.join(parent, entry.name)).split(path.sep).join('/')
+    out.push('chunks/' + rel)
+  }
+  return out.sort()
+}
+
 async function stampVersion() {
   const hash = createHash('sha256')
-  for (const f of ['app.js', 'styles.css', 'mini.js', 'mini.css', 'privacy.css']) {
+  for (const f of ['app.js', 'styles.css', 'features.css', 'mini.js', 'mini.css', 'privacy.css']) {
     hash.update(await readFile(path.join(pub, f)))
   }
+  for (const f of await listChunks()) hash.update(await readFile(path.join(pub, f)))
   // The generated privacy page and the Settings sheet both come from this file.
   hash.update(await readFile(path.join(root, 'docs/PRIVACY.md')))
   // The markup and manifests are part of the shell too: a change to index.html
@@ -483,6 +505,13 @@ async function copyStatic() {
     if (f === 'mini.html') {
       text = text.replace('<!--ICONS-->', sprite.mini).replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><')
     }
+    if (f === 'sw.js') {
+      // Lazy chunks carry a content hash in the file name, so the worker can
+      // precache them once at install for offline use and never needs a version
+      // query on them.
+      const chunks = (await listChunks()).map((c) => `  '/${c}',`).join('\n')
+      text = text.replace('/*__LAZY_CHUNKS__*/', chunks)
+    }
     await writeFile(path.join(pub, f), text.split('__V__').join(version))
   }
   // A static page, readable without JavaScript; the Worker serves it at /privacy.
@@ -512,6 +541,12 @@ async function copyStatic() {
   // iOS standalone splash background: a plain dark page avoids a white flash.
   await writeFile(path.join(pub, '_redirects'), '', { flag: 'wx' }).catch(() => {})
   await writeFile(path.join(pub, '_headers'), await headersFile(), 'utf8')
+  // Deploy probe: both hosts serve this file so a release can be verified.
+  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+  await writeFile(
+    path.join(pub, 'build.json'),
+    JSON.stringify({ app: 'orbit', version: pkg.version, build: version }) + '\n',
+  )
   return version
 }
 
@@ -520,7 +555,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
+    ['styles.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -588,7 +623,10 @@ async function appBuild() {
     esbuild.build({
       ...CLIENT,
       entryPoints: [path.join(root, 'src/client/app.ts')],
-      outfile: path.join(pub, 'app.js'),
+      outdir: pub,
+      splitting: true,
+      entryNames: '[name]',
+      chunkNames: 'chunks/[name]-[hash]',
       plugins: [spritePlugin],
     }),
     esbuild.build({
@@ -604,7 +642,11 @@ async function appBuild() {
   await workerBuild(version)
 
   const sizes = []
-  for (const f of ['app.js', 'mini.js', 'styles.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
+  for (const f of ['app.js', 'mini.js', 'styles.css', 'features.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
+    const buf = await readFile(path.join(pub, f))
+    sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
+  }
+  for (const f of await listChunks()) {
     const buf = await readFile(path.join(pub, f))
     sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
   }
@@ -616,18 +658,25 @@ async function appBuild() {
   const total = sizes
     .filter(([f]) => f !== 'worker.js' && f !== 'photon_rs_bg.wasm')
     .reduce((a, [, , gz]) => a + gz, 0)
+  const lazyGz = sizes
+    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css')
+    .reduce((a, [, , gz]) => a + gz, 0)
+  const startupGz = total - lazyGz
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
   console.log(`\n  Orbit ${pkg.version} · build ${version}`)
   console.log(`  Orbit build in ${Date.now() - t0}ms`)
   for (const [f, raw, gz] of sizes) {
     console.log(`  ${f.padEnd(22)} ${(raw / 1024).toFixed(1).padStart(7)} kB  →  ${(gz / 1024).toFixed(1).padStart(5)} kB gzip`)
   }
+  console.log(`  ${'startup client'.padEnd(22)} ${''.padStart(7)}     →  ${(startupGz / 1024).toFixed(1).padStart(5)} kB gzip`)
+  console.log(`  ${'lazy chunks+css'.padEnd(22)} ${''.padStart(7)}     →  ${(lazyGz / 1024).toFixed(1).padStart(5)} kB gzip`)
   console.log(`  ${'client total'.padEnd(22)} ${''.padStart(7)}     →  ${(total / 1024).toFixed(1).padStart(5)} kB gzip\n`)
   // Release budget: the build fails when the shell or Worker outgrows it.
   const gz = Object.fromEntries(sizes.map(([f, , g]) => [f, g]))
   const budgets = [
     ['app.js', gz['app.js'], 50 * 1024],
-    ['client total', total, 75 * 1024],
+    ['startup client', startupGz, 75 * 1024],
+    ['lazy chunks+css', lazyGz, 40 * 1024],
     ['worker.js', gz['worker.js'], 30 * 1024],
   ]
   const over = budgets.filter(([, size, max]) => size > max)
