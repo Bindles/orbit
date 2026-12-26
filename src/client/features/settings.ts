@@ -640,7 +640,7 @@ export function openSettings() {
     panel.append(
       el(
         'div',
-        { class: 'field' },
+        { class: 'field mt14' },
         el('label', {}, 'This device'),
         el('div', { class: 'phone-row' }, selfCheckBtn, checkupBtn, clearLocalBtn),
         pn('Private checks.'),
@@ -680,12 +680,12 @@ export function openSettings() {
     })
     const deleteDataBtn = el('button', { class: 'btn small danger', type: 'button' }, 'Delete my data') as HTMLButtonElement
     deleteDataBtn.addEventListener('click', async () => {
-      if (!confirm('Delete all your messages? This cannot be undone.')) return
+      if (!confirm('Delete all your messages, photos, voice notes and moments? This cannot be undone.')) return
       deleteDataBtn.disabled = true
       try {
         await api('/api/me/delete-data', { method: 'POST' })
         await reconcile()
-        toast('Messages deleted.', 3600)
+        toast('Your data is deleted.', 3600)
       } catch (e) {
         toastError(e)
       } finally {
@@ -695,7 +695,7 @@ export function openSettings() {
     panel.append(
       el(
         'div',
-        { class: 'field' },
+        { class: 'field mt14' },
         el('label', {}, 'Your data'),
         el(
           'div',

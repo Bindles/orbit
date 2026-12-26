@@ -36,7 +36,49 @@ export function openAdmin() {
       note.textContent = `Circle colour: ${atmoName(S.circle?.atmo)}. Members can override.`
       logList.innerHTML = ''
       if (!log.length) logList.append(el('li', {}, 'No changes yet.'))
-      for (const [key, by, at] of log) logList.append(el('li', {}, `${atmoName(key)} · ${by} · ${whenLabel(at)}`))
+      for (const [key, by, at] of log) logList.append(el('li', {}, `Colour: ${atmoName(key)} · ${by} · ${whenLabel(at)}`))
+    }
+    const copiesList = el('div', { class: 'copy-list' })
+    const restoreCopy = async (id: string) => {
+      if (!confirm('Restore this saved copy? A saved copy of the current state is made first.')) return
+      try {
+        await api(`/api/rollback/${id}/restore`, { method: 'POST' })
+        toast('Saved copy restored.')
+        setTimeout(() => location.reload(), 400)
+      } catch (e) {
+        toastError(e)
+      }
+    }
+    const copyText = (c: { kind: string; label: string; at: number }) => {
+      const label =
+        c.kind === 'settings'
+          ? c.label.replace(/^Colour: (\w+) to (\w+)$/, (_, a, b) => `Colour: ${atmoName(a)} to ${atmoName(b)}`)
+          : c.label
+      return `${c.kind === 'settings' ? 'Settings' : 'Messages and moments'} · ${label} · ${whenLabel(c.at)}`
+    }
+    const loadCopies = async () => {
+      try {
+        const res = await api<{ copies: Array<{ id: string; kind: string; label: string; by: string; at: number }> }>('/api/rollback')
+        if (!copiesList.isConnected) return
+        if (!res.copies?.length) {
+          copiesList.replaceChildren(
+            hint('No saved copies yet. A copy is saved before a restore, rollback, colour change or Delete my data.'),
+          )
+          return
+        }
+        copiesList.replaceChildren(
+          ...res.copies.map((c) =>
+            el(
+              'div',
+              { class: 'copy-row' },
+              el('span', {}, copyText(c)),
+              el('button', { class: 'btn small', type: 'button', onclick: () => void restoreCopy(c.id) }, 'Restore'),
+            ),
+          ),
+        )
+      } catch (e) {
+        toastError(e)
+      }
     }
     const row = atmoDots(async (key) => {
       try {
@@ -50,6 +92,7 @@ export function openAdmin() {
         writeSnapshot()
         log = res.log
         paint()
+        void loadCopies()
         toast('Circle colour saved.')
       } catch (e) {
         toastError(e)
@@ -94,7 +137,7 @@ export function openAdmin() {
         toast(errorText('backup_too_large'))
         return
       }
-      if (!confirm('Restore this backup into this empty circle? Current messages and moments are replaced.')) return
+      if (!confirm('Restore this backup? This replaces messages, moments and media. It only works in an empty circle.')) return
       try {
         const res = await fetch('/api/restore', {
           method: 'POST',
@@ -122,17 +165,6 @@ export function openAdmin() {
         toast(errorText('network'))
       }
     })
-    const copiesList = el('div', {})
-    const restoreCopy = async (id: string) => {
-      if (!confirm('Restore this saved copy? A saved copy of the current state is made first.')) return
-      try {
-        await api(`/api/rollback/${id}/restore`, { method: 'POST' })
-        toast('Saved copy restored.')
-        setTimeout(() => location.reload(), 400)
-      } catch (e) {
-        toastError(e)
-      }
-    }
     panel.append(
       el('div', { class: 'field' }, el('label', {}, 'Circle colour'), row, note),
       el('div', { class: 'field' }, el('label', {}, 'Recent changes'), logList),
@@ -143,29 +175,11 @@ export function openAdmin() {
         el('label', {}, 'Backup and restore'),
         el('div', { class: 'row' }, backupBtn, restoreBtn),
         restoreInput,
-        pn('Owner only. Restore into an empty circle.'),
+        pn('Owner only. Restore works only in an empty circle.'),
       ),
       el('div', { class: 'field' }, el('label', {}, 'Saved copies'), copiesList),
     )
-    void api<{ copies: Array<{ id: string; kind: string; label: string; by: string; at: number }> }>('/api/rollback')
-      .then((res) => {
-        if (!copiesList.isConnected) return
-        if (!res.copies?.length) {
-          copiesList.append(hint('No saved copies yet.'))
-          return
-        }
-        for (const c of res.copies) {
-          copiesList.append(
-            el(
-              'div',
-              { class: 'row' },
-              el('span', {}, `${c.kind === 'settings' ? 'Settings' : 'Messages and moments'} · ${c.label} · ${whenLabel(c.at)}`),
-              el('button', { class: 'btn small', type: 'button', onclick: () => void restoreCopy(c.id) }, 'Restore'),
-            ),
-          )
-        }
-      })
-      .catch(toastError)
+    void loadCopies()
     paint()
     paintCards()
     void api<{ atmo: string; log: Array<[string, string, number]> }>('/api/admin')
@@ -182,4 +196,3 @@ export function openAdmin() {
       .catch(toastError)
   })
 }
-

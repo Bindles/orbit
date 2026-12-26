@@ -515,7 +515,7 @@ export function openPeople(invite = false, replace = false) {
       }
     }
     panel.append(
-      el('p', { class: 'hint mt10' }, 'Links: 24h; one-time once.'),
+      el('p', { class: 'hint mt10' }, 'Links last 24 hours or work once.'),
       el(
         'div',
         { class: 'row invite-more mb8' },

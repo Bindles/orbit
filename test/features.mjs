@@ -1769,7 +1769,8 @@ check(
   'Settings exposes confirmed Delete my data and safe Leave error handling',
   clientSrc.includes("'Delete my data'") &&
     clientSrc.includes('/api/me/delete-data') &&
-    clientSrc.includes('Delete all your messages? This cannot be undone.') &&
+    clientSrc.includes('Delete all your messages, photos, voice notes and moments? This cannot be undone.') &&
+    clientSrc.includes("toast('Your data is deleted.', 3600)") &&
     clientSrc.includes("toast('You left the circle.'") &&
     clientSrc.includes("if (code === 'unauthorized')"),
 )
@@ -2084,9 +2085,24 @@ check(
   readFileSync('src/client/features/admin.ts', 'utf8').includes("'Backup circle'") &&
     readFileSync('src/client/features/admin.ts', 'utf8').includes("'Restore backup'") &&
     readFileSync('src/client/features/admin.ts', 'utf8').includes('Saved copies') &&
-    readFileSync('src/client/features/admin.ts', 'utf8').includes('Restore this backup into this empty circle? Current messages and moments are replaced.') &&
+    readFileSync('src/client/features/admin.ts', 'utf8').includes('Restore this backup? This replaces messages, moments and media. It only works in an empty circle.') &&
     readFileSync('src/client/features/admin.ts', 'utf8').includes('Restore this saved copy? A saved copy of the current state is made first.') &&
-    readFileSync('src/client/app.ts', 'utf8').includes('circle_not_empty: \'Restore into an empty circle.\''),
+    readFileSync('src/client/features/admin.ts', 'utf8').includes('Owner only. Restore works only in an empty circle.') &&
+    readFileSync('src/client/app.ts', 'utf8').includes('circle_not_empty: \'Circle is not empty. Use an empty circle.\''),
+)
+const adminUiSrc = readFileSync('src/client/features/admin.ts', 'utf8')
+check(
+  'admin saved copies use display names, refresh after a colour change and explain how copies are made',
+  adminUiSrc.includes("class: 'copy-row'") &&
+    adminUiSrc.includes('`Colour: ${atmoName(a)} to ${atmoName(b)}`') &&
+    adminUiSrc.includes('No saved copies yet. A copy is saved before a restore, rollback, colour change or Delete my data.') &&
+    adminUiSrc.includes('`Colour: ${atmoName(key)} · ${by} · ${whenLabel(at)}`') &&
+    (adminUiSrc.match(/void loadCopies\(\)/g) || []).length >= 2,
+)
+check(
+  'People invite copy explains link limits in plain words',
+  readFileSync('src/client/features/people.ts', 'utf8').includes("'Links last 24 hours or work once.'") &&
+    !readFileSync('src/client/features/people.ts', 'utf8').includes('Links: 24h; one-time once.'),
 )
 
 // Security pass: invite management is owner-only, invite tokens are random and

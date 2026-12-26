@@ -394,7 +394,7 @@ test('admin dashboard sets the circle colour and members can override', async ({
   await visibleSheet(page).getByRole('button', { name: 'Dawn atmosphere' }).click()
   await expect(page.locator('.toast').filter({ hasText: 'Circle colour saved.' })).toBeVisible()
   await expect(visibleSheet(page).getByText('Circle colour: Dawn. Members can override.')).toBeVisible()
-  await expect(visibleSheet(page).locator('.privacy-list li').first()).toContainText('Dawn · E2E Owner ·')
+  await expect(visibleSheet(page).locator('.privacy-list li').first()).toContainText('Colour: Dawn · E2E Owner ·')
   await expect(page.locator('html')).toHaveAttribute('data-atmos', 'dawn')
   const boot = await request('GET', '/api/boot', { token: circle.owner.token })
   expect(boot.data?.circle?.atmo).toBe('dawn')
@@ -751,4 +751,124 @@ test('offline text survives reload and sends once on reconnect', async ({ page, 
   expect(again.data.message.id).toBe(sent[0].id)
   const after = await request('GET', '/api/messages?limit=50', { token: circle.owner.token })
   expect(after.data.messages.filter((m) => m.kind === 'text' && m.body === queued)).toHaveLength(1)
+})
+
+test('admin backup screens fit a phone and show clear saved-copy and restore wording', async ({ page, circle }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await enterRoom(page, circle)
+
+  // Settings switches fit at phone width and headings have space above them.
+  await openView(page, 'settings')
+  const settings = visibleSheet(page)
+  const switches = settings.getByRole('switch')
+  await expect(switches.first()).toBeVisible()
+  const boxes = await switches.evaluateAll((els) =>
+    els.map((e) => {
+      const r = e.getBoundingClientRect()
+      return { left: r.left, right: r.right, width: r.width }
+    }),
+  )
+  expect(boxes.length).toBeGreaterThanOrEqual(2)
+  for (const b of boxes) {
+    expect(b.left).toBeGreaterThanOrEqual(0)
+    expect(b.right).toBeLessThanOrEqual(390)
+    expect(b.width).toBeLessThanOrEqual(54)
+  }
+  const gap = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.sheet .row.mt14')].find((r) => r.textContent.includes('Admin dashboard'))
+    const label = [...document.querySelectorAll('.sheet .field > label')].find((l) => l.textContent === 'This device')
+    return label.getBoundingClientRect().top - row.getBoundingClientRect().bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(8)
+
+  // The Admin empty state explains how copies are made; a colour change refreshes the list.
+  await settings.getByRole('button', { name: 'Admin dashboard' }).click()
+  const admin = visibleSheet(page)
+  await expect(admin.locator('h2')).toHaveText('Admin dashboard')
+  await expect(
+    admin.getByText('No saved copies yet. A copy is saved before a restore, rollback, colour change or Delete my data.'),
+  ).toBeVisible()
+  await admin.getByRole('button', { name: 'Dawn atmosphere' }).click()
+  await expect(admin.locator('.privacy-list li').first()).toContainText('Colour: Dawn · E2E Owner ·')
+  await expect(admin.getByText(/Settings · Colour: Midnight to Dawn ·/)).toBeVisible()
+  for (const [button, name] of [
+    ['Grove atmosphere', 'Grove'],
+    ['Tide atmosphere', 'Tide'],
+    ['Midnight atmosphere', 'Midnight'],
+  ]) {
+    await admin.getByRole('button', { name: button }).click()
+    await expect(admin.getByText(`Circle colour: ${name}. Members can override.`)).toBeVisible()
+  }
+  await expect(admin.locator('.copy-row')).toHaveCount(4)
+  const layout = await page.evaluate(() => {
+    const sheet = document.querySelector('.sheet')
+    return {
+      docW: document.documentElement.scrollWidth,
+      rows: [...sheet.querySelectorAll('.copy-row')].map((row) => {
+        const label = row.querySelector('span').getBoundingClientRect()
+        const btn = row.querySelector('button').getBoundingClientRect()
+        return {
+          top: row.getBoundingClientRect().top,
+          bottom: row.getBoundingClientRect().bottom,
+          labelRight: label.right,
+          btnLeft: btn.left,
+          btnRight: btn.right,
+          btnWidth: btn.width,
+        }
+      }),
+    }
+  })
+  expect(layout.docW).toBeLessThanOrEqual(390)
+  for (const row of layout.rows) {
+    expect(row.btnWidth).toBeLessThanOrEqual(100)
+    expect(row.labelRight).toBeLessThanOrEqual(row.btnLeft)
+    expect(row.btnRight).toBeLessThanOrEqual(390)
+  }
+  for (let i = 1; i < layout.rows.length; i++) {
+    expect(layout.rows[i].top - layout.rows[i - 1].bottom).toBeGreaterThanOrEqual(4)
+  }
+
+  // A restore into a non-empty circle explains the refusal in plain words.
+  await circle.seedMessage('phone restore check')
+  const backup = await fetch(BASE + '/api/backup', { headers: { authorization: `Bearer ${circle.owner.token}` } })
+  expect(backup.status).toBe(200)
+  const backupBytes = Buffer.from(await backup.arrayBuffer())
+  page.removeAllListeners('dialog')
+  let restoreDialog = ''
+  page.once('dialog', (dialog) => {
+    restoreDialog = dialog.message()
+    void dialog.accept()
+  })
+  const chooser = page.waitForEvent('filechooser')
+  await admin.getByRole('button', { name: 'Restore backup' }).click()
+  await (await chooser).setFiles({ name: 'backup.zip', mimeType: 'application/zip', buffer: backupBytes })
+  await expect(
+    page.locator('.toast').filter({ hasText: 'Circle is not empty. Use an empty circle.' }),
+  ).toBeVisible()
+  expect(restoreDialog).toBe(
+    'Restore this backup? This replaces messages, moments and media. It only works in an empty circle.',
+  )
+})
+
+test('delete my data and invite wording name the whole action', async ({ page, circle }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await enterRoom(page, circle)
+  await openView(page, 'settings')
+  const settings = visibleSheet(page)
+  const deleteBtn = settings.getByRole('button', { name: 'Delete my data' })
+  await deleteBtn.scrollIntoViewIfNeeded()
+  page.removeAllListeners('dialog')
+  let deleteDialog = ''
+  page.once('dialog', (dialog) => {
+    deleteDialog = dialog.message()
+    void dialog.accept()
+  })
+  await deleteBtn.click()
+  await expect(page.locator('.toast').filter({ hasText: 'Your data is deleted.' })).toBeVisible()
+  expect(deleteDialog).toBe(
+    'Delete all your messages, photos, voice notes and moments? This cannot be undone.',
+  )
+  await settings.locator('.close').click()
+  await openView(page, 'people')
+  await expect(visibleSheet(page).getByText('Links last 24 hours or work once.')).toBeVisible()
 })

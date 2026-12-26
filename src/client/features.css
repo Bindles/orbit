@@ -1319,6 +1319,15 @@
   cursor: pointer;
 }
 
+.field input.push-switch {
+  width: 50px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .push-switch {
   appearance: none;
   -webkit-appearance: none;
@@ -1876,6 +1885,31 @@
 
 .gate-alt:hover {
   color: var(--ink);
+}
+
+/* saved copies (in the Admin dashboard sheet) ----------------------- */
+.copy-list {
+  display: grid;
+  gap: 8px;
+}
+
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.copy-row > span {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.copy-row .btn {
+  flex: 0 0 auto;
+  width: auto;
 }
 
 /* privacy list (in the Settings sheet) ----------------------------- */
