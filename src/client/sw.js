@@ -14,6 +14,7 @@ const SHELL = [
   '/styles.css?v=__V__',
   '/chat.css?v=__V__',
   '/features.css?v=__V__',
+  '/people.css?v=__V__',
   '/offline.html',
   '/offline.css',
   '/mini',

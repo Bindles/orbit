@@ -18,7 +18,7 @@ const featureSource = readdirSync('src/client/features')
 const clientSource = appSource + '\n' + featureSource
 const squashedClient = clientSource.replace(/[ \n\t]+/g, ' ')
 const workerSource = readFileSync('src/worker.ts', 'utf8')
-const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/chat.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
+const css = (readFileSync('src/client/styles.css', 'utf8') + '\n' + readFileSync('src/client/chat.css', 'utf8') + '\n' + readFileSync('src/client/features.css', 'utf8') + '\n' + readFileSync('src/client/people.css', 'utf8')).replace(/[ \n\t]+/g, ' ')
 const swSource = readFileSync('src/client/sw.js', 'utf8')
 const offlineHtml = readFileSync('src/client/offline.html', 'utf8')
 const offlineCss = readFileSync('src/client/offline.css', 'utf8')
@@ -316,7 +316,8 @@ const sheetEnd = appSource.indexOf('\nexport function ', sheetStart + 10)
 const sheetBody = sheetStart >= 0 && sheetEnd > sheetStart ? appSource.slice(sheetStart, sheetEnd) : ''
 const a11yFocus =
   sheetBody.includes("if (ev.key !== 'Tab') return") &&
-  sheetBody.includes("panel.querySelector<HTMLElement>('.close')?.focus({ preventScroll: true })") &&
+  sheetBody.includes("const closeBtn = panel.querySelector<HTMLElement>('.close')") &&
+  sheetBody.includes('if (panel.isConnected) closeBtn.focus({ preventScroll: true })') &&
   squashedApp.includes('if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true })')
 check(
   'accessibility labels, 44 px targets, contrast and sheet focus hold',

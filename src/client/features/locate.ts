@@ -1,5 +1,6 @@
 // Lazy feature chunk: locate.
 import type { Me, Place } from '../app'
+import { mapsHref } from './files'
 const __orbit = (window as any).__orbit as typeof import('../app')
 const {
   ICON,
@@ -9,7 +10,6 @@ const {
   el,
   freshPlace,
   hint,
-  mapsHref,
   openSheet,
   seenText,
   setSharing,

@@ -3,15 +3,15 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest local build `7fa4a23aeb` (version `0.9.0`), branch `main`, deployed to
+Latest local build `5dc004134c` (version `0.9.0`), branch `main`, deployed to
 preview and production and pushed to GitHub [`Bindles/orbit`](https://github.com/Bindles/orbit).
 
 - Production (live): https://orbit-1e0esj.freebuff.site/
 - Preview: https://orbit-1e0esj-preview.freebuff.site/
 
-Both environments are published and run build `7fa4a23aeb` (deployed 26
+Both environments are published and run build `5dc004134c` (deployed 26
 December 2026); each serves `/build.json` with `{app: 'orbit', version:
-'0.9.0', build: '7fa4a23aeb'}`.
+'0.9.0', build: '5dc004134c'}`.
 
 ## Done
 
@@ -80,6 +80,7 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
   49,332 B; proof spare 5 → 332 B) and 22 B on the client total (76,516 →
   76,494 B). 15 new feature checks (252, including edit/delete 429s) and the
   extended add-a-moment browser flow cover it.
+- People first switch, Play paint and startup bytes (26 December 2026, build `5dc004134c`): People's first sheet renders the header, 2 cards and first 3 member rows immediately and fills the rest after idle; People CSS is lazy `people.css` and file/invite helpers moved to a shared lazy chunk. **People switch 58.2 → 31.9 ms** (range 31.1–35.7 ms, 5/5 under 42.7; now a perf gate). **Play was real cost, not noise**: emoji fallback in the first frame plus the spark-card multi-radial paint; **145.7 → 79.1 ms** (range 66–90 ms) with send held at 61.3 ms. New startup byte target **<=43,000 B hit: 42,620 B** (from 45,519 B, -6.4%); cold FCP 120 ms, cold room open 309.2 ms. `app.js` 33,025 B gzip; startup client 46.9 kB; lazy 44.8 kB; total shipped client **91.7 kB <= 95 kB**. No phone/adb: closest live run (Chromium Pixel 7 emulation, unthrottled, production, PC busy with Fortnite/`rustc`) was cold FCP 3,376 ms, room 4,009 ms, People 494 ms, Play 104 ms, Settings 108 ms, send 273 ms; temporary circle deleted. Checks: 488 total, proof 6/6, e2e 18/18 in three browsers, perf gates exit 0 on the reported quieter 5-run (a later repeat was discarded under heavy PC load).
 - Startup shell cut + chat CSS split (26 December 2026, build `7fa4a23aeb`):
   `chat.css` (2.7 kB gzip) and `features.css` (6.7 kB gzip) now load after the
   first usable screen; the icon sprite, prompt decks and empty-orbit art are a
@@ -143,19 +144,25 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 
 ## Numbers on this build
 
-- App core gzip: **34,234 B / 51,200 B** (16,966 B under the cap; proof needs
-  1,536 B margin). Startup client **49.7 kB / 55 kB**; lazy chunks+CSS
-  **40.8 kB / 55 kB**; total shipped client **90.5 kB / 95 kB**; Worker
+- App core gzip: **33,025 B / 51,200 B** (18,175 B under the cap; proof needs
+  1,536 B margin). Startup client **46.9 kB / 55 kB**; lazy chunks+CSS
+  **44.8 kB / 55 kB**; total shipped client **91.7 kB / 95 kB**; Worker
   **28.9 kB / 30 kB**.
-- Launch on the phone profile (`docs/PERF.md`), build `7fa4a23aeb`: cold first
-  paint 124 ms; cold room open 302.9 ms; warm first paint 88 ms; warm room
-  146.1 ms; People switch 58.2 ms (not recovered to 42.7 ms; prior run 46.7 ms);
-  Play switch 145.7 ms; send 62.9 ms; back 26.5 ms; startup bytes cold
-  45,519 B (-11.8% from 51,619 B); bytes after first switches 125,985 B;
-  startup bytes warm 134,587 B; JS heap 1.9 MB; 379 DOM nodes.
+- Launch on the phone profile (`docs/PERF.md`), build `5dc004134c`: cold first
+  paint 120 ms; cold room open 309.2 ms; warm first paint 88 ms; warm room
+  141.6 ms; People switch 31.9 ms (range 31.1–35.7 ms); Play switch 79.1 ms
+  (range 66–90 ms); send 61.3 ms; back 26.3 ms; startup bytes cold 42,620 B
+  (-6.4% from 45,519 B); bytes after first switches 123,536 B; startup bytes
+  warm 121,164 B; JS heap 1.9 MB; 390 DOM nodes. PC was not fully quiet: first
+  cold run 425 ms, other four 291–312 ms; a later repeat during Fortnite/rustc
+  load was discarded.
+- Live production closest-device run (Pixel 7 emulation, unthrottled, busy PC):
+  cold FCP 3,376 ms, room 4,009 ms, People 494 ms, Play 104 ms, Settings 108 ms,
+  send 273 ms. Not a real phone; real-device pass still needed.
 - Checks: typecheck and build pass; 21 migration, 252 feature, 154 smoke, M5.1
   8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17 (488 total); proof
-  6/6; e2e 18/18 flows in Chromium, Firefox and WebKit; perf targets exit 0.
+  6/6; e2e 18/18 flows in Chromium, Firefox and WebKit; perf targets exit 0 on
+  the reported quieter run.
 
 ## Waits on you
 
@@ -163,13 +170,14 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
    `docs/SPEC.md` section 8. Default until you decide: ring my own device plus
    send a ping to a member.
 2. **Phone test**: follow `docs/PHONE_TEST.md` on your phone (Android or iPhone)
-   and send back the results and the build hash (`32a06ac0f2`, the deployed
-   preview/production build).
+   and send back the results and the build hash (`5dc004134c`, the deployed
+   preview/production build). A real phone run is still open; this card only ran
+   a Pixel 7 browser emulation from the PC.
 3. The other open questions in `docs/SPEC.md` section 13 (admin, location
    visibility, color schemes, M6 done gate) each have a default,
    so work can start without them.
-4. **Deploy to preview and production** is done for build `7fa4a23aeb`; verify
-   `/build.json` on both hosts has `build: 7fa4a23aeb`.
+4. **Deploy to preview and production** is done for build `5dc004134c`; both
+   hosts return `/build.json` with `build: 5dc004134c`.
 
 ## Open and known limits
 
@@ -177,17 +185,18 @@ December 2026); each serves `/build.json` with `{app: 'orbit', version:
 - Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
 - Backups and the restore drill (R5) and rollback drill (R6) are not done yet.
-- The 3x startup-byte target is still open: startup is 49.7 kB gzip. Total
-  shipped client gzip is 90.5 kB (under the 95 kB cap); further cuts need moving
-  more chat rendering out of the core or trimming the shell CSS/HTML. People's
-  first switch is not back to 42.7 ms (58.2 ms final median, 46.7 ms prior run);
-  next step is to profile `openPeople` and trim its first-sheet DOM.
+- The 3x startup-byte target is still open on the long goal: startup bytes are
+  42,620 B (46.9 kB startup client), total shipped client gzip 91.7 kB under the
+  95 kB cap. People first switch is now 31.9 ms (under 42.7) and Play is 79.1 ms.
+  A real phone pass is still open; the closest live emulation on a busy PC was
+  slow on cold start (about 4 s) and first People tap (494 ms).
 - Admin is only the first active member; there is no second admin or admin
   grant yet. The change log shows each changer's name and when.
 
 ## Next
 
-- M7 cards T28 to T32, U1 failed upload retry, U2 offline text outbox and U3
-  moments and asks control are done (local build `41620ab88e`, not deployed).
-  The M7 real-phone pass waits on the preview deploy.
+- Real phone pass on build `5dc004134c` (Android/iPhone, see `docs/PHONE_TEST.md`)
+  and look at the slow live cold start on a quiet device/network. If first
+  People tap is still slow on a real phone, warm the People chunk on app idle
+  instead of waiting for the 700 ms fallback.
 - The phone test and Nick's "initiate" answer still wait on Nick.

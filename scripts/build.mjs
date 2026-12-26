@@ -358,7 +358,7 @@ async function listChunks() {
 
 async function stampVersion() {
   const hash = createHash('sha256')
-  for (const f of ['app.js', 'styles.css', 'chat.css', 'features.css', 'mini.js', 'mini.css', 'privacy.css']) {
+  for (const f of ['app.js', 'styles.css', 'chat.css', 'features.css', 'people.css', 'mini.js', 'mini.css', 'privacy.css']) {
     hash.update(await readFile(path.join(pub, f)))
   }
   for (const f of await listChunks()) hash.update(await readFile(path.join(pub, f)))
@@ -385,7 +385,7 @@ async function stampVersion() {
 
 async function copyStatic() {
   if (watch) {
-    for (const f of ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css']) {
+    for (const f of ['styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'privacy.css', 'offline.css']) {
       await cp(path.join(root, 'src/client', f), path.join(pub, f))
     }
   }
@@ -456,7 +456,7 @@ async function copyStatic() {
 async function buildStyles() {
   if (watch) return
   await Promise.all(
-    ['styles.css', 'chat.css', 'features.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
+    ['styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'privacy.css', 'offline.css'].map((f) =>
       esbuild.build({
         entryPoints: [path.join(root, 'src/client', f)],
         outfile: path.join(pub, f),
@@ -543,7 +543,7 @@ async function appBuild() {
   await workerBuild(version)
 
   const sizes = []
-  for (const f of ['app.js', 'mini.js', 'styles.css', 'chat.css', 'features.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
+  for (const f of ['app.js', 'mini.js', 'styles.css', 'chat.css', 'features.css', 'people.css', 'mini.css', 'offline.css', 'offline.html', 'index.html']) {
     const buf = await readFile(path.join(pub, f))
     sizes.push([f, buf.length, gzipSync(buf, { level: 9 }).length])
   }
@@ -560,7 +560,7 @@ async function appBuild() {
     .filter(([f]) => f !== 'worker.js' && f !== 'photon_rs_bg.wasm')
     .reduce((a, [, , gz]) => a + gz, 0)
   const lazyGz = sizes
-    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css' || f === 'chat.css')
+    .filter(([f]) => f.startsWith('chunks/') || f === 'features.css' || f === 'chat.css' || f === 'people.css')
     .reduce((a, [, , gz]) => a + gz, 0)
   const startupGz = total - lazyGz
   const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))

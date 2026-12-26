@@ -64,7 +64,6 @@ export type SharedMeta = {
 }
 
 export const SHARE_CACHE = 'orbit-share-v1'
-export const TONES = ['sweeter', 'funnier', 'shorter', 'calmer', 'more excited']
 
 export type Presence = { state: 'here' | 'idle' | 'away'; at: number }
 
@@ -442,164 +441,12 @@ export function dialable(value: string): string {
 export const telHref = (value: string): string => `tel:${dialable(value)}`
 export const smsHref = (value: string): string => `sms:${dialable(value)}`
 export const canShare = (): boolean => typeof (navigator as any).share === 'function'
-export const inviteTokenLink = (token: string): string => `${location.origin}/?invite=${encodeURIComponent(token)}`
-export const inviteAsk = (name: string): string => `Join "${name}" on Orbit`
-export const inviteSubject = (name: string): string => `Join ${name} on Orbit`
-export const inviteSmsHref = (message: string): string | null => {
-  const kind = platformKind()
-  if (kind === 'desktop') return null
-  // iOS reads &body=, Android reads ?body=. Both open with no recipient.
-  const sms = kind === 'ios' ? 'sms:&body=' : 'sms:?body='
-  return `${sms}${encodeURIComponent(message)}`
-}
-export const inviteMailtoHref = (name: string, message: string): string =>
-  `mailto:?subject=${encodeURIComponent(inviteSubject(name))}&body=${encodeURIComponent(message)}`
-export const newInviteLink = async (mode: 'once' | 'day'): Promise<string> => {
-  const res = await api<{ token: string }>('/api/invites', { method: 'POST', body: { mode } })
-  return inviteTokenLink(res.token)
-}
-
-// vCard 3.0 and iCalendar share the same text escaping rules.
-export function escapeText(value: string): string {
-  return value
-    .replace(/\r\n?/g, '\n')
-    .replace(/\\/g, '\\\\')
-    .replace(/\n/g, '\\n')
-    .replace(/;/g, '\\;')
-    .replace(/,/g, '\\,')
-}
-
-export function vcardFor(m: Me): string {
-  const name = escapeText(m.name)
-  const parts = m.name.trim().split(/\s+/)
-  const family = parts.length > 1 ? parts.pop()! : ''
-  const given = parts.join(' ')
-  const lines = [
-    'BEGIN:VCARD',
-    'VERSION:3.0',
-    `FN:${name}`,
-    `N:${escapeText(family)};${escapeText(given)};;;`,
-  ]
-  if (m.phone) lines.push(`TEL;TYPE=CELL:${escapeText(m.phone)}`)
-  if (S.circle) lines.push(`NOTE:${escapeText(`${S.circle.name} on Orbit`)}`)
-  lines.push('END:VCARD')
-  return lines.join('\r\n')
-}
-
-export function safeFilename(value: string): string {
-  return value.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'orbit'
-}
-
-export function downloadBlob(filename: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob)
-  const link = el('a', { href: url, download: filename })
-  link.style.display = 'none'
-  document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
-}
-
-// iOS Safari often ignores a Blob anchor's download attribute. Give a real file
-// to the share sheet (Save to Files / Contacts / Calendar / the data export)
-// when the browser can take one, and keep the anchor as the desktop and
-// older-browser fallback.
-export async function saveFile(filename: string, blob: Blob): Promise<boolean> {
-  try {
-    const nav = navigator as any
-    if (typeof File === 'function' && typeof nav.share === 'function' && typeof nav.canShare === 'function') {
-      const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' })
-      if (nav.canShare({ files: [file] })) {
-        try {
-          await nav.share({ files: [file], title: filename })
-          return true
-        } catch (e) {
-          // A dismissed share sheet is a choice; any real failure still needs
-          // the download fallback below.
-          if ((e as any)?.name === 'AbortError') return false
-        }
-      }
-    }
-  } catch {
-    /* fall through to the download anchor */
-  }
-  downloadBlob(filename, blob)
-  return true
-}
-
-export async function saveTextFile(filename: string, data: string, type: string): Promise<boolean> {
-  return saveFile(filename, new Blob([data], { type: `${type};charset=utf-8` }))
-}
-
-export async function saveContact(m: Me): Promise<void> {
-  if (await saveTextFile(`${safeFilename(m.name)}.vcf`, vcardFor(m), 'text/vcard')) {
-    toast('Contact ready')
-  }
-}
-
-export async function saveCircleContacts(): Promise<void> {
-  const withPhone = S.members.filter((m) => m.phone)
-  if (!withPhone.length) {
-    toast('Add a number first')
-    return
-  }
-  const saved = await saveTextFile('orbit-contacts.vcf', withPhone.map(vcardFor).join('\r\n'), 'text/vcard')
-  if (saved) toast(`${withPhone.length} contact${withPhone.length === 1 ? '' : 's'} ready`)
-}
-
 export async function copyPhone(phone: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(phone)
     toast('Number copied')
   } catch {
     toast(phone)
-  }
-}
-
-export async function shareContact(m: Me): Promise<void> {
-  const text = m.phone ? `${m.name}: ${m.phone}` : m.name
-  const share = (navigator as any).share as ((data: ShareData) => Promise<void>) | undefined
-  if (share) {
-    try {
-      await share({ title: m.name, text })
-    } catch {
-      /* the share sheet was dismissed */
-    }
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(text)
-    toast('Contact copied')
-  } catch {
-    toast(text)
-  }
-}
-
-export const mapsHref = (p: Place): string => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`
-
-export function icsDate(ts: number): string {
-  return new Date(ts).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z')
-}
-
-export async function saveMomentToCalendar(m: Moment): Promise<void> {
-  if (!m.at) return
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//Orbit//Circle//EN',
-    'CALSCALE:GREGORIAN',
-    'BEGIN:VEVENT',
-    `UID:${m.id}@orbit`,
-    `DTSTAMP:${icsDate(Date.now())}`,
-    `DTSTART:${icsDate(m.at)}`,
-    `DTEND:${icsDate(m.at + 3600000)}`,
-    `SUMMARY:${escapeText(m.title)}`,
-    `DESCRIPTION:${escapeText(`${S.circle?.name || 'Orbit'} on Orbit`)}`,
-    'END:VEVENT',
-    'END:VCALENDAR',
-  ]
-  if (await saveTextFile(`${safeFilename(m.title)}.ics`, lines.join('\r\n'), 'text/calendar')) {
-    toast('Event ready')
   }
 }
 
@@ -4315,7 +4162,6 @@ export function celebrate(origin?: HTMLElement | null) {
 /* emoji quick tray                                                   */
 /* ------------------------------------------------------------------ */
 
-export const EMOJIS = ['❤️', '😂', '😍', '👍', '🙏', '🔥', '🎉', '☕', '😴', '🚀', '✨', '🤗']
 export let emojiTrayEl: HTMLElement | null = null
 export let emojiAnchor: HTMLElement | null = null
 export let emojiDismiss: ((ev: Event) => void) | null = null
@@ -4442,6 +4288,7 @@ function loadCss(file: string): Promise<void> {
 }
 const loadFeatureCss = () => loadCss('features.css')
 const loadChatCss = () => loadCss('chat.css')
+const loadPeopleCss = () => loadCss('people.css')
 
 // Shell assets (icon sprite, prompt decks, empty-state art) are a lazy chunk.
 const loadShell = lazyLoader(() => import('./shell'), lazyError)
@@ -4473,7 +4320,10 @@ function ensureShell(): Promise<void> {
   return shellReady
 }
 const chunkLoad = <T>(load: () => Promise<T>) => () => loadFeatureCss().then(load)
-const loadPeople = lazyLoader(() => import('./features/people'), lazyError)
+const loadPeople = lazyLoader(
+  () => Promise.all([loadPeopleCss(), import('./features/people')]).then(([, m]) => m),
+  lazyError,
+)
 const loadMoments = lazyLoader(chunkLoad(() => import('./features/moments')), lazyError)
 const loadPlay = lazyLoader(
   () => Promise.all([loadFeatureCss(), ensureShell()]).then(() => import('./features/play')),
@@ -4493,27 +4343,30 @@ const loadMedia = lazyLoader(chunkLoad(() => import('./features/media')), lazyEr
 // before this work does not pay for it.
 let idleStarted = false
 let idleKicked = false
+function warmRest() {
+  void loadChatCss()
+  void loadFeatureCss()
+  void ensureShell()
+    .then(() => import('./features/play'))
+    .catch(() => undefined)
+}
 function kickIdle() {
   if (idleKicked) return
   idleKicked = true
-  // Warm People first (small CSS + chunk), then the rest a moment later so
-  // the first switch is fast without competing with the current interaction.
-  void import('./features/people').catch(() => undefined)
-  setTimeout(() => {
-    void loadChatCss()
-    void loadFeatureCss()
-    void ensureShell()
-      .then(() => import('./features/play'))
-      .catch(() => undefined)
-  }, 150)
+  // Warm People first (CSS + chunk), then the rest a moment later so the
+  // first switch is fast without competing with the current interaction.
+  void Promise.all([loadPeopleCss(), import('./features/people')])
+    .catch(() => undefined)
+    .finally(() => setTimeout(warmRest, 120))
 }
 function scheduleIdle() {
   if (idleStarted) return
   idleStarted = true
-  // Warm common chunks after first input or after a short idle, never before
-  // the first usable screen has been measured.
+  // Warm common chunks after the first usable frame or first input, never before
+  // startup bytes are captured at that frame.
   const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'input', 'focusin', 'click', 'change']
   for (const name of events) window.addEventListener(name, kickIdle, { once: true, passive: true })
+  requestAnimationFrame(kickIdle)
   setTimeout(kickIdle, 700)
 }
 
@@ -4980,7 +4833,14 @@ export function openSheet(render: (panel: HTMLElement) => void, { replace = fals
   // tab loop, so aria-modal is backed by real behaviour, and closing returns to
   // the trigger.
   setInert(true)
-  panel.querySelector<HTMLElement>('.close')?.focus({ preventScroll: true })
+  // Defer the focus ring until after the sheet has painted: focusing during the
+  // open call forces a full layout and delayed the first sheet frame.
+  const closeBtn = panel.querySelector<HTMLElement>('.close')
+  if (closeBtn) {
+    window.setTimeout(() => {
+      if (panel.isConnected) closeBtn.focus({ preventScroll: true })
+    }, 80)
+  }
 }
 
 export function isStandalone(): boolean {
@@ -5772,7 +5632,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   ApiError,
   CHECKUP_NOTICE,
   DARES,
-  EMOJIS,
   ICON,
   KEY_NEED,
   LS,
@@ -5782,7 +5641,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   SPARKS,
   STATE_WORD,
   Sound,
-  TONES,
   TONE_NOTICE,
   get activeView() {
     return activeView
@@ -5844,9 +5702,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   hydrate,
   ingest,
   installFallback,
-  inviteAsk,
-  inviteMailtoHref,
-  inviteSmsHref,
   isDesktopShell,
   isInstalledApp,
   isWidgetInstalled,
@@ -5875,7 +5730,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   linkify,
   localStorage,
   makeSignInKey,
-  mapsHref,
   markAtmo,
   memberOf,
   get menuEl() {
@@ -5887,7 +5741,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   get navEl() {
     return navEl
   },
-  newInviteLink,
   nextFrame,
   get offlineEl() {
     return offlineEl
@@ -5978,11 +5831,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   reportCheckup,
   resetCheckupSent,
   revealStreamMessage,
-  safeFilename,
-  saveCircleContacts,
-  saveContact,
-  saveFile,
-  saveMomentToCalendar,
   savePushPrefs,
   scheduleDraft,
   scrollToBottom,
@@ -6057,7 +5905,6 @@ window.setInterval(() => tickMomentLabels(), 30_000)
   get settingsPhone() {
     return settingsPhone
   },
-  shareContact,
   shareFields,
   get sheetCleanup() {
     return sheetCleanup

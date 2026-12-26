@@ -38,8 +38,8 @@ export function openPlay() {
     const card = el('div', { class: 'spark-card' })
     const category = el('div', { class: 'spark-cat' })
     const prompt = el('div', { class: 'spark-q' })
-    const paintSpark = (animate = false) => {
-      category.textContent = `${active.e}  ${active.c}`
+    const paintSpark = (animate = false, withEmoji = true) => {
+      category.textContent = withEmoji ? `${active.e}  ${active.c}` : active.c
       prompt.textContent = active.p
       if (animate) {
         card.classList.remove('dealt')
@@ -47,7 +47,14 @@ export function openPlay() {
         card.classList.add('dealt')
       }
     }
-    paintSpark()
+    paintSpark(false, false)
+    // Emoji font fallback can add a long first paint on some phones. Add the
+    // glyph just after the first frame; the text is already visible.
+    requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (panel.isConnected) paintSpark(false, true)
+      }, 150),
+    )
 
     const another = el(
       'button',
@@ -79,6 +86,8 @@ export function openPlay() {
     card.append(category, prompt, el('div', { class: 'spark-actions' }, another, send))
     panel.append(card)
 
+    const late = () => {
+      if (!panel.isConnected) return
     const real = S.messages.filter((m) => m.seq < 1e15 && !m.deleted && m.kind !== 'system')
     const days = Math.max(1, Math.ceil((Date.now() - S.circle!.createdAt) / 86400000))
     const stats: Array<[string, string]> = [
@@ -272,6 +281,8 @@ export function openPlay() {
     setSheetCleanup(() => {
       stopSpin()
     })
+    }
+    requestAnimationFrame(() => setTimeout(late, 200))
   })
 }
 

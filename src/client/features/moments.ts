@@ -1,5 +1,6 @@
 // Lazy feature chunk: moments.
 import type { Moment } from '../app'
+import { saveMomentToCalendar } from './files'
 const {
   ICON,
   S,
@@ -11,7 +12,6 @@ const {
   hint,
   openSheet,
   refreshCards,
-  saveMomentToCalendar,
   setView,
   toast,
   toastError,

@@ -1,5 +1,15 @@
 // Lazy feature chunk: people.
 import type { Me, MemberState, Reserved } from '../app'
+import {
+  inviteAsk,
+  inviteMailtoHref,
+  inviteSmsHref,
+  mapsHref,
+  newInviteLink,
+  saveCircleContacts,
+  saveContact,
+  shareContact,
+} from './files'
 const {
   ICON,
   S,
@@ -13,11 +23,6 @@ const {
   el,
   freshPlace,
   hint,
-  inviteAsk,
-  inviteMailtoHref,
-  inviteSmsHref,
-  mapsHref,
-  newInviteLink,
   openPlay,
   openSettings,
   openSheet,
@@ -27,15 +32,12 @@ const {
   presenceState,
   presenceWord,
   reconcile,
-  saveCircleContacts,
-  saveContact,
   scrollToBottom,
   sendAsk,
   setPeopleSheet,
   setPersonId,
   setState,
   setView,
-  shareContact,
   smsHref,
   telHref,
   textareaEl,
@@ -316,7 +318,7 @@ export function openPeople(invite = false, replace = false) {
     )
 
     const list = el('div', { class: 'people-list' })
-    for (const m of S.members) {
+    const rowFor = (m: Me) => {
       const state = m.id === S.me?.id ? 'here' : presenceState(m.id)
       const explicitState = m.state && m.state !== 'here' ? m.state : ''
       const mark = explicitState ? STATE_WORD[explicitState] : m.id === S.me?.id ? 'here' : presenceWord(m.id)
@@ -380,9 +382,17 @@ export function openPeople(invite = false, replace = false) {
           ),
         )
       }
-      list.append(el('div', { class: 'person', 'data-id': m.id }, main, actions.children.length ? actions : null))
+      return el('div', { class: 'person', 'data-id': m.id }, main, actions.children.length ? actions : null)
     }
+    for (const m of S.members.slice(0, 3)) list.append(rowFor(m))
     panel.append(list)
+    const late: Array<() => void> = []
+    if (S.members.length > 3) {
+      late.push(() => {
+        for (const m of S.members.slice(3)) list.append(rowFor(m))
+      })
+    }
+    late.push(() => {
     if (S.members.some((m) => m.phone)) {
       panel.append(
         el(
@@ -551,7 +561,13 @@ export function openPeople(invite = false, replace = false) {
       ),
     )
     }
-    if (invite) panel.querySelector('.codebox')?.scrollIntoView({ block: 'center' })
+    })
+    const runLate = () => {
+      if (!panel.isConnected) return
+      for (const fn of late) fn()
+      if (invite) panel.querySelector('.codebox')?.scrollIntoView({ block: 'center' })
+    }
+    requestAnimationFrame(() => setTimeout(runLate, 200))
   }, { replace })
 }
 

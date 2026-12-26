@@ -1,13 +1,14 @@
 // Lazy feature chunk: palette.
 import type { Msg, PaletteItem } from '../app'
+import { newInviteLink } from './files'
 const __orbit = (window as any).__orbit as typeof import('../app')
+const EMOJIS = ['❤️', '😂', '😍', '👍', '🙏', '🔥', '🎉', '☕', '😴', '🚀', '✨', '🤗']
+const TONES = ['sweeter', 'funnier', 'shorter', 'calmer', 'more excited']
 const {
-  EMOJIS,
   ICON,
   LS,
   S,
   Sound,
-  TONES,
   api,
   armMenuDismiss,
   autoGrow,
@@ -21,7 +22,6 @@ const {
   isInstalledApp,
   localStorage,
   memberOf,
-  newInviteLink,
   nextFrame,
   openInstall,
   openLocate,

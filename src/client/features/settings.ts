@@ -1,5 +1,6 @@
 // Lazy feature chunk: settings.
 import type { Me } from '../app'
+import { safeFilename, saveFile } from './files'
 const {
   ACCENTS,
   ApiError,
@@ -52,8 +53,6 @@ const {
   refreshOrbit,
   reportCheckup,
   resetCheckupSent,
-  safeFilename,
-  saveFile,
   savePushPrefs,
   setSettingsField,
   setView,

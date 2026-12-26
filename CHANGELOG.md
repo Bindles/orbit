@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.18] — 2026-12-26
+
+People first switch, Play paint and startup byte cuts, local build `5dc004134c`.
+
+- **People first switch**: `openPeople` renders the header, 2 cards and the first 3 member rows immediately; the rest (more rows, Save contacts, state, held seats, invite code/buttons) fills after idle. Close-button focus defers 80 ms. People CSS moves to lazy `people.css` (2.1 kB gzip); the chunk and CSS warm on first input/click, rest 120 ms later. People switch is now a hard perf gate: **31.9 ms median, range 31.1–35.7 ms, 5/5 runs under 42.7 ms** (was 58.2 ms).
+- **Play switch**: proved real cost, not noise. First-frame emoji fallback cost ~60 ms and the spark card's multi-radial background ~26 ms. The category text paints first and the emoji is added 150 ms later; the card uses one simple gradient and no circle. **145.7 → 79.1 ms** median (range 66–90 ms), with send unchanged at 61.3 ms.
+- **Startup bytes**: file/contact/export/calendar/invite/maps helpers move to a shared lazy `features/files.ts`; `TONES`/`EMOJIS` literals move to `palette.ts`; People CSS splits out of `styles.css`; celebration and palette mobile CSS move to `features.css`; duplicate boot CSS is removed. `app.js` is 33,025 B gzip. New startup target **<=43,000 B** is hit: **42,620 B** median (range 42,576–42,655 B), down from 45,519 B (-6.4%). Cold FCP 120 ms, cold room open 309.2 ms; all four launch gates pass.
+- **Sizes**: startup client 46.9 kB / 55 kB, lazy chunks+CSS 44.8 kB / 55 kB, total shipped **91.7 kB <= 95 kB**, Worker 28.9 kB / 30 kB.
+- **Live test**: no phone/adb; closest was Chromium Pixel 7 profile unthrottled on production build `5dc004134c` with a temporary circle (deleted). Cold FCP 3,376 ms, room 4,009 ms, People 494 ms, Play 104 ms, Settings 108 ms, send 273 ms. The PC was busy (Fortnite + `rustc` using about a core), and this is emulation, not a real phone: real phone pass still needed.
+- **Checks**: typecheck and build pass; `bun run check` passes 488 total (21 migration, 252 feature, 154 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17); proof 6/6; e2e 18/18 in Chromium, Firefox and WebKit; perf gates exit 0 on the reported quieter run. A later perf repeat was discarded because the PC was under heavy load.
+
 ## [1.3.17] — 2026-12-26
 
 Startup shell cut + chat CSS split, local build `7fa4a23aeb`.

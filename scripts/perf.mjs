@@ -154,8 +154,22 @@ async function oneRun(browser, fixture, run) {
       } catch {
         /* storage is available on the app origin */
       }
-      const perf = { roomOpen: null, usable: null }
+      const perf = { roomOpen: null, usable: null, bytes: null }
       window.__perf = perf
+      const readNow = () => {
+        const nav = performance.getEntriesByType('navigation')[0]
+        const resources = performance.getEntriesByType('resource')
+        const all = nav ? [nav, ...resources] : resources
+        let encoded = 0
+        let transfer = 0
+        let requests = 0
+        for (const entry of all) {
+          encoded += entry.encodedBodySize || 0
+          transfer += entry.transferSize || 0
+          if (entry.encodedBodySize || entry.transferSize) requests++
+        }
+        return { encoded, transfer, requests }
+      }
       const paintCheck = () => {
         const stage = document.querySelector('.stage')
         if (perf.roomOpen == null) {
@@ -172,6 +186,9 @@ async function oneRun(browser, fixture, run) {
           })
           if (textarea && stage && row && textarea.getBoundingClientRect().width > 0) {
             perf.usable = performance.now()
+            // Capture launch bytes at the first usable frame, before any
+            // post-launch warming starts in the next frame callback.
+            perf.bytes = readNow()
           }
         }
         if (perf.roomOpen == null || perf.usable == null) requestAnimationFrame(paintCheck)
@@ -211,9 +228,9 @@ async function oneRun(browser, fixture, run) {
       usable: window.__perf.usable,
     }
   })
-  // Startup bytes are read before any interaction, so lazy feature chunks
-  // fetched by later taps are not counted as launch bytes.
-  const coldBytes = await readBytes()
+  // Startup bytes are captured at the first usable frame, before any
+  // post-launch warming, so lazy chunks are not counted as launch bytes.
+  const coldBytes = (await page.evaluate(() => window.__perf.bytes)) || { encoded: 0, requests: 0 }
 
   await page.locator('.composer textarea').waitFor({ state: 'visible', timeout: 10_000 })
   const body = `Perf send ${run + 1} ${Date.now()}`
@@ -277,9 +294,10 @@ async function oneRun(browser, fixture, run) {
       paint: fcp ?? null,
       roomOpen: window.__perf.roomOpen,
       usable: window.__perf.usable,
+      bytes: window.__perf.bytes,
     }
   })
-  const warmBytes = await readBytes()
+  const warmBytes = warm.bytes || { encoded: 0, requests: 0 }
   const swReady = await page.evaluate(async () => {
     try {
       const reg = await navigator.serviceWorker.getRegistration()
@@ -443,7 +461,8 @@ try {
   const targets = [
     ['cold first paint (FCP)', 125, 'ms', 'lower'],
     ['cold room open', 320, 'ms', 'lower'],
-    ['startup bytes cold', 46000, 'B', 'lower'],
+    ['startup bytes cold', 43000, 'B', 'lower'],
+    ['page switch People', 42.7, 'ms', 'lower'],
   ]
   console.log('\nLaunch-time targets (cold path, medians):')
   let missed = 0
@@ -454,9 +473,9 @@ try {
     if (!ok) missed++
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${label} ${value == null ? 'n/a' : round(value) + ' ' + unit} (target <= ${max} ${unit})`)
   }
-  const people = med('page switch People')
+  const play = med('page switch Play')
   console.log(
-    `  INFO  page switch People ${people == null ? 'n/a' : round(people) + ' ms'} (previous build 42.7 ms; measured, not a gate)`,
+    `  INFO  page switch Play ${play == null ? 'n/a' : round(play) + ' ms'} (previous build 145.7 ms; measured, not a gate)`,
   )
   if (missed) {
     console.log(`Launch targets missed: ${missed}`)
