@@ -620,10 +620,10 @@ it opens production.
 - **Release budgets.** The build fails if the gzip sizes pass 50 kB for
   `app.js`, 55 kB for the startup client, 55 kB for lazy chunks+CSS, 95 kB for
   the client total or 30 kB for the Worker (cap unchanged). On build
-  `035f3c28fc`: total shipped client gzip 93.0 kB (startup 47.2 kB, lazy
-  45.8 kB), under the 95 kB cap; `app.js` is 33,141 B gzip; Worker is 30,568 B
-  gzip, 152 B under the 30,720 B cap. The trust slice fits under 30 kB with no
-  cap change.
+  `db6c4af0c0`: total shipped client gzip 93.2 kB (startup 47.2 kB, lazy
+  45.9 kB), under the 95 kB cap; `app.js` is 33,238 B gzip; Worker is 30,321 B
+  gzip, 399 B under the 30,720 B cap. The trust slice and media backup card
+  fit under 30 kB with no cap change.
 - **Cold launch targets.** `scripts/perf.mjs` fails the run unless cold first
   paint is <=125 ms, cold room open <=320 ms, cold startup bytes are
   <=43,000 B and People's first switch is <=42.7 ms. Build `5dc004134c` met all

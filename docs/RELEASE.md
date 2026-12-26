@@ -5,6 +5,29 @@
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 
+## Media backup release (26 December 2026, build `db6c4af0c0`)
+
+- Local checks: typecheck, build (30 kB Worker cap), `bun run check` (517
+  total: 21 migration, 275 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8,
+  lazy 7/7, M6 22/22, M7 17/17), proof 6/6, board 44 cards, e2e 19/19 in
+  Chromium, Firefox and WebKit (exit 0; WebKit 43.3 s). Worker 30,321 B gzip /
+  30,720 B cap (399 B under; 94,717 B raw), `app.js` 33,238 B gzip, startup
+  47.2 kB, lazy 45.9 kB, client total 93.2 kB / 95 kB. No quiet-PC launch run;
+  no real phone; no restore drill on production; no new R2 spend.
+- Media limits: 25 MiB = 26,214,400 B media part per backup/content copy;
+  manifest 256 KiB; restore body 26 MiB; settings copy 64 KiB; last 8 copies.
+- Preview deploy `orbit-media-backup-20261226-preview`: published; `/build.json`
+  and `/api/health` returned `db6c4af0c0`; `/privacy` returned
+  `200 text/html; charset=utf-8`; `/migrations.json` returned 200 JSON with 137
+  SQL keys and 13 extension keys; unauthenticated `GET /api/backup` and
+  `POST /api/restore` returned 401. Preview is published on build `db6c4af0c0`.
+- Code commit `bb51f9c`; production was not deployed and stays on build
+  `2781f81a24`. No cap change, no schema migration, no new R2 copy.
+- Still to test by hand on a real phone: backup zip download/share sheet,
+  restore into an empty circle with photos and voice notes, rollback of deleted
+  media, the over-cap refusal message, and the missing-media warning
+  (`docs/PHONE_TEST.md` steps 14–18).
+
 ## Worker size fit (26 December 2026, build `035f3c28fc`)
 
 - Local checks: typecheck, build (30 kB Worker cap), `bun run check` (512

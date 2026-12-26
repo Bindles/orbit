@@ -3,20 +3,23 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest build `035f3c28fc` (version `0.9.0`), branch `main`, commit `e2b16c9`,
-with the Worker size fit that puts the trust slice under the unchanged 30 kB
-cap.
+Latest build `db6c4af0c0` (version `0.9.0`), branch `main`, commit `bb51f9c`,
+with circle media bytes in backup, restore and rollback under the same 30 kB
+Worker cap.
 
 - Production (live): https://orbit-1e0esj.freebuff.site/ (currently build `2781f81a24`)
-- Preview: https://orbit-1e0esj-preview.freebuff.site/ (published build `035f3c28fc`)
+- Preview: https://orbit-1e0esj-preview.freebuff.site/ (published build `db6c4af0c0`)
 
-Preview was published on build `035f3c28fc` with requestId
-`orbit-worker-cap-20261226-preview`; `/build.json` and `/api/health` returned
-`035f3c28fc`, `/privacy` returned HTML, `/migrations.json` returned the schema
-JSON, and unauthenticated `/api/backup` and `POST /api/restore` returned 401.
-Production stays on build `2781f81a24`.
+Preview was published on build `db6c4af0c0` with requestId
+`orbit-media-backup-20261226-preview`; `/build.json` and `/api/health` returned
+`db6c4af0c0`, `/privacy` returned `200 text/html; charset=utf-8`,
+`/migrations.json` returned `200 application/json` with 137 SQL keys and 13
+MIME extension keys, and unauthenticated `/api/backup` and `POST /api/restore`
+returned 401. Production stays on build `2781f81a24` and was not touched.
 
 ## Done
+
+- Media backup and rollback (26 December 2026, build `db6c4af0c0`, commit `bb51f9c`): **Backup circle** now downloads a ZIP with `backup.json` and every circle R2 object under `media/`; content saved copies are ZIPs at `b/<circle>/<id>.zip` with media; restore and rollback put media back with the same ids. Media part capped at **25 MiB = 26,214,400 B** per backup/content copy (`BACKUP_MEDIA_MAX`), manifest 256 KiB, restore body 26 MiB, settings copy 64 KiB; over the cap is refused with 413 `media_too_large` (**Media is over 25 MB.**), never a silent cut; missing media gets 400/409 `missing_media` (**Backup is missing a media file.**). Client download/restore handles ZIP bytes. Worker **30,321 B gzip** (94,717 B raw), **399 B under** the unchanged 30,720 B cap, after moving remaining prepared SQL and the MIME map into the static `src/migration-steps.json` asset; no feature removed. Sizes: `app.js` 33,238 B gzip, startup client 47.2 kB, lazy chunks+CSS 45.9 kB, client total **93.2 kB <= 95 kB**. Checks: typecheck, build and `bun run check` pass **517** (21 migration, 275 feature with 5 new media checks, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board 44 cards; full e2e **19/19** in Chromium, Firefox and WebKit (exit 0; WebKit 43.3 s). No quiet-PC cold run; no real phone pass; no restore drill on production; no new R2 spend. Limits in `docs/SECURITY.md`; plan in `docs/NEXT.md`; phone hand checks 14–18 in `docs/PHONE_TEST.md`.
 
 - Worker size fit (26 December 2026, build `035f3c28fc`): kept the 30 kB Worker cap and cut `worker.js` from 32,550 B to **30,568 B gzip** (152 B under 30,720 B; 105,304 B raw). Shared backup/restore/rollback validation and statement planning, one owner/rate gate and one saved-copy metadata parser; moved schema DDL to a static `migrations.json` fetched at boot with a smaller runner; shared auth/session cleanup statements; compacted push, ZIP and thumbnail code; served `/privacy` as a static asset; split Admin into two click-only chunks (`admin` 1.5 kB, `admintools` 1.9 kB gzip). Sizes: `app.js` 32.4 kB gzip (33,141 B), startup client 47.2 kB, lazy chunks+CSS 45.8 kB, client total **93.0 kB <= 95 kB**. Checks: typecheck, build and `bun run check` pass **512**; proof 6/6; board 44 cards; full e2e **19/19** in Chromium, Firefox and WebKit (141.1 s total). No quiet-PC cold run; no real phone; UI not clicked beyond existing e2e flows.
 
@@ -198,10 +201,10 @@ Production stays on build `2781f81a24`.
    D1 before a release, run a restore and rollback drill on preview with
    preview data, and set RPO/RTO. In-app backup and rollback are manual and
    include R2 media bytes under the 25 MiB media cap.
-5. **Deploy**: production is on build `2781f81a24`; build `035f3c28fc`
-   (Worker under the 30 kB cap, no approval needed) is pushed and its preview
-   deploy is verified in `docs/RELEASE.md`. Production deploy was not asked
-   for and was not run.
+5. **Deploy**: production is on build `2781f81a24`; build `db6c4af0c0`
+   (media in backup/rollback, Worker under the 30 kB cap, no approval needed)
+   is pushed as `bb51f9c` and its preview deploy is verified in
+   `docs/RELEASE.md`. Production deploy was not asked for and was not run.
 
 ## Open and known limits
 
