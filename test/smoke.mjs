@@ -619,6 +619,32 @@ const run = async () => {
       bootCheck.data.messages.length <= 120,
     String(bootCheck.status),
   )
+  const bootFull = await call('/api/boot', { token: t1 })
+  const bootHit = await call('/api/boot', { token: t1 })
+  ok(
+    'boot payload is cached for a short time and marked on the response',
+    bootFull.status === 200 &&
+      bootHit.status === 200 &&
+      bootFull.headers.get('x-orbit-boot') === 'full' &&
+      bootHit.headers.get('x-orbit-boot') === 'hit' &&
+      bootHit.text === bootFull.text &&
+      /no-store/.test(String(bootHit.headers.get('cache-control') || '')),
+    JSON.stringify([bootFull.headers.get('x-orbit-boot'), bootHit.headers.get('x-orbit-boot'), bootHit.headers.get('cache-control')]),
+  )
+  const cacheMsg = await call('/api/messages', {
+    method: 'POST',
+    token: t1,
+    body: { kind: 'text', body: 'cache invalidation check', clientId: 'smoke-boot-cache' },
+  })
+  const bootAfterWrite = await call('/api/boot', { token: t1 })
+  ok(
+    'a write clears the cached boot payload',
+    cacheMsg.status === 200 &&
+      bootAfterWrite.status === 200 &&
+      bootAfterWrite.headers.get('x-orbit-boot') === 'full' &&
+      bootAfterWrite.data.messages.some((m) => m.id === cacheMsg.data?.message?.id),
+    JSON.stringify([cacheMsg.status, bootAfterWrite.headers.get('x-orbit-boot')]),
+  )
   const sessionCookie = String(created.headers.get('set-cookie') || '').split(';')[0]
   ok('create sets an HttpOnly session cookie', /^orbit_session=/.test(sessionCookie), sessionCookie.slice(0, 20))
   const cookieMe = await call('/api/me', { headers: { cookie: sessionCookie } })

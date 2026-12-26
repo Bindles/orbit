@@ -3,6 +3,20 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.20] — 2026-12-26
+
+Boot spike fix, short boot cache and fast partial, local build `bfbf1200f9`.
+
+- **`/api/boot` cache**: full boot responses are cached for 10 seconds per session hash in memory and the edge Cache API; a hit skips the schema check and D1 and returns `x-orbit-boot: hit`. Any successful non-GET API write bumps the generation and clears the memory cache; browser responses stay `cache-control: no-store`.
+- **Boot split**: auth, members, messages, pinned, moments and reserved seats form the core; counts, sparks and the random old-memory query run in parallel. If extras take over 250 ms, boot returns the core payload with `x-orbit-boot: partial` and `partial: true`; the full payload finishes in the background and fills the cache.
+- **Cause**: 20 warm production calls before the fix were 110–152 ms (median 119 ms); query work and 8,330 B JSON are not slow. The 5,969 ms spike appeared on a new-context first boot; the remaining cold-isolate work is the schema D1 read and first D1 round trip (cold start), not a reproducible query, JSON or lock wait. Added `Server-Timing` headers (`boot;dur`, `boot-db;dur`).
+- **Live proof**: production 20 calls — first full 132 ms (server 98 ms), 19 hits 15–31 ms, median 22 ms, **slowest 132 ms**; preview 20 calls — first 106 ms, 19 hits 18–32 ms, slowest 106 ms. Temporary circles deleted (200/401).
+- **Live launch (5 warm-browser trials, emulation, PC busy)**: cold FCP **196 ms** median (192–252 ms), cold room title **382 ms** median (304–1,000 ms), repeat room title **121 ms** median (116–135 ms); cold `/api/boot` TTFB 36–364 ms, repeat 22–43 ms. Cold launch targets met; not a real phone, no phone attached.
+- **Fresh browser cold check**: earlier 3.4–4.7 s first paint did not reproduce. Fresh Chromium to static `/privacy` (no Orbit JS) took 444 ms FCP; fresh Orbit took 236–416 ms FCP; the old fresh-launch script's first trial was 332 ms. Conclusion: Chromium process startup / transient PC load, not Orbit work; no Orbit cut made.
+- **Sizes**: `app.js` 33,014 B gzip; startup client 46.9 kB / 55 kB; lazy 44.8 kB / 55 kB; total shipped **91.6 kB <= 95 kB**; Worker **29.6 kB / 30 kB**.
+- **Checks**: `bun run check` passes 491 (21 migration, 252 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17); proof 6/6; **full WebKit e2e passed 18/18** on the final build (61.5 s test time). Local perf failed under Fortnite + `rustc` load (last run: FCP 296 ms, room 844 ms, People 150 ms) and was discarded; startup bytes pass at 42,619–42,622 B median. Quiet-PC perf reruns are still needed.
+- **Deployed**: preview and production both publish `bfbf1200f9`; `/build.json` and `/api/health` checked on both.
+
 ## [1.3.19] — 2026-12-26
 
 Live cold launch, asset caching and slim service worker, local build `b49548c176`.

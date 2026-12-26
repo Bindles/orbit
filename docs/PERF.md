@@ -494,3 +494,99 @@ reported rather than hidden.
 4. **Worker boot:** `boot()` in `src/worker.ts` awaits only the schema migration
    and runs the expiry sweep with `ctx.waitUntil`, removing a serial D1 round trip
    from the first cold request.
+
+## Boot spike fix, boot cache and fresh-browser cold check (26 December 2026)
+
+Build `bfbf1200f9` against `b49548c176`.
+
+### What the 5,969 ms `/api/boot` spike was
+
+- Before this change, **20 warm production calls** took **110–152 ms** (median
+  119 ms), response **8,330 B**, with no slow request. The 9-query batch and JSON
+  serialization are not slow in steady state.
+- On the new build, `Server-Timing` shows the full server work at **77–98 ms**
+  for a fresh call. The spike happened on a **new browser context's first boot**
+  request and did not reproduce on warm calls. The extra work on a new Worker
+  isolate is the serial schema-version D1 read in `boot()` before the first D1
+  batch (cold start / first D1 round trip), not query cost, JSON size or a lock
+  wait that we could reproduce. Worker logs for the exact platform event were
+  not available, so this is stated as the remaining cold path, not proven to the
+  millisecond.
+- The fix makes the cold path cheap and keeps slow work from blocking the room:
+  **short cache + parallel core/extras + fast partial**.
+
+### What changed
+
+1. **10-second boot cache per session hash.** A fresh response is kept in memory
+   and in the edge Cache API. The key is the SHA-256 session hash plus a write
+   generation (never the raw token). Cache hits return `x-orbit-boot: hit` and
+   skip both the schema check and D1. Any successful non-GET API write bumps the
+   generation and clears the memory cache, so the same isolate never serves data
+   from before that write. Responses to the browser stay `cache-control: no-store`.
+2. **Core and extras run in parallel.** Auth, members, recent messages, pinned,
+   moments and reserved seats paint the room. Counts, spark ids and the random
+   old-memory query (`ORDER BY RANDOM()`) run beside them.
+3. **Fast partial instead of waiting.** If extras are not ready within **250 ms**
+   of the core, `/api/boot` returns the core payload immediately with
+   `x-orbit-boot: partial` and `partial: true` (empty counts/sparks/memories).
+   The full payload finishes in the background and fills the cache for the next
+   request. A failed extras query is logged and does not fail boot.
+4. **Timing headers.** `/api/boot` returns `server-timing: boot;dur=…, boot-db;dur=…`
+   for measurement. `/api/boot` cache hits now bypass the earlier `await boot()`
+   schema check in the request handler.
+
+### Live proof (10+ calls, slowest shown)
+
+| Check | Before (`b49548c176`) | After (`bfbf1200f9`) |
+| --- | ---: | ---: |
+| Production 20 calls: first / rest | — | **132 ms** full (server 98 ms) / **15–31 ms** hits |
+| Production 20 calls: median / **slowest** | 119 ms warm (no spike in this probe) | **22 ms** / **132 ms** |
+| Preview 20 calls: first / rest / slowest | — | 106 ms / 18–32 ms / **106 ms** |
+| Boot response bytes | 8,330 B | 8,330 B |
+| Cold launch FCP, 5 warm-browser trials | 248 ms median | **196 ms** median (192–252 ms) |
+| Cold room title, 5 trials | 477 ms median (one 6,613 ms spike) | **382 ms** median (304–1,000 ms) |
+| Repeat room title, 5 trials | 170 ms median (126–231 ms) | **121 ms** median (116–135 ms) |
+| Cold `/api/boot` TTFB, 5 trials | 112–193 ms typical, one 5,969 ms | **36–364 ms**; later trials hit the 10 s cache |
+| Repeat `/api/boot` TTFB | not cached | **22–43 ms** |
+
+Production and preview probes created a temporary circle with 30 seeded
+messages and deleted it afterwards (delete 200, old token 401). Live launch
+trials also deleted their temporary circle (200/401). The PC was still busy
+with Fortnite and `rustc`; this is **Chromium Pixel 7 emulation, not a real
+phone**. Cold launch on this build now has a 10 s cached boot, so later trials
+within that window skip D1; the first trial in each batch pays the full path.
+
+### Fresh browser-process cold check (3.4–4.7 s earlier)
+
+Earlier two first cold trials took 3,432 and 4,672 ms to FCP while app requests
+finished in ≤330 ms. New probes could not reproduce it:
+
+- Fresh Chromium to the **static `/privacy` page** (no Orbit JavaScript) took
+  **444 ms** FCP / 465 ms wall on its first navigation; later fresh launches
+  were 254–285 ms wall. Nav TTFB was 45–56 ms.
+- Fresh Chromium to **Orbit** (build `bfbf1200f9`) took **248, 236 and 416 ms**
+  FCP (walls 475, 407 and 690 ms); the old fresh-launch script's first cold trial
+  now took **332 ms** FCP / 589 ms wall (next two 196 and 244 ms FCP).
+- The static page and Orbit both pay first-navigation browser-process cost, and
+  the 3.4–4.7 s case did not return when load changed. Conclusion: **Chromium
+  process startup / transient PC load, not Orbit work**; no Orbit code was cut
+  for this. Still emulation on a busy PC.
+
+### Local gates and checks on this build
+
+- Startup bytes cold: **42,619 B** median (range 42,574–42,657 B), 4 requests —
+  **PASS**, under the 43,000 B gate. A later loaded run measured 42,622 B median
+  (42,576–42,658 B), also pass.
+- `bun run perf:launch` was attempted three times under Fortnite + `rustc` load
+  and failed each time (last run: cold FCP **296 ms**, cold room **844 ms**,
+  People **150 ms**; startup bytes pass). Those loaded runs are **discarded**;
+  a quiet-PC rerun is still needed for the FCP, room and People gates.
+- **Full WebKit e2e on the final build passed 18/18** (61.5 s test time,
+  81.8 s including the local server) even with Fortnite running. Chromium 18/18
+  and Firefox 18/18 passed on the prior build; the full three-browser run on
+  this final build was not repeated after WebKit went green.
+- `bun run check` passes **491** checks (21 migration, 252 feature, 157 smoke,
+  M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 19/19, M7 17/17). Smoke now
+  checks boot cache hit plus write invalidation. `bun run test:proof` passes 6/6.
+- `app.js` 33,014 B gzip; startup client 46.9 kB / 55 kB; lazy 44.8 kB / 55 kB;
+  total shipped **91.6 kB ≤ 95 kB**; Worker **29.6 kB / 30 kB**.

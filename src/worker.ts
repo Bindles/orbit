@@ -335,6 +335,99 @@ function boot(env: Env, ctx: ExecutionContext): Promise<void> {
   return booted
 }
 
+// A short-lived boot cache keeps repeat opens and fresh tabs off D1. The key
+// carries only the session token hash (never the token), and every write bumps
+// the generation so the same isolate never serves data from before that write.
+// The edge copy lets another isolate skip even the schema check while fresh.
+const BOOT_CACHE_TTL_MS = 10_000
+const BOOT_CACHEABLE_LIMIT = 60
+const BOOT_EXTRAS_GRACE_MS = 250
+const bootMemCache = new Map<string, { at: number; body: string }>()
+let bootGeneration = 0
+
+type EdgeCache = {
+  match(req: Request): Promise<Response | undefined>
+  put(req: Request, res: Response): Promise<void>
+}
+
+function bootEdgeCache(): EdgeCache | null {
+  try {
+    const c = (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches?.default
+    return c || null
+  } catch {
+    return null
+  }
+}
+
+const bootCacheRequest = (generation: number, hash: string, limit: number, origin: string) =>
+  new Request(`${origin}/__orbit_boot_cache/v1/${generation}/${hash}/${limit}`)
+
+async function readBootCache(hash: string, limit: number, origin: string): Promise<string | null> {
+  const now = Date.now()
+  const key = `${bootGeneration}:${hash}:${limit}:${origin}`
+  const mem = bootMemCache.get(key)
+  if (mem) {
+    if (now - mem.at < BOOT_CACHE_TTL_MS) return mem.body
+    bootMemCache.delete(key)
+  }
+  const edge = bootEdgeCache()
+  if (!edge) return null
+  try {
+    const res = await edge.match(bootCacheRequest(bootGeneration, hash, limit, origin))
+    if (!res) return null
+    const at = Number(res.headers.get('x-orbit-cached-at') || 0)
+    const body = await res.text()
+    if (!at || now - at >= BOOT_CACHE_TTL_MS) return null
+    if (bootMemCache.size > 200) bootMemCache.clear()
+    bootMemCache.set(key, { at, body })
+    return body
+  } catch {
+    return null
+  }
+}
+
+async function writeBootCache(
+  hash: string,
+  limit: number,
+  origin: string,
+  generation: number,
+  body: string,
+): Promise<void> {
+  if (generation !== bootGeneration) return
+  const at = Date.now()
+  const key = `${generation}:${hash}:${limit}:${origin}`
+  if (bootMemCache.size > 200) bootMemCache.clear()
+  bootMemCache.set(key, { at, body })
+  const edge = bootEdgeCache()
+  if (!edge) return
+  try {
+    await edge.put(
+      bootCacheRequest(generation, hash, limit, origin),
+      new Response(body, {
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': `public, max-age=${Math.ceil(BOOT_CACHE_TTL_MS / 1000)}`,
+          'x-orbit-cached-at': String(at),
+        },
+      }),
+    )
+  } catch {
+    // The edge cache is an optimization; a failed put must not fail the boot.
+  }
+}
+
+function bootJson(body: string, mode: string, started: number, dbMs: number): Response {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-orbit-boot': mode,
+      'server-timing': `boot;dur=${Math.round(performance.now() - started)}, boot-db;dur=${Math.round(dbMs)}`,
+    },
+  })
+}
+
 /* ------------------------------------------------------------------ */
 /* rate limiting                                                      */
 /* ------------------------------------------------------------------ */
@@ -1689,13 +1782,44 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/boot' && method === 'GET') {
+    const started = performance.now()
     const raw = url.searchParams.get('limit')
     const asked = raw === null || raw.trim() === '' ? NaN : Number(raw)
     const limit = Number.isFinite(asked) ? Math.min(120, Math.max(10, Math.trunc(asked))) : 60
     const now = Date.now()
     const ref = await tokenRef(req)
     if (!ref) return fail('unauthorized', 401)
-    const parts = await env.DB.batch([
+    const generation = bootGeneration
+    const cacheable = limit === BOOT_CACHEABLE_LIMIT
+    if (cacheable) {
+      const hit = await readBootCache(ref.hash, limit, origin)
+      if (hit) return bootJson(hit, 'hit', started, 0)
+    }
+    // A cache hit needs neither the schema check nor D1. On a miss, make sure
+    // the schema is ready first (a fresh database still migrates before use).
+    await boot(env, ctx)
+    const dbStart = performance.now()
+    // Counts, spark ids and the random old-memory pick are not needed to paint
+    // the room. Start them beside the core batch so a slow extras query can
+    // return a fast partial instead of holding the whole first screen.
+    const extrasPromise = env.DB.batch([
+      env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN kind != 'system' THEN 1 ELSE 0 END), 0) AS messages,
+           COALESCE(SUM(CASE WHEN kind = 'photo' THEN 1 ELSE 0 END), 0) AS photos
+         FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND deleted = 0`,
+      ).bind(ref.hash),
+      env.DB.prepare(
+        `SELECT id, created_at FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND kind = 'spark' AND deleted = 0 ORDER BY created_at DESC LIMIT 20`,
+      ).bind(ref.hash),
+      env.DB.prepare(
+        `SELECT * FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND deleted = 0 AND kind IN ('text','pulse','spark') AND created_at < ? ORDER BY RANDOM() LIMIT 6`,
+      ).bind(ref.hash, now - 3 * 86400000),
+    ]).catch((e) => {
+      console.error('orbit boot extras error', e)
+      return null
+    })
+    const core = await env.DB.batch([
       env.DB.prepare(AUTH_SQL).bind(ref.hash),
       env.DB.prepare(
         `SELECT * FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NULL ORDER BY created_at ASC`,
@@ -1710,34 +1834,21 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         `SELECT * FROM moments WHERE circle_id = ${CIRCLE_BY_SESSION} AND done = 0 ORDER BY at IS NULL, at ASC, created_at ASC LIMIT 40`,
       ).bind(ref.hash),
       env.DB.prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN kind != 'system' THEN 1 ELSE 0 END), 0) AS messages,
-           COALESCE(SUM(CASE WHEN kind = 'photo' THEN 1 ELSE 0 END), 0) AS photos
-         FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND deleted = 0`,
-      ).bind(ref.hash),
-      env.DB.prepare(
-        `SELECT id, created_at FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND kind = 'spark' AND deleted = 0 ORDER BY created_at DESC LIMIT 20`,
-      ).bind(ref.hash),
-      env.DB.prepare(
-        `SELECT * FROM messages WHERE circle_id = ${CIRCLE_BY_SESSION} AND deleted = 0 AND kind IN ('text','pulse','spark') AND created_at < ? ORDER BY RANDOM() LIMIT 6`,
-      ).bind(ref.hash, now - 3 * 86400000),
-      env.DB.prepare(
         `SELECT id, name, hue, removed_at FROM members WHERE circle_id = ${CIRCLE_BY_SESSION} AND removed_at IS NOT NULL AND removed_at > ? ORDER BY removed_at ASC, created_at ASC`,
       ).bind(ref.hash, now - RESERVE_TTL),
     ])
-    const session = resolveAuth(env, ctx, ref, parts[0])
+    const session = resolveAuth(env, ctx, ref, core[0])
     if (!session) return fail('unauthorized', 401)
     const { member, circle } = session
-    const rows = resultRows<MessageRow>(parts[2]).slice().reverse().filter(isOpenMsg)
-    const pinnedRow = resultRows<MessageRow>(parts[3])[0]
-    const countRow = (resultRows<Record<string, unknown>>(parts[5])[0] || {}) as Record<string, unknown>
-    return json({
+    const rows = resultRows<MessageRow>(core[2]).slice().reverse().filter(isOpenMsg)
+    const pinnedRow = resultRows<MessageRow>(core[3])[0]
+    const base = {
       me: selfOut(member),
       circle: circleOut(circle),
-      members: withPlaces(member, resultRows<MemberRow>(parts[1])),
+      members: withPlaces(member, resultRows<MemberRow>(core[1])),
       messages: await Promise.all(rows.map((r) => messageOut(env, origin, r))),
       pinned: pinnedRow ? await messageOut(env, origin, pinnedRow) : null,
-      moments: resultRows<any>(parts[4]).map((m) => ({
+      moments: resultRows<any>(core[4]).map((m) => ({
         id: m.id,
         title: m.title,
         at: m.at,
@@ -1745,12 +1856,44 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         createdBy: m.created_by,
         createdAt: m.created_at,
       })),
-      counts: { messages: Number(countRow.messages) || 0, photos: Number(countRow.photos) || 0 },
-      sparks: resultRows<{ id: string; created_at: number }>(parts[6]).map((r) => ({ id: r.id, createdAt: r.created_at })),
-      memories: await Promise.all(resultRows<MessageRow>(parts[7]).map((r) => messageOut(env, origin, r))),
-      reserved: reservedOut(resultRows<ReservedRow>(parts[8])),
+      reserved: reservedOut(resultRows<ReservedRow>(core[5])),
       config: publicConfig(env),
-    })
+    }
+    const extras = await Promise.race([
+      extrasPromise,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), BOOT_EXTRAS_GRACE_MS)),
+    ])
+    const fullFrom = async (parts: D1Result[]) => {
+      const countRow = (resultRows<Record<string, unknown>>(parts[0])[0] || {}) as Record<string, unknown>
+      return JSON.stringify({
+        ...base,
+        counts: { messages: Number(countRow.messages) || 0, photos: Number(countRow.photos) || 0 },
+        sparks: resultRows<{ id: string; created_at: number }>(parts[1]).map((r) => ({ id: r.id, createdAt: r.created_at })),
+        memories: await Promise.all(resultRows<MessageRow>(parts[2]).map((r) => messageOut(env, origin, r))),
+      })
+    }
+    if (!extras) {
+      const partial = JSON.stringify({
+        ...base,
+        counts: { messages: 0, photos: 0 },
+        sparks: [],
+        memories: [],
+        partial: true,
+      })
+      if (cacheable) {
+        ctx.waitUntil(
+          extrasPromise
+            .then(async (done) => {
+              if (done) await writeBootCache(ref.hash, limit, origin, generation, await fullFrom(done))
+            })
+            .catch(() => undefined),
+        )
+      }
+      return bootJson(partial, 'partial', started, performance.now() - dbStart)
+    }
+    const body = await fullFrom(extras)
+    if (cacheable) await writeBootCache(ref.hash, limit, origin, generation, body)
+    return bootJson(body, 'full', started, performance.now() - dbStart)
   }
 
   if (path === '/api/messages' && method === 'GET') {
@@ -3366,8 +3509,16 @@ export default {
           url.pathname !== '/api/config' &&
           !url.pathname.startsWith('/api/m/') &&
           !url.pathname.startsWith('/api/t/')
-        if (needsDb) await boot(env, ctx)
-        return secure(await api(req, env, ctx, url), req, url)
+        // A boot cache hit needs no schema check or D1; the boot route checks
+        // the cache first and calls boot() itself on a miss.
+        const bootRoute = url.pathname === '/api/boot' && method === 'GET'
+        if (needsDb && !bootRoute) await boot(env, ctx)
+        const res = await api(req, env, ctx, url)
+        if (method !== 'GET' && res.status < 400) {
+          bootGeneration++
+          bootMemCache.clear()
+        }
+        return secure(res, req, url)
       } catch (e) {
         console.error('orbit api error', url.pathname, e)
         return secure(fail('server_error', 500), req, url)
