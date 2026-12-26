@@ -110,6 +110,98 @@ const resetLocalAttempts = () =>
     return true
   })
 
+function crc32(buf) {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i]
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+/** Read a store-only zip's central directory (no data descriptor required). */
+function readZip(buf) {
+  let eocd = -1
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) throw new Error('no end of central directory')
+  const count = buf.readUInt16LE(eocd + 10)
+  let at = buf.readUInt32LE(eocd + 16)
+  const entries = new Map()
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error('bad central header')
+    const size = buf.readUInt32LE(at + 24)
+    const nameLen = buf.readUInt16LE(at + 28)
+    const extraLen = buf.readUInt16LE(at + 30)
+    const commentLen = buf.readUInt16LE(at + 32)
+    const offset = buf.readUInt32LE(at + 42)
+    const name = buf.subarray(at + 46, at + 46 + nameLen).toString('utf8')
+    at += 46 + nameLen + extraLen + commentLen
+    if (buf.readUInt32LE(offset) !== 0x04034b50) throw new Error('bad local header')
+    const start = offset + 30 + buf.readUInt16LE(offset + 26) + buf.readUInt16LE(offset + 28)
+    entries.set(name, buf.subarray(start, start + size))
+  }
+  return entries
+}
+
+/** Build a small store-only zip for restore tests. */
+function makeZip(entries) {
+  const parts = []
+  const central = []
+  let offset = 0
+  for (const [name, data] of entries) {
+    const n = Buffer.from(name)
+    const d = Buffer.from(data)
+    const crc = crc32(d)
+    const local = Buffer.alloc(30 + n.length)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(0, 8)
+    local.writeUInt16LE(0x21, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(d.length, 18)
+    local.writeUInt32LE(d.length, 22)
+    local.writeUInt16LE(n.length, 26)
+    n.copy(local, 30)
+    const cen = Buffer.alloc(46 + n.length)
+    cen.writeUInt32LE(0x02014b50, 0)
+    cen.writeUInt16LE(20, 4)
+    cen.writeUInt16LE(20, 6)
+    cen.writeUInt16LE(0, 8)
+    cen.writeUInt16LE(0, 10)
+    cen.writeUInt16LE(0x21, 14)
+    cen.writeUInt32LE(crc, 16)
+    cen.writeUInt32LE(d.length, 20)
+    cen.writeUInt32LE(d.length, 24)
+    cen.writeUInt16LE(n.length, 28)
+    cen.writeUInt32LE(offset, 42)
+    n.copy(cen, 46)
+    parts.push(local, d)
+    central.push(cen)
+    offset += local.length + d.length
+  }
+  const csize = central.reduce((a, c) => a + c.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(csize, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...parts, ...central, end])
+}
+
+const postRaw = (p, bytes, token, type = 'application/zip') =>
+  fetch(BASE + p, {
+    method: 'POST',
+    headers: { origin: BASE, authorization: 'Bearer ' + token, 'content-type': type },
+    body: bytes,
+  })
+
 const owner = await post('/api/circle', { name: 'Owner', circleName: 'Feature Lab' }).then((r) => r.json())
 const code = owner.circle.code
 const a = await post('/api/join', { code, name: 'Ava' }).then((r) => r.json())
@@ -1724,35 +1816,58 @@ const trMsg = await post('/api/messages', { kind: 'text', body: 'backup hello', 
 const trMateMsg = await post('/api/messages', { kind: 'text', body: 'mate note' }, trMate.token).then((r) => r.json())
 const trMoment = await post('/api/moments', { title: 'Backup moment', at: Date.now() + 3600000 }, trMate.token).then((r) => r.json())
 await post(`/api/messages/${trMsg.message.id}/react`, { emoji: '❤️' }, trMate.token)
+const trUpload = await fetch(BASE + '/api/media', {
+  method: 'POST',
+  headers: { ...H(tr.token), 'content-type': 'image/png' },
+  body: pngBytes,
+}).then((r) => r.json())
+const trPhoto = await post(
+  '/api/messages',
+  { kind: 'photo', mediaKey: trUpload.key, meta: { w: 1, h: 1 }, clientId: 'trust-photo' },
+  tr.token,
+).then((r) => r.json())
+const trMediaName = `media/${trUpload.key.split('/').slice(2).join('/')}`
 const trBackupRes = await get('/api/backup', tr.token)
-const trBackupText = await trBackupRes.text()
-const trBackup = JSON.parse(trBackupText || 'null')
+const trBackupBytes = Buffer.from(await trBackupRes.arrayBuffer())
+let trBackupZip = null
+let trBackup = null
+try {
+  trBackupZip = readZip(trBackupBytes)
+  trBackup = JSON.parse(trBackupZip.get('backup.json')?.toString('utf8') || 'null')
+} catch {
+  /* reported by the check below */
+}
+const trBackupText = JSON.stringify(trBackup)
 check(
-  'owner backup exports room, members, messages and moments without secrets',
+  'owner backup exports room, members, messages, moments and media bytes under media/ without secrets',
   trBackupRes.status === 200 &&
+    (trBackupRes.headers.get('content-type') || '').includes('application/zip') &&
     trBackup?.format === 'orbit-backup' &&
-    trBackup.version === 1 &&
+    trBackup.version === 2 &&
     trBackup.circle?.name === 'Backup Lab' &&
     trBackup.circle?.atmo === 'dawn' &&
     trBackup.members?.length === 2 &&
     trBackup.messages?.some((m) => m.body === 'backup hello') &&
     trBackup.messages?.some((m) => m.body === 'mate note') &&
+    trBackup.messages?.some((m) => m.media_key === trUpload.key) &&
     trBackup.moments?.some((m) => m.title === 'Backup moment') &&
+    trBackupZip?.has(trMediaName) &&
+    Buffer.compare(trBackupZip.get(trMediaName), pngBytes) === 0 &&
     !trBackupText.includes(tr.token) &&
     !trBackupText.includes(trMate.token) &&
     !trBackupText.includes('token_hash') &&
     !trBackupText.includes('signInKey') &&
     !trBackupText.includes('recovery_hash'),
-  [trBackupRes.status, trBackup?.circle, trBackup?.members?.length, trBackup?.messages?.length],
+  [trBackupRes.status, trBackup?.version, trBackup?.media?.length, trBackupZip ? [...trBackupZip.keys()] : null],
 )
 check(
   'non-owner cannot export, restore or list saved copies',
   (await get('/api/backup', trMate.token)).status === 403 &&
-    (await post('/api/restore', trBackup, trMate.token)).status === 403 &&
+    (await postRaw('/api/restore', trBackupBytes, trMate.token)).status === 403 &&
     (await get('/api/rollback', trMate.token)).status === 403,
 )
 const trTarget = await post('/api/circle', { name: 'Restore Owner', circleName: 'Empty Target' }).then((r) => r.json())
-const trRestore = await post('/api/restore', trBackup, trTarget.token)
+const trRestore = await postRaw('/api/restore', trBackupBytes, trTarget.token)
 const trRestoreBody = await trRestore.json()
 const trBoot = await get('/api/boot', trTarget.token).then((r) => r.json())
 check(
@@ -1761,6 +1876,7 @@ check(
     trRestoreBody.restored?.messages === trBackup.messages.length &&
     trRestoreBody.restored?.moments === trBackup.moments.length &&
     trRestoreBody.restored?.members === 2 &&
+    trRestoreBody.restored?.media === 1 &&
     trBoot.circle?.name === 'Backup Lab' &&
     trBoot.circle?.atmo === 'dawn' &&
     trBoot.members?.length === 2 &&
@@ -1771,12 +1887,49 @@ check(
     trBoot.moments?.some((m) => m.title === 'Backup moment'),
   [trRestore.status, trRestoreBody, trBoot.circle, trBoot.members?.length, trBoot.messages?.length],
 )
+const trRestoredPhoto = trBoot.messages?.find((m) => m.kind === 'photo')
+const trRestoredRes = trRestoredPhoto?.mediaUrl ? await fetch(BASE + trRestoredPhoto.mediaUrl) : null
+const trRestoredBytes = trRestoredRes ? Buffer.from(await trRestoredRes.arrayBuffer()) : Buffer.alloc(0)
+check(
+  'restore puts media back with the same id so messages show it',
+  !!trRestoredPhoto?.mediaUrl &&
+    trRestoredPhoto.mediaUrl.includes(`/api/m/m/${trTarget.circle.id}/`) &&
+    trRestoredPhoto.mediaUrl.includes(trUpload.key.split('/').pop()) &&
+    trRestoredRes?.status === 200 &&
+    Buffer.compare(trRestoredBytes, pngBytes) === 0,
+  [trRestoredPhoto?.mediaUrl, trRestoredRes?.status, trRestoredBytes.length],
+)
 check(
   'restored owner keeps the admin role while other restored members have no login key',
   (await get('/api/admin', trTarget.token)).status === 200 && trRestoreBody.restored?.atmo === 'dawn',
 )
-const trNonEmpty = await post('/api/restore', trBackup, trTarget.token)
+const trNonEmpty = await postRaw('/api/restore', trBackupBytes, trTarget.token)
 check('restore refuses a non-empty circle', trNonEmpty.status === 409 && (await trNonEmpty.json()).error === 'circle_not_empty', trNonEmpty.status)
+const trMissingTarget = await post('/api/circle', { name: 'Missing Owner', circleName: 'Missing Media Target' }).then((r) => r.json())
+const trMissingZip = makeZip([...trBackupZip.entries()].filter(([name]) => name !== trMediaName))
+const trMissing = await postRaw('/api/restore', trMissingZip, trMissingTarget.token)
+const trMissingBody = await trMissing.json()
+const trMissingBoot = await get('/api/boot', trMissingTarget.token).then((r) => r.json())
+check(
+  'restore reports a media item missing from the backup file and writes nothing',
+  trMissing.status === 400 &&
+    trMissingBody.error === 'missing_media' &&
+    trMissingBody.missing?.includes(trUpload.key) &&
+    trMissingBoot.circle?.name === 'Missing Media Target' &&
+    !trMissingBoot.messages?.some((m) => m.body === 'backup hello'),
+  [trMissing.status, trMissingBody, trMissingBoot.circle?.name],
+)
+const trCapTarget = await post('/api/circle', { name: 'Cap Owner', circleName: 'Media Cap Target' }).then((r) => r.json())
+const trCapZip = makeZip([
+  ['backup.json', Buffer.from(JSON.stringify({ ...trBackup, media: [{ key: trUpload.key, type: 'image/png', size: 25 * 1024 * 1024 + 1 }] }))],
+])
+const trCapRes = await postRaw('/api/restore', trCapZip, trCapTarget.token)
+const trCapBody = await trCapRes.json()
+check(
+  'restore refuses a file over the 25 MiB media cap',
+  trCapRes.status === 413 && trCapBody.error === 'media_too_large',
+  [trCapRes.status, trCapBody],
+)
 const trBadJson = await fetch(BASE + '/api/restore', { method: 'POST', headers: H(tr.token), body: '{broken' })
 const trBadFormat = await post('/api/restore', { format: 'other', version: 1 }, tr.token)
 const trBadRow = await post('/api/restore', { ...trBackup, messages: [{ id: 'm_x', member_id: 'u_missing', kind: 'text', seq: 2, created_at: 1 }] }, tr.token)
@@ -1811,6 +1964,27 @@ const bigSeeded = await localDb((db) => {
 const bigBackup = await get('/api/backup', bigCircle.token)
 check('export refuses a circle over the message cap', bigSeeded && bigBackup.status === 413 && (await bigBackup.json()).error === 'backup_too_large', bigBackup.status)
 await delReq('/api/circle', bigCircle.token)
+const capCircle = await post('/api/circle', { name: 'Cap Owner', circleName: 'Media Cap Lab' }).then((r) => r.json())
+const bigPart = Buffer.alloc(9 * 1024 * 1024, 7)
+for (let i = 0; i < 3; i++) {
+  const up = await fetch(BASE + '/api/media', {
+    method: 'POST',
+    headers: { ...H(capCircle.token), 'content-type': 'audio/webm' },
+    body: bigPart,
+  })
+  if (up.status !== 200) throw new Error('media cap seed upload failed: ' + up.status)
+}
+const capBackup = await get('/api/backup', capCircle.token)
+const capWipe = await post('/api/me/delete-data', {}, capCircle.token)
+check(
+  'backup and content rollback refuse a circle over the 25 MiB media cap instead of dropping media',
+  capBackup.status === 413 &&
+    (await capBackup.json()).error === 'media_too_large' &&
+    capWipe.status === 413 &&
+    (await capWipe.json()).error === 'media_too_large',
+  [capBackup.status, capWipe.status],
+)
+await delReq('/api/circle', capCircle.token)
 
 // Saved copies and rollback: settings and content cleanups save a copy first.
 const rb = await post('/api/circle', { name: 'Roll Owner', circleName: 'Rollback Lab' }).then((r) => r.json())
@@ -1839,13 +2013,28 @@ check(
 )
 const rbOwnerMsg = await post('/api/messages', { kind: 'text', body: 'rollback owner note' }, rb.token).then((r) => r.json())
 const rbMateMsg = await post('/api/messages', { kind: 'text', body: 'rollback mate secret' }, rbMate.token).then((r) => r.json())
+const rbUpload = await fetch(BASE + '/api/media', {
+  method: 'POST',
+  headers: { ...H(rbMate.token), 'content-type': 'image/png' },
+  body: pngBytes,
+}).then((r) => r.json())
+const rbPhoto = await post(
+  '/api/messages',
+  { kind: 'photo', mediaKey: rbUpload.key, meta: { w: 1, h: 1 }, clientId: 'rollback-photo' },
+  rbMate.token,
+).then((r) => r.json())
+const rbPhotoUrl = rbPhoto.message?.mediaUrl
 await post('/api/moments', { title: 'Rollback mate plan', at: Date.now() + 3600000 }, rbMate.token)
 const rbWipe = await post('/api/me/delete-data', {}, rbMate.token)
+const rbMediaGone = rbPhotoUrl ? await fetch(BASE + rbPhotoUrl) : { status: 0 }
 const rbList2 = await get('/api/rollback', rb.token).then((r) => r.json())
 const rbWipeCopy = rbList2.copies?.find((c) => c.kind === 'content' && /delete my data/.test(c.label || ''))
 const rbWipeRestore = await post(`/api/rollback/${rbWipeCopy?.id}/restore`, {}, rb.token)
+const rbWipeRestoreBody = await rbWipeRestore.json()
 const rbHist = await get('/api/messages?limit=50', rb.token).then((r) => r.json())
 const rbMoments = await get('/api/moments', rb.token).then((r) => r.json())
+const rbMediaBack = rbPhotoUrl ? await fetch(BASE + rbPhotoUrl) : null
+const rbMediaBytes = rbMediaBack ? Buffer.from(await rbMediaBack.arrayBuffer()) : Buffer.alloc(0)
 check(
   'delete-my-data cleanup is saved before it runs and can be rolled back',
   rbWipe.status === 200 &&
@@ -1857,6 +2046,14 @@ check(
     rbHist.messages?.some((m) => m.body === 'rollback owner note') &&
     !!rbOwnerMsg.message?.id,
   [rbWipe.status, rbWipeCopy, rbWipeRestore.status, rbHist.messages?.length, rbMoments.moments?.length],
+)
+check(
+  'content rollback brings deleted media bytes back with the same id',
+  rbMediaGone.status === 404 &&
+    rbWipeRestoreBody.media === 1 &&
+    rbMediaBack?.status === 200 &&
+    Buffer.compare(rbMediaBytes, pngBytes) === 0,
+  [rbMediaGone.status, rbWipeRestoreBody, rbMediaBack?.status, rbMediaBytes.length],
 )
 await post('/api/messages', { kind: 'text', body: 'remove cleanup text' }, rbMate.token)
 await post('/api/moments', { title: 'Remove cleanup plan', at: Date.now() + 3600000 }, rbMate.token)

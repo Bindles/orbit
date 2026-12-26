@@ -49,7 +49,7 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - size: M
 - done-when: D1 export and an independent R2 object copy are scheduled. Restoring D1 and media to preview is tested. If an independent media copy is not possible, record the accepted media RPO in writing. RPO (most data we can lose) and RTO (time to restore) are written down.
 - next: Export D1, restore it on preview, decide where R2 copies live, and write RPO/RTO in `docs/OPERATIONS.md`.
-- note: Partial in build `2781f81a24` (26 December 2026): owner-only bounded circle backup/restore (room, active members, messages, moments; 256 KiB, 1,000 messages, 200 moments, 6 members) and R2 saved copies for rollback are built and tested locally. Media bytes are not copied, no schedule or preview restore drill yet, RPO/RTO still unset.
+- note: Partial in builds `2781f81a24` and `db6c4af0c0` (26 December 2026): owner-only bounded circle backup/restore (room, active members, messages, moments; 256 KiB manifest, 1,000 messages, 200 moments, 6 members) and R2 saved copies for rollback are built and tested locally, and now include circle R2 media bytes under a 25 MiB media cap per backup/content copy (over cap refused with `media_too_large`; missing media reported). No schedule or preview restore drill yet, RPO/RTO still unset.
 
 ### U4 — Push on/off control
 - milestone: M2

@@ -60,40 +60,66 @@ export function openAdmin() {
       if (backupBtn.disabled) return
       backupBtn.disabled = true
       try {
-        const data = await api<Record<string, unknown>>('/api/backup')
-        const name = `orbit-backup-${safeFilename(S.circle?.name || 'circle')}-${new Date().toISOString().slice(0, 10)}.json`
-        if (await saveFile(name, new Blob([JSON.stringify(data)], { type: 'application/json' }))) toast('Backup ready')
-      } catch (e) {
-        toastError(e)
+        const res = await fetch('/api/backup', {
+          headers: { authorization: `Bearer ${S.token}` },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        })
+        if (!res.ok) {
+          let code = 'invalid_backup'
+          try {
+            code = (await res.json())?.error || code
+          } catch {
+            /* keep default */
+          }
+          toast(errorText(code))
+          return
+        }
+        const name = `orbit-backup-${safeFilename(S.circle?.name || 'circle')}-${new Date().toISOString().slice(0, 10)}.zip`
+        if (await saveFile(name, await res.blob())) toast('Backup ready')
+      } catch {
+        toast(errorText('network'))
       } finally {
         backupBtn.disabled = false
       }
     })
-    const restoreInput = el('input', { type: 'file', accept: '.json,application/json', hidden: true }) as HTMLInputElement
+    const restoreInput = el('input', { type: 'file', accept: '.zip,.json,application/zip,application/json', hidden: true }) as HTMLInputElement
     const restoreBtn = el('button', { class: 'btn small', type: 'button' }, 'Restore backup')
     restoreBtn.addEventListener('click', () => restoreInput.click())
     restoreInput.addEventListener('change', async () => {
       const file = restoreInput.files?.[0]
       restoreInput.value = ''
       if (!file) return
-      if (file.size > 256 * 1024) {
+      if (file.size > 26 * 1024 * 1024) {
         toast(errorText('backup_too_large'))
-        return
-      }
-      let data: unknown
-      try {
-        data = JSON.parse(await file.text())
-      } catch {
-        toast(errorText('invalid_backup'))
         return
       }
       if (!confirm('Restore this backup into this empty circle? Current messages and moments are replaced.')) return
       try {
-        await api('/api/restore', { method: 'POST', body: data })
+        const res = await fetch('/api/restore', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${S.token}`,
+            'content-type': file.name.toLowerCase().endsWith('.json') ? 'application/json' : 'application/zip',
+          },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: await file.arrayBuffer(),
+        })
+        if (!res.ok) {
+          let code = 'invalid_backup'
+          try {
+            code = (await res.json())?.error || code
+          } catch {
+            /* keep default */
+          }
+          toast(errorText(code))
+          return
+        }
         toast('Backup restored.')
         setTimeout(() => location.reload(), 400)
-      } catch (e) {
-        toastError(e)
+      } catch {
+        toast(errorText('network'))
       }
     })
     const copiesList = el('div', {})

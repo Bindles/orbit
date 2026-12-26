@@ -17,7 +17,7 @@ photos, one-tap signals, a shared calendar, sparks and little games, phone
 numbers with one-tap calling, one personal sign-in key, a toggleable "where are
 you", push notifications, locate cards for fresh shared spots, opt-in device checkup cards for the circle admin,
 member removal with reserved seats and one-time invite-back links, owner-only circle
-backup/restore and saved-copy rollback — installable
+backup/restore and saved-copy rollback with circle media bytes — installable
 on iPhone, Android and the browser, with a preview-only Windows shell.
 
 Roadmap history is in [ROADMAP.md](ROADMAP.md) and the kanban view in
@@ -41,8 +41,8 @@ on demand and cached by the service worker. The worker precaches only the
 first-screen shell and serves versioned assets cache-first; versioned JS/CSS
 uses one-year immutable headers. Cold startup transfers about **42.6 kB**
 (42,574–42,645 B measured; down from 82,005 B, -48.0%); startup shell 47.2 kB
-gzip, lazy chunks+CSS 45.8 kB gzip, total shipped **93.0 kB** (under Nick's 95 kB cap). One Cloudflare Worker
-(29.9 kB displayed; 30,568 B gzip, under the 30 kB cap, with a small WASM image codec), D1 for data, R2 for media,
+gzip, lazy chunks+CSS 45.9 kB gzip, total shipped **93.2 kB** (under Nick's 95 kB cap). One Cloudflare Worker
+(29.6 kB displayed; 30,321 B gzip, under the 30 kB cap, with a small WASM image codec), D1 for data, R2 for media,
 managed realtime for the live socket, and a small Rust shell for Windows. The
 build fails if the app core passes 50 kB gzip, the startup client 55 kB, lazy
 chunks+CSS 55 kB, the client total 95 kB or the Worker 30 kB (the cap stays at
@@ -142,7 +142,7 @@ database.
   row, a fresh database has every table, column and index, step 4 adds the circle
   admin column and keeps existing circles, and step 5 adds the member device
   column and keeps existing members.
-- `test/features.mjs` — 252 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring, offline text outbox wiring,
+- `test/features.mjs` — 275 checks: states, places and TTL, spot labels and locate cards (trim/cap, member read, blank null, stale hidden, clear), failed photo and voice retry wiring, offline text outbox wiring, ZIP backup with media bytes and restore into an empty circle with the same media ids, missing-media report, 25 MiB media caps on backup/restore/content save, rollback bringing deleted media back,
   reciprocity, phone and status-note validation/update/clear and circle visibility,
   asks/answers, ask cancel and 7-day expiry, moment edit/delete, reactions, sparks, boot play metadata, the single boot
   payload, sign-in keys, multi-device sessions, the key replacement guard,

@@ -3,6 +3,17 @@
 History of user-visible changes to Orbit. The living spec is [docs/SPEC.md](docs/SPEC.md);
 current version is 0.9.0.
 
+## [1.3.25] — 2026-12-26
+
+Media travels with backup and rollback, local build `db6c4af0c0`.
+
+- **Backup with media**: Admin dashboard → **Backup circle** now downloads a ZIP with `backup.json` and every circle R2 object under `media/` (photos, voice notes and any moment media), still owner-only and rate-limited (6/hour). The manifest gains `version: 2` and a media list (`key`, `type`, `size`); tokens, hashes, phone, note and device cards stay out.
+- **Media cap**: media part capped at **25 MiB = 26,214,400 B** per backup/content copy (`BACKUP_MEDIA_MAX`), enough for a normal circle (about 50–125 compressed photos or a mix). Over the cap is refused with 413 `media_too_large` and the client shows **Media is over 25 MB.** — never a silent cut. JSON manifest stays 256 KiB; restore body cap is 26 MiB (25 MiB + 1 MiB); settings copies stay 64 KiB.
+- **Restore with media**: accepts ZIP (or legacy media-free JSON) into an empty circle; media is written back under the target circle prefix with the same relative id so messages and moments keep pointing at it. Missing media in the file returns 400 `missing_media` with up to 20 keys and writes nothing; a backup whose referenced R2 object is gone gets 409 `missing_media`. Client shows **Backup is missing a media file.**
+- **Rollback with media**: content saved copies are now ZIPs at `b/<circle>/<id>.zip` with `backup.json` and `media/`; rollback writes deleted media back with the exact original circle keys, validates keys belong to the circle, and reports missing media with 400 `missing_media`. Legacy JSON content copies still restore; cleanup over the cap refuses with 413 `media_too_large` instead of deleting without a copy.
+- **Sizes and cap**: Worker **30,321 B gzip** (94,717 B raw), **399 B under the unchanged 30 kB (30,720 B) cap**, after moving remaining prepared SQL statements and the MIME extension map into the static `src/migration-steps.json` asset loaded at boot; no feature removed. `app.js` 33,238 B gzip (32.5 kB print), startup client 47.2 kB, lazy chunks+CSS 45.9 kB (`admin` 1.6 kB), client total **93.2 kB <= 95 kB**.
+- **Checks**: typecheck, build and `bun run check` pass **517** (21 migration, 275 feature with 5 new media checks, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17): backup with media, restore into an empty circle with the same ids, restore missing media reported, restore over the media cap refused, backup and content save over the media cap refused, and rollback bringing deleted media back; proof 6/6; board 44 cards; full e2e checked separately in Chromium, Firefox and WebKit. No quiet-PC cold run; no real phone pass; no restore drill on production; no new R2 spend. Limits recorded in `docs/SECURITY.md`; plan updated in `docs/NEXT.md`.
+
 ## [1.3.24] — 2026-12-26
 
 Worker size fit under the unchanged 30 kB cap, local build `035f3c28fc`.

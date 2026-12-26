@@ -196,8 +196,8 @@ Production stays on build `2781f81a24`.
    so work can start without them.
 4. **Finish R5/R6**: approve where an independent R2 media copy lives, export
    D1 before a release, run a restore and rollback drill on preview with
-   preview data, and set RPO/RTO. In-app backup and rollback are manual and do
-   not include media bytes.
+   preview data, and set RPO/RTO. In-app backup and rollback are manual and
+   include R2 media bytes under the 25 MiB media cap.
 5. **Deploy**: production is on build `2781f81a24`; build `035f3c28fc`
    (Worker under the 30 kB cap, no approval needed) is pushed and its preview
    deploy is verified in `docs/RELEASE.md`. Production deploy was not asked
@@ -208,7 +208,7 @@ Production stays on build `2781f81a24`.
 - The server can read messages and media; there is no end-to-end encryption.
 - Offline text queues as pending text in the snapshot and retries on reconnect; failed media retries in memory until reload.
 - No native Android app or Play Store app; Windows shell is preview only.
-- In-app backup/restore and saved-copy rollback are built and tested locally, but the independent R2 media copy, scheduled backup, preview restore/rollback drill and RPO/RTO (R5/R6) are not done yet. Backup and content rollback do not include media bytes, and restored non-owner members have no login key until removed without content deletion and re-invited via a rejoin link.
+- In-app backup/restore and saved-copy rollback are built and tested locally and include circle R2 media bytes under the 25 MiB media cap, but the independent R2 media copy, scheduled backup, preview restore/rollback drill and RPO/RTO (R5/R6) are not done yet. Restored non-owner members have no login key until removed without content deletion and re-invited via a rejoin link.
 - The 3x startup-byte target is still open on the long goal: startup bytes are
   42,854 B median on `cb8b439435` (47.1 kB startup client), total shipped
   client gzip 91.9 kB under the 95 kB cap. People first switch was 31.9 ms on

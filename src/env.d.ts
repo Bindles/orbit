@@ -47,7 +47,7 @@ interface R2Object {
 }
 
 interface R2Objects {
-  objects: Array<{ key: string; customMetadata?: Record<string, string> }>;
+  objects: Array<{ key: string; size?: number; httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }>;
   truncated: boolean;
   cursor?: string;
 }

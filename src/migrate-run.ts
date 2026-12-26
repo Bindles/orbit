@@ -6,6 +6,8 @@ export const SCHEMA_MIGRATIONS_SQL =
 
 export type MigrationData = {
   steps: Array<{ version: number; name: string; sql: string[] }>
+  sql?: Record<string, string>
+  ext?: Record<string, string>
 }
 type MigrationStep = MigrationData['steps'][number]
 export type Migration = {

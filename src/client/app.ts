@@ -654,6 +654,8 @@ export function errorText(code: string): string {
     not_last_member: 'Last member only.',
     invalid_backup: 'Not an Orbit backup.',
     backup_too_large: 'Circle too large for a backup.',
+    media_too_large: 'Media is over 25 MB.',
+    missing_media: 'Backup is missing a media file.',
     circle_not_empty: 'Restore into an empty circle.',
   }
   return map[code] || 'Something went wrong.'

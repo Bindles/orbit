@@ -61,20 +61,24 @@ redesign, and does not need a quiet PC for timing work. Start with R5 on preview
 then R6 rollback, then V4. Keep option 2 as the next card after the phone run.
 Do not start option 3 tonight.
 
-## Status after trust slice and Worker size fit (26 December 2026, build `035f3c28fc`)
+## Status after media backup card (26 December 2026, build `db6c4af0c0`)
 
-Option 1 is in: owner-only bounded circle backup/restore (room, active
-members, messages, moments), automatic saved copies in R2 before colour
-changes and content cleanups, saved-copy rollback with a current-state copy
-first, and the security pass in `docs/SECURITY.md` (invite management now
-owner-only; writes and leave scoped by circle; new routes owner-only and
-rate limited). The Worker fits under the existing **30 kB** cap: 30,568 B gzip
-(152 B under 30,720 B), down from 32,550 B. The cap stays at 30 kB and needs no
-approval.
+Option 1 is in and media now travels with it: owner-only circle backup is a
+ZIP with `backup.json` and the circle's R2 media under `media/`; content
+saved copies are ZIPs with media and rollback puts deleted media back with the
+same ids. The media part is capped at **25 MiB = 26,214,400 bytes** per backup
+or content copy (manifest 256 KiB, restore body 26 MiB, settings copy 64 KiB),
+and over the cap is refused with 413 `media_too_large` instead of dropping
+media. Missing media gets 400/409 `missing_media`. The Worker still fits the
+unchanged **30 kB** cap: 30,321 B gzip (399 B under 30,720 B) after moving
+more SQL statements to the static `migrations.json` asset. Previous trust
+slice and size fit (builds `2781f81a24`, `035f3c28fc`) stay recorded above and
+in `docs/STATUS.md`.
 
 Still open in option 1: independent R2 media copy, scheduled D1 export, a real
 restore and rollback drill on preview with preview data, and writing RPO/RTO
-in `docs/OPERATIONS.md`/`docs/RELEASE.md`. Next card: finish those, then option 2
+in `docs/OPERATIONS.md`/`docs/RELEASE.md`. Also do a real-phone pass on backup
+download/restore and rollback media. Next card: finish those, then option 2
 after the phone run. Do not start option 3.
 
 ## Quick cold-gate check later

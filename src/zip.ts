@@ -107,6 +107,45 @@ export async function* zipChunks(entries: ZipEntry[]): AsyncGenerator<Uint8Array
   yield end
 }
 
+export type ZipPart = { at: number; size: number }
+
+/** Read a store-only zip's central directory. Returns null for bad or compressed files. */
+export function unzipEntries(buf: Uint8Array): Map<string, ZipPart> | null {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  const end = buf.length
+  if (end < 22) return null
+  const dec = new TextDecoder()
+  let eocd = -1
+  for (let i = end - 22; i >= Math.max(0, end - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) return null
+  const count = dv.getUint16(eocd + 10, true)
+  let at = dv.getUint32(eocd + 16, true)
+  const out = new Map<string, ZipPart>()
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > end || dv.getUint32(at, true) !== 0x02014b50) return null
+    const method = dv.getUint16(at + 10, true)
+    const size = dv.getUint32(at + 24, true)
+    const nameLen = dv.getUint16(at + 28, true)
+    const extraLen = dv.getUint16(at + 30, true)
+    const commentLen = dv.getUint16(at + 32, true)
+    const offset = dv.getUint32(at + 42, true)
+    if (method !== 0 || at + 46 + nameLen > end) return null
+    const name = dec.decode(buf.subarray(at + 46, at + 46 + nameLen))
+    at += 46 + nameLen + extraLen + commentLen
+    if (offset + 30 > end || dv.getUint32(offset, true) !== 0x04034b50) return null
+    if (dv.getUint16(offset + 6, true) & 1) return null
+    const start = offset + 30 + dv.getUint16(offset + 26, true) + dv.getUint16(offset + 28, true)
+    if (start + size > end || out.has(name)) return null
+    out.set(name, { at: start, size })
+  }
+  return out
+}
+
 export function zipResponse(filename: string, entries: ZipEntry[]): Response {
   return new Response((ReadableStream as any).from(zipChunks(entries)), {
     headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${filename}"`, 'cache-control': 'no-store' },

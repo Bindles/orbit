@@ -3,7 +3,14 @@
 Speed and memory numbers and method. Scope and rules live in [docs/SPEC.md](SPEC.md).
 Measured locally on the production build on 2026-12-24.
 
-## Worker size fit (26 December 2026, build `035f3c28fc`)
+## Media backup (26 December 2026, build `db6c4af0c0`)
+
+- **Worker**: 94,717 B raw, **30,321 B gzip (29.6 kB print)**, **399 B under the unchanged 30 kB (30,720 B) cap**. Media now travels in backup and content-copy ZIPs: stored-ZIP reader, owner backup with all circle R2 objects under `media/`, restore rewriting media keys to the target circle prefix, rollback restoring exact keys, 25 MiB media cap (`BACKUP_MEDIA_MAX`), 26 MiB restore body (`RESTORE_MAX`), and 400/409 `missing_media` / 413 `media_too_large` errors.
+- **Cuts**: remaining SQL statements (prepared queries and fragments) and the MIME extension map moved into the existing static `src/migration-steps.json` asset (loaded at boot beside schema DDL), plus compact shared archive helpers. No feature was removed; the cap stays at 30 kB.
+- **Client**: `app.js` **33,238 B gzip** (32.5 kB print), startup client 47.2 kB / 55 kB, lazy chunks+CSS 45.9 kB / 55 kB (`admin` 1.6 kB gzip), client total **93.2 kB <= 95 kB**; Admin backup now downloads a ZIP blob and restore sends the ZIP bytes with clear media cap / missing media messages.
+- **Checks**: typecheck, build and `bun run check` pass **517** (21 migration, 275 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; board check 44 cards; full e2e checked separately in Chromium, Firefox and WebKit. No quiet-PC timing run; preview deploy checked after commit.
+
+## Worker size fit (26 December 2026, build `035f3c28fc`; superseded by media backup above)
 
 - **Before**: Worker `worker.js` 116,234 B raw, **32,550 B gzip (31.9 kB print)**; the build cap had been raised to 32 kB for the trust slice.
 - **Where the 31.9 kB went** (minified module sizes before the fit; gzip shares text across modules, so these rough parts add to more than the bundle): worker routes and core ~22.8 kB; thumbnails ~1.7 kB; push ~1.5 kB; schema migrations ~1.5 kB; ZIP export ~1.1 kB; security headers ~0.6 kB; privacy helper ~0.3 kB; plus Wrangler/WASM loader glue. The new backup, restore and saved-copy block alone was 9,310 B raw source / 2,731 B gzip at source (about 2.6 kB in the bundle).

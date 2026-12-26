@@ -340,33 +340,44 @@ authenticated `wrangler d1 execute` before production. Production still runs
 
 ## Backups (partial R5, still open)
 
-Built in build `2781f81a24` (26 December 2026); the size fit in build
-`035f3c28fc` keeps the same behaviour under the 30 kB cap:
+Built in build `2781f81a24` (26 December 2026), extended with media bytes in
+build `db6c4af0c0`; the size fit in build `035f3c28fc` and the media card keep
+the same behaviour under the 30 kB cap:
 
-- Owner-only **Backup circle** in Admin dashboard downloads a JSON file with
-  the room name/colour, active members, up to 1,000 messages, up to 200
-  moments, bounded at 256 KiB. Media bytes, tokens, hashes, phone, note and
-  device cards are not included. A larger circle gets 413 `backup_too_large`.
-- Owner-only **Restore backup** accepts a backup only into an empty circle
-  (only the owner active, no non-system messages, media links or moments); a
-  non-empty circle gets 409 `circle_not_empty`; bad or oversized files get 400
-  `invalid_backup` / 413 `backup_too_large`. Non-owner members are recreated
-  with new ids and random non-login credentials; reserved seats are not
-  restored. Restored owners stay owner.
-- **Saved copies** in R2 under `b/<circleId>/<id>.json`: up to 64 KiB each,
-  last 8 kept, deleted on circle delete and last leave. Automatic copies are
-  saved before a circle colour change, **Delete my data**, removal with
-  **delete content**, and before every restore. Admin dashboard lists them and
-  restores after confirm. Content copies cover D1 messages and moments only,
-  not R2 media bytes; a cleanup over the copy cap refuses with
-  `backup_too_large` instead of deleting without a copy.
+- Owner-only **Backup circle** in Admin dashboard downloads a ZIP with
+  `backup.json` (room name/colour, active members, up to 1,000 messages, up to
+  200 moments, media list; max 256 KiB) and every R2 object for the circle
+  under `media/`. The media part is capped separately at **25 MiB =
+  26,214,400 bytes**; a circle over it gets 413 `media_too_large` instead of a
+  silent cut, and a referenced R2 object that is gone gets 409 `missing_media`.
+  Tokens, hashes, phone, note and device cards are not included.
+- Owner-only **Restore backup** accepts a ZIP (or legacy media-free JSON) only
+  into an empty circle (only the owner active, no non-system messages, media
+  links or moments); a non-empty circle gets 409 `circle_not_empty`; bad files
+  get 400 `invalid_backup`; over 25 MiB media gets 413 `media_too_large`; over
+  the 256 KiB manifest or 26 MiB body gets 413 `backup_too_large`; media
+  missing from the file gets 400 `missing_media` with the missing keys and
+  nothing is written. Restored media goes back under the target circle prefix
+  with the same relative id so messages and moments still point at it.
+  Non-owner members are recreated with new ids and random non-login
+  credentials; reserved seats are not restored. Restored owners stay owner.
+- **Saved copies** in R2 under `b/<circleId>/`: content copies are ZIPs
+  (`backup.json` + `media/`, media part max 25 MiB, manifest max 256 KiB),
+  settings copies stay JSON (max 64 KiB); last 8 kept, deleted on circle
+  delete and last leave. Automatic copies are saved before a circle colour
+  change, **Delete my data**, removal with **delete content**, and before every
+  restore. Admin dashboard lists them and restores after confirm. Content
+  rollback writes media back with the exact original keys; missing media gets
+  400 `missing_media`. A backup or cleanup over the media cap refuses with
+  413 `media_too_large` instead of dropping media or deleting without a copy.
 
 Still open before 1.0 (R5/R6):
 
 - Export D1 before every schema change or release and test a real restore on
   preview with preview data (never production data).
-- Copy R2 media to independent storage, or record the accepted media RPO in
-  writing. In-app backup and rollback do not copy media bytes.
+-   Copy R2 media to independent storage, or record the accepted media RPO in
+  writing. In-app backup and rollback now include R2 media bytes under the
+  25 MiB media cap, but there is no independent copy yet.
 - Run the rollback drill on preview and record it in `docs/RELEASE.md`.
 - Write down RPO (most data we can lose) and RTO (time to restore) after the
   preview drill. Current status: manual in-app backup/restore/rollback is built
