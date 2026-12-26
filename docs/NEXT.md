@@ -85,7 +85,7 @@ after the phone run. Do not start option 3.
 
 The counted client total dropped from **95,299 B (93.2 kB print)** to **90,366 B
 (88.3 kB print)**, a cut of **4,933 B**, while keeping circle media backup and
-rollback intact. The new lazy `/shell.json` data file is **10,975 B raw / 3,265 B
+rollback intact. The new lazy `/shell.json` data file is **11,043 B raw / 3,265 B
 gzip**; it is served as cached static data outside the JS/CSS ceiling like
 `/privacy` and `/migrations.json`. Counting it too brings the full shipped
 client to **93,631 B (91.4 kB print)**, still **3,649 B under** the 97,280 B cap.

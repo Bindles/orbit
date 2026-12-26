@@ -14,14 +14,21 @@ passed the checks and the preview steps.
   Worker 30,320 B gzip / 30,720 B cap (400 B under; 94,717 B raw); `app.js`
   33,049 B gzip; startup client 48,177 B; lazy chunks+CSS 42,189 B; counted
   client total 90,366 B / 88.3 kB print (was 95,299 B / 93.2 kB). `/shell.json`
-  is 10,975 B raw / 3,265 B gzip cached lazy data outside the JS/CSS total;
+  is 11,043 B raw / 3,265 B gzip cached lazy data outside the JS/CSS total;
   counting it gives full client 93,631 B (91.4 kB), still 3,649 B under cap.
 - Loaded local `perf:launch` (UnrealEditorFortnite running): cold FCP 216 ms,
   repeat FCP 200 ms, repeat room 327.7 ms, cold startup bytes 42,815 B (PASS
   <=43,000), People 91.8 ms, Play 189 ms; timing gates missed under load. No
   quiet-PC run; no real phone; no restore drill on production; no new R2 spend.
-- Preview deploy `orbit-client-trim-20261226-preview`: PENDING. Production was
-  not touched and stays on `2781f81a24`. No cap change, no schema migration.
+- Preview deploy `orbit-client-trim-20261226-preview`: published build
+  `3f81a05bac`; `/build.json` and `/api/health` returned `3f81a05bac`;
+  `/privacy` returned `200 text/html; charset=utf-8`; `/migrations.json`
+  returned 200 JSON with 137 SQL keys and 13 extension keys; `/shell.json`
+  returned 200 `application/json` with `Cache-Control: public,
+  max-age=31536000, immutable`; unauthenticated `GET /api/backup` and
+  `POST /api/restore` returned 401. Preview is published on build `3f81a05bac`.
+  Production was not touched and stays on `2781f81a24`. No cap change, no
+  schema migration.
 - Still open: quiet-PC cold gates; real-phone checks including backup media;
   R5/R6 independent R2 media copy, scheduled D1 export, preview restore and
   rollback drill, and RPO/RTO.
