@@ -5,6 +5,22 @@
 Preview first, verify, then production. Do not deploy a build that has not
 passed the checks and the preview steps.
 
+## Trust slice release (26 December 2026, build `2781f81a24`)
+
+- Local checks: typecheck, build, `bun run check` (512 total), proof 6/6, e2e
+  19/19 in Chromium, Firefox and WebKit. No quiet-PC launch run; no real phone.
+- Preview deploy `orbit-trust-20261226-preview`: published; `/build.json` and
+  `/api/health` returned `2781f81a24`; header check passed; `/api/backup` without
+  auth returned 401.
+- Production deploy `orbit-trust-20261226-prod`: published; `/build.json` and
+  `/api/health` returned `2781f81a24`; `/api/backup` and `POST /api/restore`
+  without auth returned 401.
+- Last good build before this is `e96cdb3bf2` (commit `63efa5e`); the code for
+  this build is commit `ba43e97`.
+- In-app settings/content rollback is built and tested locally. The preview
+  restore/rollback drill with real data, independent R2 media copy and RPO/RTO
+  are still open (R5/R6). No schema migration in this slice.
+
 ## Before you start
 
 - [ ] `bun run check` passes: typecheck, build, 19 migration checks, 174
@@ -189,16 +205,18 @@ Exact steps (preview only; do not deploy production):
 5. If the bad deploy changed data or schema, do not roll back code alone.
    Restore D1 and media together from the backup taken before the deploy.
 
-Rollback drill: not run yet (R6). Backup and restore: not ready (R5).
+Rollback drill: not run yet on preview (R6). In-app saved-copy rollback for
+circle settings and content cleanups is built and tested locally in build
+`2781f81a24` (R5 partial; media bytes and offsite copies are still open).
 
 ## Current baseline
 
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Local build | `f7a60f52c9` (M5 Android feel, T15–T19; not deployed; not committed) |
-| Production build | `b636be1c3a` (built from `136bb4f`) |
-| Preview build | `8b55878a5b` (published 22 December 2026 at 23:44 UTC; built from the same uncommitted tree; not in production) |
+| Local build | `2781f81a24` (trust slice, commit `ba43e97`) |
+| Production build | `2781f81a24` (published 26 December 2026) |
+| Preview build | `2781f81a24` (published 26 December 2026) |
 | Tag | `v0.9.0` (earlier baseline `d419a21dc1`) |
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |
