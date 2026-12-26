@@ -466,6 +466,8 @@ export function openPeople(invite = false, replace = false) {
       panel.append(
         hint('Circle full.'),
       )
+    } else if (S.me && S.members[0]?.id !== S.me.id) {
+      panel.append(hint('Owner invites new people.'))
     } else {
     const code = S.circle!.code
     const codeButton = el(

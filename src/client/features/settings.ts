@@ -804,13 +804,16 @@ export function openSettings() {
       )
     }
 
+    const isOwner = !!(S.me && S.members[0]?.id === S.me.id)
     const topRow = el(
       'div',
       { class: 'row mt14' },
-      el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(false, false, true); openPeople() } }, 'Invite people'),
+      ...(isOwner
+        ? [el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(false, false, true); openPeople() } }, 'Invite people')]
+        : []),
       el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openWidget() } }, 'Widget'),
     )
-    if (S.me && S.members[0]?.id === S.me.id) {
+    if (isOwner) {
       topRow.append(
         el('button', { class: 'btn small', type: 'button', onclick: () => { closeSheet(); openAdmin() } }, 'Admin dashboard'),
       )

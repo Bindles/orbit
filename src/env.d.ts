@@ -36,16 +36,18 @@ interface R2ObjectBody {
   size: number;
   range?: R2Range;
   httpMetadata?: { contentType?: string };
+  customMetadata?: Record<string, string>;
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
 interface R2Object {
   size: number;
   httpMetadata?: { contentType?: string };
+  customMetadata?: Record<string, string>;
 }
 
 interface R2Objects {
-  objects: Array<{ key: string }>;
+  objects: Array<{ key: string; customMetadata?: Record<string, string> }>;
   truncated: boolean;
   cursor?: string;
 }
@@ -53,9 +55,9 @@ interface R2Objects {
 interface R2Bucket {
   head(key: string): Promise<R2Object | null>;
   get(key: string, options?: { range?: Headers | { offset: number; length?: number } }): Promise<R2ObjectBody | null>;
-  put(key: string, value: ArrayBuffer | ReadableStream | string, options?: { httpMetadata?: { contentType?: string; cacheControl?: string } }): Promise<unknown>;
+  put(key: string, value: ArrayBuffer | ReadableStream | string, options?: { httpMetadata?: { contentType?: string; cacheControl?: string }; customMetadata?: Record<string, string> }): Promise<unknown>;
   delete(keys: string | string[]): Promise<void>;
-  list(options?: { prefix?: string; cursor?: string; limit?: number }): Promise<R2Objects>;
+  list(options?: { prefix?: string; cursor?: string; limit?: number; include?: Array<'httpMetadata' | 'customMetadata'> }): Promise<R2Objects>;
 }
 
 interface DurableObjectId {

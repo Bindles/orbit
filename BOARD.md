@@ -49,6 +49,7 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - size: M
 - done-when: D1 export and an independent R2 object copy are scheduled. Restoring D1 and media to preview is tested. If an independent media copy is not possible, record the accepted media RPO in writing. RPO (most data we can lose) and RTO (time to restore) are written down.
 - next: Export D1, restore it on preview, decide where R2 copies live, and write RPO/RTO in `docs/OPERATIONS.md`.
+- note: Partial in build `2781f81a24` (26 December 2026): owner-only bounded circle backup/restore (room, active members, messages, moments; 256 KiB, 1,000 messages, 200 moments, 6 members) and R2 saved copies for rollback are built and tested locally. Media bytes are not copied, no schedule or preview restore drill yet, RPO/RTO still unset.
 
 ### U4 — Push on/off control
 - milestone: M2
@@ -83,7 +84,8 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - priority: P0
 - size: M
 - done-when: CSP, headers, session and key flow, secret scan and dependency audit are reviewed. No open P0 or P1 defect.
-- next: Review the new CSP, export and delete routes, then run the dependency audit.
+- next: Run the dependency audit and any remaining secret scan; the CSP, headers and route-role review is recorded in `docs/SECURITY.md`.
+- note: 26 December 2026 trust pass fixed owner-only invite management and added owner-only backup/restore/rollback plus circle-scoped write/leave guards with tests; findings in `docs/SECURITY.md`. Dependency audit still open.
 
 ## Doing
 
@@ -93,7 +95,7 @@ Columns: Backlog → Ready → Doing → Review → Done.
 - size: S
 - done-when: Preview → verify → production → verify is written. Keeping the last build and rolling back is tested.
 - next: Run the rollback drill on preview and record the result in `docs/RELEASE.md`.
-- note: `docs/RELEASE.md` is written; the drill is not run.
+- note: `docs/RELEASE.md` is written; in-app settings/content rollback is built and tested locally (build `2781f81a24`), but the preview/build rollback drill is not run.
 
 ### T6 — Complete leave cleanup
 - milestone: M1

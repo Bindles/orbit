@@ -1,5 +1,6 @@
 // Lazy feature chunk: admin.
 import type { Checkup, CheckupCard, DeviceSession } from '../app'
+import { safeFilename, saveFile } from './files'
 const {
   KEY_NEED,
   LS,
@@ -264,11 +265,91 @@ export function openAdmin() {
         toastError(e)
       }
     })
+    const backupBtn = el('button', { class: 'btn small', type: 'button' }, 'Backup circle') as HTMLButtonElement
+    backupBtn.addEventListener('click', async () => {
+      if (backupBtn.disabled) return
+      backupBtn.disabled = true
+      try {
+        const data = await api<Record<string, unknown>>('/api/backup')
+        const name = `orbit-backup-${safeFilename(S.circle?.name || 'circle')}-${new Date().toISOString().slice(0, 10)}.json`
+        if (await saveFile(name, new Blob([JSON.stringify(data)], { type: 'application/json' }))) toast('Backup ready')
+      } catch (e) {
+        toastError(e)
+      } finally {
+        backupBtn.disabled = false
+      }
+    })
+    const restoreInput = el('input', { type: 'file', accept: '.json,application/json', hidden: true }) as HTMLInputElement
+    const restoreBtn = el('button', { class: 'btn small', type: 'button' }, 'Restore backup')
+    restoreBtn.addEventListener('click', () => restoreInput.click())
+    restoreInput.addEventListener('change', async () => {
+      const file = restoreInput.files?.[0]
+      restoreInput.value = ''
+      if (!file) return
+      if (file.size > 256 * 1024) {
+        toast(errorText('backup_too_large'))
+        return
+      }
+      let data: unknown
+      try {
+        data = JSON.parse(await file.text())
+      } catch {
+        toast(errorText('invalid_backup'))
+        return
+      }
+      if (!confirm('Restore this backup into this empty circle? Current messages and moments are replaced.')) return
+      try {
+        await api('/api/restore', { method: 'POST', body: data })
+        toast('Backup restored.')
+        setTimeout(() => location.reload(), 400)
+      } catch (e) {
+        toastError(e)
+      }
+    })
+    const copiesList = el('div', {})
+    const restoreCopy = async (id: string) => {
+      if (!confirm('Restore this saved copy? A saved copy of the current state is made first.')) return
+      try {
+        await api(`/api/rollback/${id}/restore`, { method: 'POST' })
+        toast('Saved copy restored.')
+        setTimeout(() => location.reload(), 400)
+      } catch (e) {
+        toastError(e)
+      }
+    }
     panel.append(
       el('div', { class: 'field' }, el('label', {}, 'Circle colour'), row, note),
       el('div', { class: 'field' }, el('label', {}, 'Recent changes'), logList),
       el('div', { class: 'field' }, el('label', {}, 'Device cards'), cardsList),
+      el(
+        'div',
+        { class: 'field' },
+        el('label', {}, 'Backup and restore'),
+        el('div', { class: 'row' }, backupBtn, restoreBtn),
+        restoreInput,
+        pn('Owner only. Restore into an empty circle.'),
+      ),
+      el('div', { class: 'field' }, el('label', {}, 'Saved copies'), copiesList),
     )
+    void api<{ copies: Array<{ id: string; kind: string; label: string; by: string; at: number }> }>('/api/rollback')
+      .then((res) => {
+        if (!copiesList.isConnected) return
+        if (!res.copies?.length) {
+          copiesList.append(hint('No saved copies yet.'))
+          return
+        }
+        for (const c of res.copies) {
+          copiesList.append(
+            el(
+              'div',
+              { class: 'row' },
+              el('span', {}, `${c.kind === 'settings' ? 'Settings' : 'Messages and moments'} · ${c.label} · ${whenLabel(c.at)}`),
+              el('button', { class: 'btn small', type: 'button', onclick: () => void restoreCopy(c.id) }, 'Restore'),
+            ),
+          )
+        }
+      })
+      .catch(toastError)
     paint()
     paintCards()
     void api<{ atmo: string; log: Array<[string, string, number]> }>('/api/admin')

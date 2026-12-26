@@ -158,13 +158,14 @@ remaining clients reconnect to the new room.
   auth. Use `build` to confirm which build is live.
 - `GET /api/config` and `/api/boot` return the same `version` and `build`.
 - Settings shows version and build in the footer.
-- `bun run check` runs typecheck, build, reset, then `bun run test`: 12
-  schema-migration checks (no server needed), 160 feature checks and 148 smoke
-  checks (320 total). It uses a server already on `127.0.0.1:8787`, or starts
-  one and stops it at the end. The build also fails if gzip budgets pass (app
-  50 kB, client total 75 kB, Worker 30 kB). Local sizes on `f8cbf423df`: app
-  49.8 kB, client total 71.1 kB, Worker 27.6 kB gzip. Preview `/api/health`
-  reports version `0.9.0` and build `8b55878a5b`.
+- `bun run check` runs typecheck, build, reset, then `bun run test` (21
+  schema-migration, 270 feature, 157 smoke and unit/source checks, 512 total).
+  It uses a server already on `127.0.0.1:8787`, or starts one and stops it at
+  the end. The build also fails if gzip budgets pass (app 50 kB, startup client
+  55 kB, lazy chunks+CSS 55 kB, client total 95 kB, Worker 32 kB; the Worker
+  cap moved from 30 to 32 kB on 26 December 2026 for backup/restore/rollback
+  and needs Nick's approval). Build `2781f81a24`: app 32.4 kB, startup client
+  47.2 kB, lazy 45.4 kB, client total 92.6 kB, Worker 31.9 kB gzip.
 - `bun run board` lists roadmap cards by column; `bun run board check` proves
   every ROADMAP item has one card in `BOARD.md` and that each card matches
   ROADMAP.md on priority, size and done-when.
@@ -333,17 +334,39 @@ preview D1 query access. Read them in the Sites D1 console or with an
 authenticated `wrangler d1 execute` before production. Production still runs
 `b636be1c3a` without `schema_migrations`.
 
-## Backups (open item R5)
+## Backups (partial R5, still open)
 
-Not set up yet. Before 1.0:
+Built in build `2781f81a24` (26 December 2026):
 
-- Export D1 before every schema change or release and test a restore on preview.
-- Copy the R2 bucket to independent storage, or record the accepted media RPO
-  in writing.
-- Write down RPO (most data that can be lost) and RTO (time to restore) here
-  after the drill passes.
+- Owner-only **Backup circle** in Admin dashboard downloads a JSON file with
+  the room name/colour, active members, up to 1,000 messages, up to 200
+  moments, bounded at 256 KiB. Media bytes, tokens, hashes, phone, note and
+  device cards are not included. A larger circle gets 413 `backup_too_large`.
+- Owner-only **Restore backup** accepts a backup only into an empty circle
+  (only the owner active, no non-system messages, media links or moments); a
+  non-empty circle gets 409 `circle_not_empty`; bad or oversized files get 400
+  `invalid_backup` / 413 `backup_too_large`. Non-owner members are recreated
+  with new ids and random non-login credentials; reserved seats are not
+  restored. Restored owners stay owner.
+- **Saved copies** in R2 under `b/<circleId>/<id>.json`: up to 64 KiB each,
+  last 8 kept, deleted on circle delete and last leave. Automatic copies are
+  saved before a circle colour change, **Delete my data**, removal with
+  **delete content**, and before every restore. Admin dashboard lists them and
+  restores after confirm. Content copies cover D1 messages and moments only,
+  not R2 media bytes; a cleanup over the copy cap refuses with
+  `backup_too_large` instead of deleting without a copy.
 
-Current status: no scheduled backup, no restore drill, RPO and RTO not set.
+Still open before 1.0 (R5/R6):
+
+- Export D1 before every schema change or release and test a real restore on
+  preview with preview data (never production data).
+- Copy R2 media to independent storage, or record the accepted media RPO in
+  writing. In-app backup and rollback do not copy media bytes.
+- Run the rollback drill on preview and record it in `docs/RELEASE.md`.
+- Write down RPO (most data we can lose) and RTO (time to restore) after the
+  preview drill. Current status: manual in-app backup/restore/rollback is built
+  and tested locally; no schedule, no offsite copy, preview drill not run, RPO
+  and RTO not set.
 
 ## Owners (open item R4/R5)
 

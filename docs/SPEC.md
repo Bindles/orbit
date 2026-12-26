@@ -221,13 +221,15 @@ Built in T31: the card is opt-in per device via Settings → **Privacy** → **D
 
 Built in T30: the admin is the circle's first active member (Nick as creator; if that member leaves, the next active member becomes admin). The sheet sets the circle colour from the four presets and shows the short change log (who, what, when, newest first, eight at most); each change is also recorded in section 12. Later settings and custom colours wait for Nick.
 
+Built in the 26 December 2026 trust slice: the owner (first active member) can download a bounded circle backup (room name/colour, active members, messages, moments), restore it into an empty circle, and list/restore saved copies in the Admin dashboard. The server saves a copy before colour changes and content cleanups (delete my data, removal with delete content) and before every restore; copies live in R2 under the circle prefix, max 64 KiB, last 8. Invite code rotation and invite link creation are owner-only; non-owners see no invite controls. Backup medias are not included and reserved seats are not restored; media copy and preview drill remain open (R5/R6).
+
 ## 9. Speed and memory
 
 - Speed is the top goal for every milestone.
 - Measure before and after on a phone profile with the same command. Record the numbers in docs/PERF.md.
 - Memory is tracked the same way once a measure exists, and every milestone reports it.
 - Bundle budget: gzip cap 51,200 B. Do not raise it without Nick's yes.
-- Split budget (26 December 2026, updated with Nick's 95 kB total cap): the build enforces app 50 kB, startup client 55 kB, lazy chunks+CSS 55 kB, **client total 95 kB**, and Worker 30 kB. Total shipped client gzip is **91.6 kB on build `b49548c176`** (startup 46.9 kB + lazy 44.8 kB), under the cap; Nick's decision is that startup bytes at launch matter more than total shipped bytes. Details are in `docs/PERF.md`.
+- Split budget (26 December 2026, updated for the trust slice): the build enforces app 50 kB, startup client 55 kB, lazy chunks+CSS 55 kB, **client total 95 kB**, and Worker 32 kB (raised from 30 kB for backup/restore/rollback; needs Nick's approval). On build `2781f81a24`: app 33,110 B, startup 47.2 kB, lazy 45.4 kB, client total **92.6 kB** under the 95 kB cap, Worker 31.9 kB. Nick's decision is that startup bytes at launch matter more than total shipped bytes. Details are in `docs/PERF.md`.
 - Launch targets (26 December 2026): `scripts/perf.mjs` exits 1 unless the cold path meets cold first paint <=125 ms, cold room open <=320 ms, cold startup bytes <=43,000 B and People first switch <=42.7 ms. Build `5dc004134c` met all four on a quiet PC (120 ms, 309.2 ms, 42,620 B, 31.9 ms); on `b49548c176` startup bytes pass at 42,616 B median and the other three gates need a quiet-PC rerun. Play switch is reported as INFO (79.1 ms, was 145.7 ms).
 
 ## 10. Privacy and data rules

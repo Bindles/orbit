@@ -652,6 +652,9 @@ export function errorText(code: string): string {
     cannot_remove_self: 'Use Leave instead.',
     not_found: 'No longer available.',
     not_last_member: 'Last member only.',
+    invalid_backup: 'Not an Orbit backup.',
+    backup_too_large: 'Circle too large for a backup.',
+    circle_not_empty: 'Restore into an empty circle.',
   }
   return map[code] || 'Something went wrong.'
 }

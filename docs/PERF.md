@@ -3,6 +3,13 @@
 Speed and memory numbers and method. Scope and rules live in [docs/SPEC.md](SPEC.md).
 Measured locally on the production build on 2026-12-24.
 
+## Trust slice (26 December 2026, build `2781f81a24`)
+
+- **Worker**: 31.9 kB gzip (32,550 B level 9; cap 32 kB = 32,768 B, 218 B under), up from 29.5 kB. Adds owner-only bounded backup/restore, R2 saved copies and rollback, owner-only invite management, and circle-scoped write/leave guards. The build's Worker cap moved 30 → 32 kB for this slice; this needs Nick's approval.
+- **Client**: `app.js` 32.4 kB gzip (33,110 B), startup client 47.2 kB / 55 kB, lazy chunks+CSS 45.4 kB / 55 kB (admin chunk 2.9 kB gzip), client total **92.6 kB <= 95 kB**.
+- **Checks**: typecheck, build and `bun run check` pass **512** (21 migration, 270 feature, 157 smoke, M5.1 8/8, M5.2 2/2, M5.3 8/8, lazy 7/7, M6 22/22, M7 17/17); proof 6/6; full e2e **19/19** in each browser (Chromium 26.4 s, Firefox 77.6 s, WebKit 35.6 s; 160.8 s total).
+- **No timing run**: the PC was not quiet and cold gates were not started. When Fortnite and `rustc` are stopped, run `bun run build && bun run perf:launch`.
+
 ## Command
 
 ```sh

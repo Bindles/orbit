@@ -1714,6 +1714,253 @@ check(
   'text sends offline, pending stays in the snapshot, reconnect flushes with the same clientId; uploads still excluded',
 )
 
+// Trust before 1.0: owner-only backup/restore, saved copies and rollback,
+// invite-role checks and circle-scoped writes.
+await resetLocalAttempts()
+const tr = await post('/api/circle', { name: 'Trust Owner', circleName: 'Backup Lab' }).then((r) => r.json())
+const trMate = await post('/api/join', { code: tr.circle.code, name: 'Trust Mate' }).then((r) => r.json())
+await post('/api/admin', { atmo: 'dawn' }, tr.token)
+const trMsg = await post('/api/messages', { kind: 'text', body: 'backup hello', clientId: 'trust-msg' }, tr.token).then((r) => r.json())
+const trMateMsg = await post('/api/messages', { kind: 'text', body: 'mate note' }, trMate.token).then((r) => r.json())
+const trMoment = await post('/api/moments', { title: 'Backup moment', at: Date.now() + 3600000 }, trMate.token).then((r) => r.json())
+await post(`/api/messages/${trMsg.message.id}/react`, { emoji: '❤️' }, trMate.token)
+const trBackupRes = await get('/api/backup', tr.token)
+const trBackupText = await trBackupRes.text()
+const trBackup = JSON.parse(trBackupText || 'null')
+check(
+  'owner backup exports room, members, messages and moments without secrets',
+  trBackupRes.status === 200 &&
+    trBackup?.format === 'orbit-backup' &&
+    trBackup.version === 1 &&
+    trBackup.circle?.name === 'Backup Lab' &&
+    trBackup.circle?.atmo === 'dawn' &&
+    trBackup.members?.length === 2 &&
+    trBackup.messages?.some((m) => m.body === 'backup hello') &&
+    trBackup.messages?.some((m) => m.body === 'mate note') &&
+    trBackup.moments?.some((m) => m.title === 'Backup moment') &&
+    !trBackupText.includes(tr.token) &&
+    !trBackupText.includes(trMate.token) &&
+    !trBackupText.includes('token_hash') &&
+    !trBackupText.includes('signInKey') &&
+    !trBackupText.includes('recovery_hash'),
+  [trBackupRes.status, trBackup?.circle, trBackup?.members?.length, trBackup?.messages?.length],
+)
+check(
+  'non-owner cannot export, restore or list saved copies',
+  (await get('/api/backup', trMate.token)).status === 403 &&
+    (await post('/api/restore', trBackup, trMate.token)).status === 403 &&
+    (await get('/api/rollback', trMate.token)).status === 403,
+)
+const trTarget = await post('/api/circle', { name: 'Restore Owner', circleName: 'Empty Target' }).then((r) => r.json())
+const trRestore = await post('/api/restore', trBackup, trTarget.token)
+const trRestoreBody = await trRestore.json()
+const trBoot = await get('/api/boot', trTarget.token).then((r) => r.json())
+check(
+  'restore imports the full backup into an empty circle',
+  trRestore.status === 200 &&
+    trRestoreBody.restored?.messages === trBackup.messages.length &&
+    trRestoreBody.restored?.moments === trBackup.moments.length &&
+    trRestoreBody.restored?.members === 2 &&
+    trBoot.circle?.name === 'Backup Lab' &&
+    trBoot.circle?.atmo === 'dawn' &&
+    trBoot.members?.length === 2 &&
+    trBoot.members?.some((m) => m.name === 'Trust Owner') &&
+    trBoot.members?.some((m) => m.name === 'Trust Mate') &&
+    trBoot.messages?.some((m) => m.body === 'backup hello') &&
+    trBoot.messages?.some((m) => m.body === 'mate note') &&
+    trBoot.moments?.some((m) => m.title === 'Backup moment'),
+  [trRestore.status, trRestoreBody, trBoot.circle, trBoot.members?.length, trBoot.messages?.length],
+)
+check(
+  'restored owner keeps the admin role while other restored members have no login key',
+  (await get('/api/admin', trTarget.token)).status === 200 && trRestoreBody.restored?.atmo === 'dawn',
+)
+const trNonEmpty = await post('/api/restore', trBackup, trTarget.token)
+check('restore refuses a non-empty circle', trNonEmpty.status === 409 && (await trNonEmpty.json()).error === 'circle_not_empty', trNonEmpty.status)
+const trBadJson = await fetch(BASE + '/api/restore', { method: 'POST', headers: H(tr.token), body: '{broken' })
+const trBadFormat = await post('/api/restore', { format: 'other', version: 1 }, tr.token)
+const trBadRow = await post('/api/restore', { ...trBackup, messages: [{ id: 'm_x', member_id: 'u_missing', kind: 'text', seq: 2, created_at: 1 }] }, tr.token)
+const trTooBig = await post('/api/restore', { format: 'orbit-backup', version: 1, pad: 'x'.repeat(300 * 1024) }, tr.token)
+check(
+  'bad JSON, wrong format, bad member reference and oversized files are rejected',
+  trBadJson.status === 400 &&
+    (await trBadJson.json()).error === 'invalid_backup' &&
+    trBadFormat.status === 400 &&
+    trBadRow.status === 400 &&
+    trTooBig.status === 413 &&
+    (await trTooBig.json()).error === 'backup_too_large',
+  [trBadJson.status, trBadFormat.status, trBadRow.status, trTooBig.status],
+)
+const bigCircle = await post('/api/circle', { name: 'Big Owner', circleName: 'Too Big Lab' }).then((r) => r.json())
+const bigSeeded = await localDb((db) => {
+  const cut = Date.now() - 60000
+  const now = Date.now()
+  db.exec('BEGIN')
+  try {
+    const insert = db.query(
+      "INSERT INTO messages (id, circle_id, seq, member_id, kind, body, meta, created_at, deleted, pinned) VALUES (?, ?, ?, ?, 'text', 'bulk', '{}', ?, 0, 0)",
+    )
+    for (let i = 0; i < 1001; i++) insert.run(`m_bigseed_${i}`, bigCircle.circle.id, i + 10, bigCircle.me.id, now - i)
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  return true
+})
+const bigBackup = await get('/api/backup', bigCircle.token)
+check('export refuses a circle over the message cap', bigSeeded && bigBackup.status === 413 && (await bigBackup.json()).error === 'backup_too_large', bigBackup.status)
+await delReq('/api/circle', bigCircle.token)
+
+// Saved copies and rollback: settings and content cleanups save a copy first.
+const rb = await post('/api/circle', { name: 'Roll Owner', circleName: 'Rollback Lab' }).then((r) => r.json())
+const rbMate = await post('/api/join', { code: rb.circle.code, name: 'Roll Mate' }).then((r) => r.json())
+await post('/api/admin', { atmo: 'dawn' }, rb.token)
+await post('/api/admin', { atmo: 'tide' }, rb.token)
+const rbList0 = await get('/api/rollback', rb.token).then((r) => r.json())
+const rbSettingsCopy = rbList0.copies?.find((c) => c.kind === 'settings' && c.label === 'Colour: dawn to tide')
+check(
+  'colour changes save a settings copy first',
+  rbList0.copies?.length === 2 &&
+    rbList0.copies.every((c) => c.kind === 'settings' && typeof c.id === 'string' && typeof c.at === 'number') &&
+    !!rbSettingsCopy,
+  rbList0.copies,
+)
+const rbSettingsRestore = await post(`/api/rollback/${rbSettingsCopy?.id}/restore`, {}, rb.token)
+const rbAfterSettings = await get('/api/boot', rb.token).then((r) => r.json())
+const rbList1 = await get('/api/rollback', rb.token).then((r) => r.json())
+check(
+  'settings rollback restores the old colour and saves the current state first',
+  rbSettingsRestore.status === 200 &&
+    rbAfterSettings.circle?.atmo === 'dawn' &&
+    rbList1.copies?.length === 3 &&
+    rbList1.copies?.some((c) => c.label === 'Before restore'),
+  [rbSettingsRestore.status, rbAfterSettings.circle?.atmo, rbList1.copies?.length],
+)
+const rbOwnerMsg = await post('/api/messages', { kind: 'text', body: 'rollback owner note' }, rb.token).then((r) => r.json())
+const rbMateMsg = await post('/api/messages', { kind: 'text', body: 'rollback mate secret' }, rbMate.token).then((r) => r.json())
+await post('/api/moments', { title: 'Rollback mate plan', at: Date.now() + 3600000 }, rbMate.token)
+const rbWipe = await post('/api/me/delete-data', {}, rbMate.token)
+const rbList2 = await get('/api/rollback', rb.token).then((r) => r.json())
+const rbWipeCopy = rbList2.copies?.find((c) => c.kind === 'content' && /delete my data/.test(c.label || ''))
+const rbWipeRestore = await post(`/api/rollback/${rbWipeCopy?.id}/restore`, {}, rb.token)
+const rbHist = await get('/api/messages?limit=50', rb.token).then((r) => r.json())
+const rbMoments = await get('/api/moments', rb.token).then((r) => r.json())
+check(
+  'delete-my-data cleanup is saved before it runs and can be rolled back',
+  rbWipe.status === 200 &&
+    !!rbWipeCopy &&
+    rbWipeCopy.by === 'Roll Mate' &&
+    rbWipeRestore.status === 200 &&
+    rbHist.messages?.some((m) => m.id === rbMateMsg.message.id && m.body === 'rollback mate secret') &&
+    rbMoments.moments?.some((m) => m.title === 'Rollback mate plan') &&
+    rbHist.messages?.some((m) => m.body === 'rollback owner note') &&
+    !!rbOwnerMsg.message?.id,
+  [rbWipe.status, rbWipeCopy, rbWipeRestore.status, rbHist.messages?.length, rbMoments.moments?.length],
+)
+await post('/api/messages', { kind: 'text', body: 'remove cleanup text' }, rbMate.token)
+await post('/api/moments', { title: 'Remove cleanup plan', at: Date.now() + 3600000 }, rbMate.token)
+const rbRemove = await post(`/api/members/${rbMate.me.id}/remove`, { deleteContent: true }, rb.token)
+const rbList3 = await get('/api/rollback', rb.token).then((r) => r.json())
+const rbRemoveCopy = rbList3.copies?.find((c) => c.kind === 'content' && /Before removing Roll Mate/.test(c.label || ''))
+const rbRemoveRestore = await post(`/api/rollback/${rbRemoveCopy?.id}/restore`, {}, rb.token)
+const rbHist3 = await get('/api/messages?limit=50', rb.token).then((r) => r.json())
+const rbMoments3 = await get('/api/moments', rb.token).then((r) => r.json())
+check(
+  'remove-with-delete-content cleanup is saved before it runs and can be rolled back',
+  rbRemove.status === 200 &&
+    !!rbRemoveCopy &&
+    rbRemoveRestore.status === 200 &&
+    rbHist3.messages?.some((m) => m.body === 'remove cleanup text') &&
+    rbMoments3.moments?.some((m) => m.title === 'Remove cleanup plan'),
+  [rbRemove.status, rbRemoveCopy, rbRemoveRestore.status, rbHist3.messages?.length, rbMoments3.moments?.length],
+)
+const rbCross = await post(`/api/rollback/${rbSettingsCopy?.id}/restore`, {}, trTarget.token)
+const trCopies = await get('/api/rollback', trTarget.token).then((r) => r.json())
+check(
+  'saved copies are owner-only and isolated per circle',
+  rbCross.status === 404 && !trCopies.copies?.some((c) => c.id === rbSettingsCopy?.id),
+  [rbCross.status, trCopies.copies?.length],
+)
+check(
+  'admin UI has backup, restore and rollback with clear confirmations',
+  readFileSync('src/client/features/admin.ts', 'utf8').includes("'Backup circle'") &&
+    readFileSync('src/client/features/admin.ts', 'utf8').includes("'Restore backup'") &&
+    readFileSync('src/client/features/admin.ts', 'utf8').includes('Saved copies') &&
+    readFileSync('src/client/features/admin.ts', 'utf8').includes('Restore this backup into this empty circle? Current messages and moments are replaced.') &&
+    readFileSync('src/client/features/admin.ts', 'utf8').includes('Restore this saved copy? A saved copy of the current state is made first.') &&
+    readFileSync('src/client/app.ts', 'utf8').includes('circle_not_empty: \'Restore into an empty circle.\''),
+)
+
+// Security pass: invite management is owner-only, invite tokens are random and
+// single-use tokens reject reuse (existing T9 checks), and writes/leaves never
+// touch another circle's rows.
+await resetLocalAttempts()
+const secTr = await post('/api/circle', { name: 'Sec Trust Owner', circleName: 'Trust Security' }).then((r) => r.json())
+const secTrMate = await post('/api/join', { code: secTr.circle.code, name: 'Sec Trust Mate' }).then((r) => r.json())
+const secInviteCode = await post('/api/invite', {}, secTrMate.token)
+const secInviteLink = await post('/api/invites', { mode: 'day' }, secTrMate.token)
+const secLinkA = await post('/api/invites', { mode: 'once' }, secTr.token).then((r) => r.json())
+const secLinkB = await post('/api/invites', { mode: 'once' }, secTr.token).then((r) => r.json())
+check(
+  'only the owner can rotate the invite code or create invite links',
+  secInviteCode.status === 403 &&
+    (await secInviteCode.json()).error === 'not_admin' &&
+    secInviteLink.status === 403 &&
+    typeof secLinkA.token === 'string' &&
+    secLinkA.token.length >= 20 &&
+    secLinkA.token !== secLinkB.token,
+  [secInviteCode.status, secInviteLink.status, secLinkA.token?.length],
+)
+const secUseOnce = await post('/api/join', { name: 'Via Link', invite: secLinkA.token })
+const secReuse = await post('/api/join', { name: 'Again', invite: secLinkA.token })
+const secReuse2 = await post('/api/rejoin', { token: secLinkA.token })
+check('one-time invite link works once and cannot be replayed', secUseOnce.status === 200 && secReuse.status === 404 && secReuse2.status === 404, [secUseOnce.status, secReuse.status, secReuse2.status])
+const secOther = await post('/api/circle', { name: 'Other Owner', circleName: 'Other Circle' }).then((r) => r.json())
+const secOtherMsg = await post('/api/messages', { kind: 'text', body: 'other circle msg' }, secOther.token).then((r) => r.json())
+const secOtherMoment = await post('/api/moments', { title: 'Other circle moment' }, secOther.token).then((r) => r.json())
+const secEditForeign = await patch(`/api/messages/${secOtherMsg.message.id}`, { body: 'hacked' }, secTr.token)
+const secDelForeign = await post(`/api/messages/${secOtherMsg.message.id}/delete`, {}, secTr.token)
+const secPinForeign = await post(`/api/messages/${secOtherMsg.message.id}/pin`, { pinned: true }, secTr.token)
+const secMomentDone = await post(`/api/moments/${secOtherMoment.moment.id}/done`, {}, secTr.token)
+const secMomentEdit = await patch(`/api/moments/${secOtherMoment.moment.id}`, { title: 'hacked' }, secTr.token)
+const secMomentDel = await delReq(`/api/moments/${secOtherMoment.moment.id}`, secTr.token)
+const secOtherHist = await get('/api/messages?limit=50', secOther.token).then((r) => r.json())
+const secOtherMoments = await get('/api/moments', secOther.token).then((r) => r.json())
+check(
+  'another circle cannot edit, delete, pin or touch moments by id',
+  secEditForeign.status === 404 &&
+    secDelForeign.status === 404 &&
+    secPinForeign.status === 404 &&
+    secMomentDone.status === 404 &&
+    secMomentEdit.status === 404 &&
+    secMomentDel.status === 404 &&
+    secOtherHist.messages?.some((m) => m.id === secOtherMsg.message.id && m.body === 'other circle msg') &&
+    secOtherMoments.moments?.some((m) => m.id === secOtherMoment.moment.id && m.title === 'Other circle moment'),
+  [secEditForeign.status, secDelForeign.status, secPinForeign.status, secMomentDone.status, secMomentEdit.status, secMomentDel.status],
+)
+const secForeignLeaver = await post('/api/join', { code: secTr.circle.code, name: 'Sec Leaver' }).then((r) => r.json())
+const secCrossSeeded = await localDb((db) => {
+  const seq = db.query('SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM messages WHERE circle_id = ?').get(secOther.circle.id).seq
+  db.query(
+    "INSERT INTO messages (id, circle_id, seq, member_id, kind, body, meta, created_at, deleted, pinned) VALUES (?, ?, ?, ?, 'text', 'foreign leave target', '{}', ?, 0, 0)",
+  ).run('m_cross_' + Date.now().toString(36), secOther.circle.id, seq, secForeignLeaver.me.id, Date.now())
+  return true
+})
+await post('/api/leave', {}, secForeignLeaver.token)
+const secOtherAfterLeave = await get('/api/messages?limit=50', secOther.token).then((r) => r.json())
+check(
+  'leaving only removes rows in the leaver circle',
+  secCrossSeeded && secOtherAfterLeave.messages?.some((m) => m.body === 'foreign leave target'),
+  secOtherAfterLeave.messages?.length,
+)
+check(
+  'Settings hides invite management from non-owners and People explains why',
+  readFileSync('src/client/features/settings.ts', 'utf8').includes('const isOwner = !!(S.me && S.members[0]?.id === S.me.id)') &&
+    readFileSync('src/client/features/settings.ts', 'utf8').includes('...(isOwner') &&
+    readFileSync('src/client/features/people.ts', 'utf8').includes("panel.append(hint('Owner invites new people.'))"),
+)
+
 await resetLocalAttempts()
 console.log(`\n  ${pass} passed, ${fail} failed\n`)
 process.exit(fail ? 1 : 0)

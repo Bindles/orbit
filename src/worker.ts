@@ -821,6 +821,14 @@ const CIRCLE_BY_SESSION = `(SELECT m.circle_id FROM sessions s JOIN members m ON
 const MEMBER_BY_SESSION = `(SELECT m.id FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token_hash = ? AND s.created_at >= ? AND m.removed_at IS NULL)`
 
 const ATMO_KEYS = ['midnight', 'dawn', 'grove', 'tide']
+async function isOwner(env: Env, circleId: string, memberId: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    'SELECT id FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 1',
+  )
+    .bind(circleId)
+    .first<{ id: string }>()
+  return row?.id === memberId
+}
 function adminState(raw: unknown) {
   try {
     const s = JSON.parse(String(raw || ''))
@@ -847,11 +855,11 @@ async function tokenRef(req: Request): Promise<TokenRef | null> {
   return { token, hash: await sha256hex(token) }
 }
 
-/** Read a small JSON body without letting an unauthenticated caller buffer an unbounded stream. */
-async function readJsonLimited(req: Request): Promise<any> {
-  const maxBytes = 4096
+/** Read a bounded body without letting a caller buffer an unbounded stream. */
+async function readBounded(req: Request, max: number): Promise<{ text?: string; tooLarge?: boolean }> {
   const declared = Number(req.headers.get('content-length') || 0)
-  if (declared > maxBytes || !req.body) return null
+  if (declared > max) return { tooLarge: true }
+  if (!req.body) return { text: '' }
   const reader = req.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -860,23 +868,30 @@ async function readJsonLimited(req: Request): Promise<any> {
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > maxBytes) {
+      if (size > max) {
         await reader.cancel().catch(() => undefined)
-        return null
+        return { tooLarge: true }
       }
       chunks.push(value)
     }
   } catch {
-    return null
+    return { text: '' }
   }
+  const bytes = new Uint8Array(size)
+  let at = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return { text: new TextDecoder().decode(bytes) }
+}
+
+/** Read a small JSON body without letting an unauthenticated caller buffer an unbounded stream. */
+async function readJsonLimited(req: Request): Promise<any> {
+  const body = await readBounded(req, 4096)
+  if (body.tooLarge || !body.text) return null
   try {
-    const bytes = new Uint8Array(size)
-    let at = 0
-    for (const chunk of chunks) {
-      bytes.set(chunk, at)
-      at += chunk.byteLength
-    }
-    return JSON.parse(new TextDecoder().decode(bytes))
+    return JSON.parse(body.text)
   } catch {
     return null
   }
@@ -1309,6 +1324,222 @@ function publicConfig(env: Env) {
     version: __APP_VERSION__,
     build: __BUILD_HASH__,
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* backup, restore and saved copies */
+const BACKUP_FORMAT = 'orbit-backup'
+const BACKUP_MAX = 256 * 1024
+const ROLLBACK_MAX = 64 * 1024
+const ROLLBACK_KEEP = 8
+const ROLLBACK_ID = /^r_[a-z0-9_]{6,36}$/
+const dec = new TextDecoder()
+
+function backupMembers(raw: any) {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > CAPACITY) return null
+  const ids = new Set<string>()
+  const members: any[] = []
+  for (const m of raw) {
+    if (!m || typeof m.id !== 'string' || !m.id || m.id.length > 64 || ids.has(m.id)) return null
+    const name = cleanName(m.name)
+    const hue = Number(m.hue)
+    const created = Number(m.created_at)
+    if (!name || !Number.isInteger(hue) || hue < 0 || hue > 360 || !Number.isFinite(created) || created <= 0) return null
+    ids.add(m.id)
+    members.push({ id: m.id, name, hue, created_at: created })
+  }
+  return { ids, members }
+}
+
+function backupContent(raw: any, ids?: Set<string>) {
+  if (!raw || !Array.isArray(raw.messages) || !Array.isArray(raw.moments)) return null
+  if (raw.messages.length > 1000 || raw.moments.length > 200) return null
+  const messages: any[] = []
+  const moments: any[] = []
+  for (const m of raw.messages) {
+    if (!m || typeof m.id !== 'string' || !m.id || !KINDS.has(String(m.kind))) return null
+    if (typeof m.member_id !== 'string' || !m.member_id || (ids && !ids.has(m.member_id))) return null
+    const seq = Number(m.seq)
+    const created = Number(m.created_at)
+    const edited = m.edited_at == null ? null : Number(m.edited_at)
+    if (!Number.isInteger(seq) || seq < 1 || !Number.isFinite(created) || created <= 0) return null
+    if (edited !== null && !Number.isFinite(edited)) return null
+    if (m.body != null && (typeof m.body !== 'string' || m.body.length > MAX_TEXT * 2)) return null
+    if (m.meta != null && typeof m.meta !== 'string') return null
+    messages.push({ ...m, seq, created_at: created, edited_at: edited, meta: m.meta || '{}', pinned: m.pinned ? 1 : 0 })
+  }
+  for (const m of raw.moments) {
+    const title = typeof m?.title === 'string' ? m.title.trim() : ''
+    const created = Number(m?.created_at)
+    const at = m?.at == null ? null : Number(m.at)
+    if (!m || typeof m.id !== 'string' || !m.id || !title || title.length > 120) return null
+    if (!Number.isFinite(created) || created <= 0 || (at !== null && !Number.isFinite(at))) return null
+    if (typeof m.created_by !== 'string' || !m.created_by || (ids && !ids.has(m.created_by))) return null
+    moments.push({
+      ...m,
+      title,
+      created_at: created,
+      at,
+      kind: m.kind === 'note' ? 'note' : 'moment',
+      done: m.done ? 1 : 0,
+    })
+  }
+  return { messages, moments }
+}
+
+async function writeContent(env: Env, circleId: string, content: any, map?: Map<string, string>) {
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circleId),
+    env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circleId),
+  ]
+  for (const m of content.messages) {
+    const member = map ? map.get(m.member_id) : m.member_id
+    if (!member) return false
+    stmts.push(
+      env.DB.prepare(
+        'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, media_key, meta, client_id, created_at, edited_at, deleted, pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(
+        map ? `m_${hex(rand(8))}` : m.id,
+        circleId,
+        m.seq,
+        member,
+        m.kind,
+        m.body ?? null,
+        map ? null : (m.media_key ?? null),
+        m.meta,
+        map ? null : (m.client_id ?? null),
+        m.created_at,
+        m.edited_at ?? null,
+        map ? 0 : m.deleted ? 1 : 0,
+        m.pinned ? 1 : 0,
+      ),
+    )
+  }
+  for (const m of content.moments) {
+    const member = map ? map.get(m.created_by) : m.created_by
+    if (!member) return false
+    stmts.push(
+      env.DB.prepare(
+        'INSERT INTO moments (id, circle_id, title, at, kind, created_by, created_at, done) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(map ? `t_${hex(rand(8))}` : m.id, circleId, m.title, m.at ?? null, m.kind, member, m.created_at, m.done ? 1 : 0),
+    )
+  }
+  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40))
+  return true
+}
+
+async function makeBackup(env: Env, circle: CircleRow): Promise<string | null> {
+  const parts = await env.DB.batch([
+    env.DB.prepare(
+      'SELECT id, seq, member_id, kind, body, meta, created_at, edited_at, pinned FROM messages WHERE circle_id = ? AND deleted = 0 ORDER BY seq ASC LIMIT 1001',
+    ).bind(circle.id),
+    env.DB.prepare('SELECT id, title, at, kind, created_by, created_at, done FROM moments WHERE circle_id = ? ORDER BY created_at ASC LIMIT 201').bind(
+      circle.id,
+    ),
+    env.DB.prepare('SELECT id, name, hue, created_at FROM members WHERE circle_id = ? AND removed_at IS NULL ORDER BY created_at ASC LIMIT 7').bind(
+      circle.id,
+    ),
+  ])
+  const messages = resultRows<any>(parts[0])
+  const moments = resultRows<any>(parts[1])
+  const members = resultRows<any>(parts[2])
+  if (messages.length > 1000 || moments.length > 200 || members.length > CAPACITY) return null
+  const text = JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    circle: { name: circle.name, atmo: adminState(circle.admin).atmo },
+    members,
+    messages,
+    moments,
+  })
+  return enc.encode(text).byteLength > BACKUP_MAX ? null : text
+}
+
+function parseBackup(raw: any) {
+  if (!raw || raw.format !== BACKUP_FORMAT || raw.version !== 1) return null
+  const name = cleanCircleName(raw.circle?.name)
+  const parsed = backupMembers(raw.members)
+  if (!name || !parsed) return null
+  const content = backupContent(raw, parsed.ids)
+  if (!content) return null
+  return {
+    name,
+    atmo: ATMO_KEYS.includes(raw.circle?.atmo) ? raw.circle.atmo : 'midnight',
+    members: parsed.members,
+    ...content,
+  }
+}
+
+async function applyBackup(env: Env, circle: CircleRow, ownerId: string, backup: any) {
+  const own = backup.members[0]
+  const map = new Map<string, string>([[own.id, ownerId]])
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare('UPDATE circles SET name = ?, admin = ? WHERE id = ?').bind(
+      backup.name,
+      JSON.stringify({ atmo: backup.atmo, log: adminState(circle.admin).log }),
+      circle.id,
+    ),
+    env.DB.prepare(
+      'UPDATE members SET name = ?, hue = ?, created_at = ?, removed_at = NULL, removed_by = NULL WHERE id = ? AND circle_id = ?',
+    ).bind(own.name, own.hue, own.created_at, ownerId, circle.id),
+  ]
+  let order = 0
+  for (const m of backup.members.slice(1)) {
+    const id = `u_${hex(rand(9))}`
+    map.set(m.id, id)
+    stmts.push(
+      env.DB.prepare(
+        'INSERT INTO members (id, circle_id, name, hue, token_hash, created_at, last_read_seq) VALUES (?, ?, ?, ?, ?, ?, 0)',
+      ).bind(id, circle.id, m.name, m.hue, await sha256hex(b64u(rand(32))), Math.max(m.created_at, own.created_at + ++order)),
+    )
+  }
+  for (let i = 0; i < stmts.length; i += 40) await env.DB.batch(stmts.slice(i, i + 40))
+  await writeContent(env, circle.id, { messages: backup.messages, moments: backup.moments }, map)
+  return { messages: backup.messages.length, members: backup.members.length, moments: backup.moments.length, atmo: backup.atmo }
+}
+
+async function saveRollback(env: Env, circleId: string, kind: string, label: string, by: string, data: unknown) {
+  const at = Date.now()
+  const id = `r_${at.toString(36)}_${hex(rand(3))}`
+  const meta = { id, kind, label, by, at: String(at) }
+  const body = JSON.stringify(data)
+  if (enc.encode(body).byteLength > ROLLBACK_MAX) return null
+  await env.FILES.put(`b/${circleId}/${id}.json`, body, {
+    httpMetadata: { contentType: 'application/json' },
+    customMetadata: meta,
+  })
+  const listed = await env.FILES.list({ prefix: `b/${circleId}/`, include: ['customMetadata'] })
+  const keys = (listed.objects || []).map((o) => o.key).sort()
+  for (const key of keys.slice(0, Math.max(0, keys.length - ROLLBACK_KEEP))) await env.FILES.delete(key)
+  return { id, kind, label, by, at }
+}
+
+async function saveContentCopy(env: Env, circleId: string, label: string, by: string) {
+  const parts = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM messages WHERE circle_id = ? ORDER BY seq ASC LIMIT 1001').bind(circleId),
+    env.DB.prepare('SELECT * FROM moments WHERE circle_id = ? ORDER BY created_at ASC LIMIT 201').bind(circleId),
+  ])
+  const messages = resultRows<any>(parts[0])
+  const moments = resultRows<any>(parts[1])
+  if (messages.length > 1000 || moments.length > 200) return null
+  return saveRollback(env, circleId, 'content', label, by, { messages, moments })
+}
+
+async function listRollbacks(env: Env, circleId: string) {
+  const listed = await env.FILES.list({ prefix: `b/${circleId}/`, include: ['customMetadata'] })
+  return (listed.objects || [])
+    .map((o) => {
+      const m = o.customMetadata || {}
+      return { id: m.id || '', kind: m.kind || '', label: m.label || '', by: m.by || '', at: Number(m.at || 0) }
+    })
+    .filter((c) => ROLLBACK_ID.test(c.id))
+    .sort((a, b) => b.at - a.at)
+}
+
+async function restoreContent(env: Env, circleId: string, data: any) {
+  const content = backupContent(data)
+  return content ? writeContent(env, circleId, content) : false
 }
 
 async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
@@ -2452,7 +2683,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const statements = [
       last
         ? env.DB.prepare('DELETE FROM members WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare('DELETE FROM members WHERE id = ?').bind(member.id),
+        : env.DB.prepare('DELETE FROM members WHERE id = ? AND circle_id = ?').bind(member.id, circle.id),
       env.DB.prepare('DELETE FROM sessions WHERE member_id = ?').bind(member.id),
       ...(last
         ? []
@@ -2475,14 +2706,15 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       // dangling "waiting for an answer" card for someone who is gone.
       last
         ? env.DB.prepare('DELETE FROM messages WHERE circle_id = ?').bind(circle.id)
-        : env.DB.prepare("DELETE FROM messages WHERE member_id = ? OR (kind = 'ask' AND meta LIKE ?)").bind(
+        : env.DB.prepare("DELETE FROM messages WHERE circle_id = ? AND (member_id = ? OR (kind = 'ask' AND meta LIKE ?))").bind(
+            circle.id,
             member.id,
             `%"to":"${member.id}"%`,
           ),
       last
         ? env.DB.prepare('DELETE FROM moments WHERE circle_id = ?').bind(circle.id)
         : env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
-      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ? AND circle_id = ?').bind(row.meta, row.id, circle.id)),
       ...(last
         ? [
             env.DB.prepare('DELETE FROM invites WHERE circle_id = ?').bind(circle.id),
@@ -2504,6 +2736,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (last) {
       await deleteMediaPrefix(env, `m/${circle.id}/`)
       await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
+      await deleteMediaPrefix(env, `b/${circle.id}/`)
     } else {
       await deleteMedia(env, mediaKeys)
     }
@@ -2522,6 +2755,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         await deleteMedia(env, (leftovers.results || []).map((r) => r.media_key))
         await deleteMediaPrefix(env, `m/${circle.id}/`)
         await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
+        await deleteMediaPrefix(env, `b/${circle.id}/`)
         await env.DB.batch([
           env.DB.prepare(
             "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
@@ -2572,6 +2806,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .bind(circle.id, member.id, `%${member.id}%`)
       .all<{ id: string; seq: number; meta: string }>()
     const staleReactions = stripReactionsFromRows(reactionRows.results || [], member.id)
+    const saved = await saveContentCopy(env, circle.id, 'Before delete my data', member.name)
+    if (!saved) return fail('backup_too_large', 413)
     // Media goes first: a failed R2 delete leaves the rows in place so the
     // person can retry the action.
     await deleteMedia(env, mediaKeys)
@@ -2580,7 +2816,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         "UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, meta = '{}', pinned = 0, edited_at = NULL WHERE circle_id = ? AND member_id = ? AND kind != 'system'",
       ).bind(circle.id, member.id),
       env.DB.prepare('DELETE FROM moments WHERE circle_id = ? AND created_by = ?').bind(circle.id, member.id),
-      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+      ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ? AND circle_id = ?').bind(row.meta, row.id, circle.id)),
     ])
     const events: Array<{ event: string; data: unknown }> = []
     for (const row of own.results || []) {
@@ -2806,6 +3042,97 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     return zipResponse(`orbit-${safe}-${today}.zip`, entries)
   }
 
+  // Owner-only circle backup, restore into an empty circle, and saved copies.
+  if (path === '/api/backup' && method === 'GET') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
+    if (!(await allow(env, `backup:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
+    const text = await makeBackup(env, circle)
+    if (text === null) return fail('backup_too_large', 413)
+    return new Response(text, {
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'content-disposition': 'attachment; filename="orbit-backup.json"',
+        'cache-control': 'no-store',
+      },
+    })
+  }
+
+  if (path === '/api/restore' && method === 'POST') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
+    if (!(await allow(env, `restore:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const body = await readBounded(req, BACKUP_MAX)
+    if (body.tooLarge) return fail('backup_too_large', 413)
+    let raw: any = null
+    try {
+      raw = JSON.parse(body.text || '')
+    } catch {
+      return fail('invalid_backup')
+    }
+    const backup = parseBackup(raw)
+    if (!backup) return fail('invalid_backup')
+    const state = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM members WHERE circle_id = ?) AS members,
+              (SELECT COUNT(*) FROM members WHERE circle_id = ? AND removed_at IS NULL) AS active,
+              (SELECT COUNT(*) FROM messages WHERE circle_id = ? AND kind != 'system') AS user_messages,
+              (SELECT COUNT(*) FROM messages WHERE circle_id = ? AND media_key IS NOT NULL) AS media,
+              (SELECT COUNT(*) FROM moments WHERE circle_id = ?) AS moments`,
+    )
+      .bind(circle.id, circle.id, circle.id, circle.id, circle.id)
+      .first<any>()
+    if (
+      Number(state?.members || 0) !== 1 ||
+      Number(state?.active || 0) !== 1 ||
+      Number(state?.user_messages || 0) !== 0 ||
+      Number(state?.media || 0) !== 0 ||
+      Number(state?.moments || 0) !== 0
+    )
+      return fail('circle_not_empty', 409)
+    const restored = await applyBackup(env, circle, member.id, backup)
+    publish(env, ctx, circle.id, 'circle', { atmo: restored.atmo })
+    publish(env, ctx, circle.id, 'moments', { action: 'refresh' })
+    return json({ ok: true, restored })
+  }
+
+  if (path === '/api/rollback' && method === 'GET') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
+    if (!(await allow(env, `rollback-list:${member.id}`, 60, 3600_000))) return fail('rate_limited', 429)
+    return json({ copies: await listRollbacks(env, circle.id) })
+  }
+
+  const rollbackMatch = path.match(/^\/api\/rollback\/([A-Za-z0-9_]+)\/restore$/)
+  if (rollbackMatch && method === 'POST') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
+    if (!(await allow(env, `rollback:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
+    const id = rollbackMatch[1]
+    if (!ROLLBACK_ID.test(id)) return fail('not_found', 404)
+    const object = await env.FILES.get(`b/${circle.id}/${id}.json`)
+    if (!object) return fail('not_found', 404)
+    const kind = object.customMetadata?.kind
+    if (kind !== 'settings' && kind !== 'content') return fail('not_found', 404)
+    let data: any = null
+    try {
+      data = JSON.parse(dec.decode(await object.arrayBuffer()))
+    } catch {
+      return fail('not_found', 404)
+    }
+    const saved =
+      kind === 'settings'
+        ? await saveRollback(env, circle.id, 'settings', 'Before restore', member.name, { admin: adminState(circle.admin) })
+        : await saveContentCopy(env, circle.id, 'Before restore', member.name)
+    if (!saved) return fail('backup_too_large', 413)
+    if (kind === 'settings') {
+      const state = adminState(JSON.stringify(data?.admin))
+      await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?')
+        .bind(JSON.stringify({ atmo: state.atmo, log: state.log.slice(0, 8) }), circle.id)
+        .run()
+      publish(env, ctx, circle.id, 'circle', { atmo: state.atmo })
+      return json({ ok: true, restored: 'settings', atmo: state.atmo, saved })
+    }
+    if (!(await restoreContent(env, circle.id, data))) return fail('not_found', 404)
+    publish(env, ctx, circle.id, 'moments', { action: 'refresh' })
+    return json({ ok: true, restored: 'content', saved })
+  }
+
   // The last active member can erase the circle in one step after a confirm.
   if (path === '/api/circle' && method === 'DELETE') {
     if (!(await allow(env, `deletecircle:${member.id}`, 3, 3600_000))) return fail('rate_limited', 429)
@@ -2817,6 +3144,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     // and uploads that were never attached to a message.
     await deleteMediaPrefix(env, `m/${circle.id}/`)
     await deleteMediaPrefix(env, thumbCirclePrefix(circle.id))
+    await deleteMediaPrefix(env, `b/${circle.id}/`)
     await env.DB.batch([
       env.DB.prepare(
         "DELETE FROM attempts WHERE substr(k, instr(k, ':') + 1) IN (SELECT id FROM members WHERE circle_id = ?)",
@@ -2951,6 +3279,8 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const atmo = String(body?.atmo || '')
       if (!ATMO_KEYS.includes(atmo)) return fail('invalid_atmo')
       if (atmo !== state.atmo) {
+        const saved = await saveRollback(env, circle.id, 'settings', `Colour: ${state.atmo} to ${atmo}`, member.name, { admin: state })
+        if (!saved) return fail('backup_too_large', 413)
         state = { atmo, log: [[atmo, member.name, Date.now()], ...state.log].slice(0, 8) }
         await env.DB.prepare('UPDATE circles SET admin = ? WHERE id = ?').bind(JSON.stringify(state), circle.id).run()
         publish(env, ctx, circle.id, 'circle', { atmo })
@@ -2960,6 +3290,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   }
 
   if (path === '/api/invite' && method === 'POST') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
     if (!(await allow(env, `invite:${member.id}`, 6, 3600_000))) return fail('rate_limited', 429)
     let code = newCode()
     for (let i = 0; i < 4; i++) {
@@ -2974,6 +3305,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
   // Invite links: one-time or reusable for 24 hours. Tokens are stored hashed
   // and only work while the circle has a free seat.
   if (path === '/api/invites' && method === 'POST') {
+    if (!(await isOwner(env, circle.id, member.id))) return fail('not_admin', 403)
     if (!(await allow(env, `invitelink:${member.id}`, 12, 3600_000))) return fail('rate_limited', 429)
     const body = (await req.json().catch(() => null)) as any
     const oneTime = body?.mode !== 'day'
@@ -3061,6 +3393,10 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
         // Let requests that arrived together join this wave before the first
         // removal rotates and closes it.
         await new Promise((resolve) => setTimeout(resolve, 0))
+        if (deleteContent) {
+          const saved = await saveContentCopy(env, circle.id, `Before removing ${target.name}`, member.name)
+          if (!saved) return fail('backup_too_large', 413)
+        }
         // Remove media before the rows so a failed R2 delete can be retried.
         const mediaRows = deleteContent
           ? (
@@ -3115,7 +3451,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
             circle.id,
             `%"to":"${target.id}"%`,
           ),
-          ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(row.meta, row.id)),
+          ...staleReactions.map((row) => env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ? AND circle_id = ?').bind(row.meta, row.id, circle.id)),
           env.DB.prepare(
             'INSERT INTO messages (id, circle_id, seq, member_id, kind, body, created_at) SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM messages WHERE circle_id = ? RETURNING *',
           ).bind(systemId, circle.id, member.id, 'system', systemBody, now, circle.id),
@@ -3223,7 +3559,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const text = typeof body?.body === 'string' ? body.body.trim().slice(0, MAX_TEXT) : ''
       if (!text) return fail('empty')
       const now = Date.now()
-      await env.DB.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?').bind(text, now, id).run()
+      await env.DB.prepare('UPDATE messages SET body = ?, edited_at = ? WHERE id = ? AND circle_id = ?').bind(text, now, id, circle.id).run()
       publish(env, ctx, circle.id, 'msg.edit', { id, body: text, editedAt: now, seq: row.seq })
       return json({ ok: true, body: text, editedAt: now })
     }
@@ -3234,9 +3570,9 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       // Media first: if R2 fails, the row stays and the delete can be retried.
       if (row.media_key) await deleteMedia(env, [row.media_key])
       await env.DB.prepare(
-        'UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, pinned = 0 WHERE id = ?',
+        'UPDATE messages SET deleted = 1, body = NULL, media_key = NULL, pinned = 0 WHERE id = ? AND circle_id = ?',
       )
-        .bind(id)
+        .bind(id, circle.id)
         .run()
       publish(env, ctx, circle.id, 'msg.del', { id, seq: row.seq })
       return json({ ok: true })
@@ -3259,7 +3595,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const body = (await req.json().catch(() => null)) as any
       meta.answer = { by: member.id, at: Date.now(), value: body?.value === 'yes' ? 'yes' : 'no' }
       const packed = JSON.stringify(meta).slice(0, 2000)
-      await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ?').bind(packed, id).run()
+      await env.DB.prepare('UPDATE messages SET meta = ? WHERE id = ? AND circle_id = ?').bind(packed, id, circle.id).run()
       publish(env, ctx, circle.id, 'msg.meta', { id, meta, seq: row.seq })
       return json({ ok: true, meta })
     }
@@ -3269,7 +3605,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       const body = (await req.json().catch(() => null)) as any
       const pinned = body?.pinned !== false
       await env.DB.prepare('UPDATE messages SET pinned = 0 WHERE circle_id = ?').bind(circle.id).run()
-      if (pinned) await env.DB.prepare('UPDATE messages SET pinned = 1 WHERE id = ?').bind(id).run()
+      if (pinned) await env.DB.prepare('UPDATE messages SET pinned = 1 WHERE id = ? AND circle_id = ?').bind(id, circle.id).run()
       publish(env, ctx, circle.id, 'pin', { id: pinned ? id : null })
       return json({ ok: true, pinned })
     }
@@ -3302,7 +3638,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
       .bind(id, circle.id)
       .first<any>()
     if (!row) return fail('not_found', 404)
-    await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ?').bind(id).run()
+    await env.DB.prepare('UPDATE moments SET done = 1 WHERE id = ? AND circle_id = ?').bind(id, circle.id).run()
     publish(env, ctx, circle.id, 'moments', { action: 'done', id })
     return json({ ok: true })
   }
@@ -3316,7 +3652,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     if (!row) return fail('not_found', 404)
     if (row.created_by !== member.id) return fail('forbidden', 403)
     if (method === 'DELETE') {
-      await env.DB.prepare('DELETE FROM moments WHERE id = ?').bind(id).run()
+      await env.DB.prepare('DELETE FROM moments WHERE id = ? AND circle_id = ?').bind(id, circle.id).run()
       publish(env, ctx, circle.id, 'moments', { action: 'done', id })
       return json({ ok: true })
     }
@@ -3326,7 +3662,7 @@ async function api(req: Request, env: Env, ctx: ExecutionContext, url: URL): Pro
     const at = body?.at === undefined ? row.at : body.at ? Number(body.at) : null
     if (at !== null && (!Number.isFinite(at) || at < 0)) return fail('invalid_time')
     const kind = body?.kind === 'note' ? 'note' : row.kind
-    await env.DB.prepare('UPDATE moments SET title = ?, at = ?, kind = ? WHERE id = ?').bind(title, at, kind, id).run()
+    await env.DB.prepare('UPDATE moments SET title = ?, at = ?, kind = ? WHERE id = ? AND circle_id = ?').bind(title, at, kind, id, circle.id).run()
     const moment = { id, title, at, kind, createdBy: row.created_by, createdAt: row.created_at }
     publish(env, ctx, circle.id, 'moments', { action: 'edit', id, moment })
     return json({ moment })

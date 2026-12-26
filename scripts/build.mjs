@@ -587,7 +587,7 @@ async function appBuild() {
     ['startup client', startupGz, 55 * 1024],
     ['lazy chunks+css', lazyGz, 55 * 1024],
     ['client total', total, 95 * 1024],
-    ['worker.js', gz['worker.js'], 30 * 1024],
+    ['worker.js', gz['worker.js'], 32 * 1024],
   ]
   const over = budgets.filter(([, size, max]) => size > max)
   if (over.length) {

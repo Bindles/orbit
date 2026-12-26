@@ -331,10 +331,14 @@ workflow has not run on GitHub (25 December 2026 update: CI ran and passed in
 run `51735578325` on `29486ae`, after `29486ae` fixed the fresh-database
 `test:reset` failure seen in run `51735182683`). R3 done: version `0.9.0`, version and build in
 health/config/boot/Settings, `CHANGELOG.md`. R4 draft: `docs/OPERATIONS.md`
-exists; owners and backup steps are TBD. R5 not started. R6 partial:
-`docs/RELEASE.md` is written; the rollback drill is not run, and the
-authenticated production session check was skipped to avoid changing production
-data.
+exists; owners and backup steps are TBD. R5 partial (26 December 2026, build
+`2781f81a24`): owner-only bounded in-app backup/restore and saved-copy rollback
+are built and tested locally; independent R2 media copy, a schedule, preview
+restore drill and RPO/RTO remain open. R6 partial: `docs/RELEASE.md` is written;
+the rollback drill is not run, and the authenticated production session check
+was skipped to avoid changing production data. V4 partial: route-role, token,
+invite and tenancy review recorded in `docs/SECURITY.md`; dependency audit
+still open.
 
 ### M1 — Trust and data care (about 3–4 weeks)
 
