@@ -242,7 +242,8 @@ test('reload in airplane mode with the cached chat', async ({ page, context, cir
   await expect(messageRow(page, body).locator('.bubble')).toContainText(body)
   const offlineLine = page.locator('.offline-line')
   await expect(offlineLine).toBeVisible()
-  await expect(offlineLine).toHaveText('You are offline. Messages send when you are back online.')
+  await expect(offlineLine).toContainText('You are offline. Messages send when you are back online.')
+  await expect(offlineLine.getByRole('button', { name: 'Retry' })).toBeVisible()
   await page.locator('.composer textarea').fill('Draft while offline')
   const send = page.locator('.composer .cbtn.send')
   await expect(send).toBeVisible()
@@ -253,6 +254,45 @@ test('reload in airplane mode with the cached chat', async ({ page, context, cir
   await expect(offlineLine).toBeHidden()
   await expect(send).toBeEnabled()
   await expect(page.locator('.composer textarea')).toHaveValue('Draft while offline')
+})
+
+test('reopen offline in a new page with the last room and retry', async ({ page, context, circle }) => {
+  const body = `Reopened chat ${Date.now()}`
+  await circle.seedMessage(body)
+  await enterRoom(page, circle)
+  await expect(messageRow(page, body).locator('.bubble')).toContainText(body)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('orbit.snap.v1') || '')).toContain(body)
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker?.controller), { timeout: 15_000 }).toBe(true)
+
+  // Close the whole page, not just reload it: reopening offline must still get
+  // the cached shell and the last room from disk.
+  await context.setOffline(true)
+  await page.close()
+  const reopened = await context.newPage()
+  try {
+    await reopened.goto(BASE + '/', { waitUntil: 'domcontentloaded', timeout: 15_000 })
+    await expect(reopened.locator('.stage')).toBeVisible({ timeout: 15_000 })
+    await expect(messageRow(reopened, body).locator('.bubble')).toContainText(body)
+    const offlineLine = reopened.locator('.offline-line')
+    await expect(offlineLine).toBeVisible()
+    await expect(offlineLine).toContainText('You are offline.')
+    const retry = offlineLine.getByRole('button', { name: 'Retry' })
+    await expect(retry).toBeVisible()
+
+    // Retry while the network is still out keeps the last room and says so.
+    await retry.click()
+    await expect(reopened.locator('.toast').filter({ hasText: 'Still offline. Try again.' })).toBeVisible()
+    await expect(offlineLine).toBeVisible()
+    await expect(messageRow(reopened, body).locator('.bubble')).toContainText(body)
+
+    // Once the network returns the offline bar hides and the room stays up.
+    await context.setOffline(false)
+    await expect(offlineLine).toBeHidden()
+    await expect(messageRow(reopened, body).locator('.bubble')).toContainText(body)
+  } finally {
+    await context.setOffline(false)
+    await reopened.close()
+  }
 })
 
 test('leave the circle', async ({ page, circle }) => {

@@ -1,6 +1,6 @@
 // M6 unit checks: back sheet order, top-of-list overscroll containment, the
 // cached offline page, share target fields and edge cases, shortcuts and badge.
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { badgePlan, overlayBack, shareFields } from '../src/client/reliability.ts'
 
@@ -79,6 +79,94 @@ check(
     swSource.includes("caches.match('/offline.html')") &&
     swSource.includes('offline(true)'),
   'offline.html + offline.css in shell; cache match before fallback; one Try again link',
+)
+
+// Offline bar: same copy, plus a 44 px Retry that asks the server again.
+const offlineBarOk =
+  squashedApp.includes("class: 'offline-line'") &&
+  squashedApp.includes("'You are offline. Messages send when you are back online.'") &&
+  squashedApp.includes("class: 'offline-retry'") &&
+  squashedApp.includes('export async function retryConnection') &&
+  squashedApp.includes('await retryConnection()') &&
+  squashedClient.includes("toast('Still offline. Try again.', 2800)") &&
+  hasRule('.offline-line {', 'justify-content: space-between') &&
+  hasRule('.offline-retry {', 'min-height: 44px') &&
+  hasRule('.offline-retry {', 'min-width: 44px')
+check(
+  'offline bar keeps the read-only copy and offers a 44 px Retry',
+  offlineBarOk,
+  'offline line + Retry button wired to retryConnection; still-offline toast',
+)
+
+// Install surface: manifest, icon pixels, head meta and every iOS splash link
+// point at real files and agree on the app colours.
+const indexHtml = readFileSync('src/client/index.html', 'utf8')
+const splashLinks = [...indexHtml.matchAll(/rel="apple-touch-startup-image"[^>]*href="([^"?]+)/g)].map((m) => m[1])
+const pngSize = (name) => {
+  const file = join('public', name)
+  if (!existsSync(file)) return null
+  const b = readFileSync(file)
+  return b.length > 24 ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null
+}
+const iconOk = (name, size) => {
+  const dimensions = pngSize(name)
+  return !!dimensions && dimensions[0] === size && dimensions[1] === size
+}
+const manifestOk =
+  manifest.name === 'Orbit' &&
+  manifest.short_name === 'Orbit' &&
+  manifest.start_url === '/' &&
+  manifest.display === 'standalone' &&
+  manifest.theme_color === '#07060c' &&
+  manifest.background_color === '#07060c' &&
+  (manifest.icons || []).some((i) => i.src === '/icon-192.png' && i.sizes === '192x192' && i.purpose === 'any') &&
+  (manifest.icons || []).some((i) => i.src === '/icon-512.png' && i.sizes === '512x512' && i.purpose === 'any') &&
+  (manifest.icons || []).some((i) => i.src === '/icon-maskable.png' && i.sizes === '512x512' && i.purpose === 'maskable') &&
+  (manifest.shortcuts || []).length >= 4 &&
+  (manifest.shortcuts || []).every((s) => /^\/\?[a-z]+=/.test(s.url || '') && iconOk('icon-192.png', 192))
+const installOk =
+  iconOk('icon-192.png', 192) &&
+  iconOk('icon-512.png', 512) &&
+  iconOk('icon-maskable.png', 512) &&
+  iconOk('apple-touch-icon.png', 180) &&
+  indexHtml.includes('rel="manifest" href="/manifest.webmanifest"') &&
+  indexHtml.includes('viewport-fit=cover') &&
+  indexHtml.includes('name="theme-color" content="#07060c"') &&
+  indexHtml.includes('rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"') &&
+  indexHtml.includes('name="apple-mobile-web-app-capable" content="yes"') &&
+  splashLinks.length >= 20 &&
+  splashLinks.every((src) => existsSync(join('public', src)))
+check(
+  'install manifest, icon pixels, splash links and head meta agree',
+  manifestOk && installOk,
+  `${splashLinks.length} splash links; icons 192/512/512 maskable/180 touch; standalone #07060c`,
+)
+
+// Android feel: safe areas cover notch sides as well as top/bottom, bounce is
+// contained, and controls give press feedback.
+const safeAreaOk =
+  css.includes('--safe-l: env(safe-area-inset-left, 0px)') &&
+  css.includes('--safe-r: env(safe-area-inset-right, 0px)') &&
+  hasRule('html, body {', 'overflow: hidden') &&
+  hasRule('html, body {', 'overscroll-behavior: none') &&
+  hasRule('.app {', 'padding: var(--safe-t) var(--safe-r) calc(var(--nav) + var(--safe-b)) var(--safe-l)') &&
+  hasRule('.app {', 'overscroll-behavior: none') &&
+  hasRule('.nav {', 'calc(6px + var(--safe-r))') &&
+  hasRule('.sheet {', 'calc(16px + var(--safe-r))') &&
+  hasRule('.sheet .close {', 'calc(12px + var(--safe-r))') &&
+  hasRule('.gate {', 'calc(20px + var(--safe-r))') &&
+  hasRule('.gate {', 'overscroll-behavior: contain') &&
+  hasRule('button:active, a.btn:active {', 'filter: brightness(1.08)') &&
+  hasRule(
+    '.person-main:active, .card-row:active, .palette-item:active, .install-card:active {',
+    'transform: scale(0.985)',
+  ) &&
+  css.includes('-webkit-tap-highlight-color: transparent') &&
+  hasRule('button, a {', 'touch-action: manipulation')
+check(
+  'safe areas cover all sides, bounce is contained and taps give feedback',
+  safeAreaOk,
+  'safe top/bottom/left/right on app, nav, sheet, gate; overscroll none/contain; active scale and brightness',
 )
 
 // Runtime check: when the shell cache misses and the network is gone, the SW

@@ -32,6 +32,8 @@
   --t-lg: 17px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
   /* Accent tints as variables so a theme recolours every glow, not just the
      solid accents. applyTheme() rewrites these from the chosen hex. */
   --amber-10: rgba(255, 184, 107, 0.1);
@@ -66,6 +68,7 @@ body {
   height: 100%;
   height: 100dvh;
   margin: 0;
+  overflow: hidden;
   overscroll-behavior: none;
 }
 
@@ -136,6 +139,15 @@ button {
 button:active,
 a.btn:active {
   transform: scale(0.96);
+  filter: brightness(1.08);
+}
+
+.person-main:active,
+.card-row:active,
+.palette-item:active,
+.install-card:active {
+  transform: scale(0.985);
+  background-color: var(--glass-2);
 }
 
 button,
@@ -181,8 +193,8 @@ button[aria-disabled='true'] {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-top: var(--safe-t);
-  padding-bottom: calc(var(--nav) + var(--safe-b));
+  padding: var(--safe-t) var(--safe-r) calc(var(--nav) + var(--safe-b)) var(--safe-l);
+  overscroll-behavior: none;
 }
 
 /* iOS keeps the layout viewport at full height when the keyboard opens, which
@@ -957,11 +969,26 @@ button[aria-disabled='true'] {
 }
 
 .offline-line {
+  justify-content: space-between;
+  padding: 4px 6px 4px 12px;
   color: var(--ink);
   border-color: var(--line-strong);
   background: rgba(255, 255, 255, 0.09);
   font-size: 11.5px;
   font-weight: 550;
+  text-align: left;
+}
+
+.offline-retry {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: var(--amber-22);
+  color: var(--gold);
+  font-size: var(--t-xs);
+  font-weight: 700;
 }
 
 .update-btn {
@@ -1020,7 +1047,7 @@ button[aria-disabled='true'] {
   width: 100%;
   max-width: var(--col);
   height: calc(var(--nav) + var(--safe-b));
-  padding: 4px 6px calc(4px + var(--safe-b));
+  padding: 4px calc(6px + var(--safe-r)) calc(4px + var(--safe-b)) calc(6px + var(--safe-l));
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 2px;

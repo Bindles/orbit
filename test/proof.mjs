@@ -129,13 +129,17 @@ const offlineFallback =
   /caches\.match\(['"]\/offline\.html['"]\)/.test(sw) && /offline\(true\)/.test(sw) && /status:\s*200/.test(sw)
 const offlineLine =
   /You are offline\. Messages send when you are back online\./.test(appSource ?? '') &&
-  /You are offline\. Messages send when you are back online\./.test(app ?? '')
+  /You are offline/.test(app ?? '') &&
+  /offline-retry/.test(appSource ?? '') &&
+  /class: ?['"]offline-retry['"]/.test(app ?? '') &&
+  /Still offline\. Try again\./.test(app ?? '') &&
+  /retryConnection:/.test(app ?? '')
 check(
   'offline fallback present',
   offlinePage && offlineFallback && offlineLine,
   offlinePage && offlineFallback && offlineLine
-    ? 'cached offline page with Try again + navigation fallback; app offline line'
-    : 'offline page, navigation fallback or app offline line missing',
+    ? 'cached offline page with Try again + navigation fallback; app offline line with Retry'
+    : 'offline page, navigation fallback or app offline line/Retry missing',
 )
 
 let failed = 0

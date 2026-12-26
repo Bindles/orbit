@@ -1609,6 +1609,23 @@ export function reconcile(): Promise<boolean> {
   )
 }
 
+/** The Retry button on the offline bar: fetch once and say what happened. */
+export async function retryConnection(): Promise<boolean> {
+  if (!S.circle) return false
+  const follow = !stageEl || nearBottom()
+  const ok = await reconcile()
+  if (ok) {
+    if (follow) scrollToBottom(true)
+    toast('Back online.')
+    return true
+  }
+  // The network is still away (or the server could not be reached): keep the
+  // room and the offline bar, and tell the person the tap did something.
+  if (navigator.onLine !== false) setOffline(true)
+  toast('Still offline. Try again.', 2800)
+  return false
+}
+
 export async function boot() {
   performance.mark?.('orbit:boot')
   applyFs()
@@ -1968,7 +1985,27 @@ export function renderHome() {
   offlineEl = el(
     'div',
     { class: 'offline-line', role: 'status', hidden: !offlineNow },
-    'You are offline. Messages send when you are back online.',
+    el('span', {}, 'You are offline. Messages send when you are back online.'),
+    el(
+      'button',
+      {
+        class: 'offline-retry',
+        type: 'button',
+        onclick: async (ev: Event) => {
+          const btn = ev.currentTarget as HTMLButtonElement
+          if (btn.disabled) return
+          btn.disabled = true
+          btn.textContent = 'Retrying…'
+          try {
+            await retryConnection()
+          } finally {
+            btn.disabled = false
+            btn.textContent = 'Retry'
+          }
+        },
+      },
+      'Retry',
+    ),
   )
   sendErrorTextEl = el('span', { class: 'send-error-text' })
   sendRetryBtn = el('button', { class: 'send-retry', type: 'button', onclick: () => void retrySend() }, 'Retry') as HTMLButtonElement
@@ -5817,6 +5854,7 @@ window.setInterval(() => tickMomentLabels(), 30_000)
     return recTimer
   },
   reconcile,
+  retryConnection,
   get recorder() {
     return recorder
   },
