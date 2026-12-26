@@ -12,8 +12,13 @@ passed the checks and the preview steps.
   (141.1 s total). Worker 30,568 B gzip / 30,720 B cap (152 B under), down
   from 32,550 B; `app.js` 33,141 B gzip, startup 47.2 kB, lazy 45.8 kB,
   client total 93.0 kB / 95 kB. No quiet-PC launch run; no real phone.
-- Preview deployment and `/build.json` verification are recorded after the
-  push.
+- Preview deploy `orbit-worker-cap-20261226-preview`: published; `/build.json`
+  and `/api/health` returned `035f3c28fc`; `/privacy` returned
+  `text/html; charset=utf-8` with the privacy note; `/migrations.json` returned
+  200 `application/json`; unauthenticated `/api/backup` and `POST /api/restore`
+  returned 401. Preview is published on build `035f3c28fc`.
+- Code commit `e2b16c9`; the preview config and production remain on build
+  `2781f81a24` (production was not deployed).
 - No cap change, no schema migration (DDL moved to a static asset), no new
   R2 copy and no restore drill.
 
@@ -228,9 +233,9 @@ cap with no change.
 | Item | Value |
 | --- | --- |
 | Version | 0.9.0 |
-| Local build | `2781f81a24` (trust slice, commit `ba43e97`) |
+| Local build | `035f3c28fc` (Worker size fit, commit `e2b16c9`) |
 | Production build | `2781f81a24` (published 26 December 2026) |
-| Preview build | `2781f81a24` (published 26 December 2026) |
+| Preview build | `035f3c28fc` (published 26 December 2026) |
 | Tag | `v0.9.0` (earlier baseline `d419a21dc1`) |
 | Preview | https://orbit-1e0esj-preview.freebuff.site/ |
 | Production | https://orbit-1e0esj.freebuff.site/ |

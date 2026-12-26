@@ -3,15 +3,18 @@
 The living spec is [docs/SPEC.md](SPEC.md). It is the single source of truth for what
 Orbit is and where it goes. This file only says where the work stands right now.
 
-Latest build `035f3c28fc` (version `0.9.0`), branch `main`, with the Worker
-size fit that puts the trust slice under the unchanged 30 kB cap.
+Latest build `035f3c28fc` (version `0.9.0`), branch `main`, commit `e2b16c9`,
+with the Worker size fit that puts the trust slice under the unchanged 30 kB
+cap.
 
 - Production (live): https://orbit-1e0esj.freebuff.site/ (currently build `2781f81a24`)
-- Preview: https://orbit-1e0esj-preview.freebuff.site/
+- Preview: https://orbit-1e0esj-preview.freebuff.site/ (published build `035f3c28fc`)
 
-Previous build `2781f81a24` is published on production. Local build
-`035f3c28fc` passes all checks on the 30 kB cap; preview deployment and
-`/build.json` verification are recorded below after the push.
+Preview was published on build `035f3c28fc` with requestId
+`orbit-worker-cap-20261226-preview`; `/build.json` and `/api/health` returned
+`035f3c28fc`, `/privacy` returned HTML, `/migrations.json` returned the schema
+JSON, and unauthenticated `/api/backup` and `POST /api/restore` returned 401.
+Production stays on build `2781f81a24`.
 
 ## Done
 
@@ -195,9 +198,10 @@ Previous build `2781f81a24` is published on production. Local build
    D1 before a release, run a restore and rollback drill on preview with
    preview data, and set RPO/RTO. In-app backup and rollback are manual and do
    not include media bytes.
-5. **Deploy**: production is on build `2781f81a24`; local build `035f3c28fc`
+5. **Deploy**: production is on build `2781f81a24`; build `035f3c28fc`
    (Worker under the 30 kB cap, no approval needed) is pushed and its preview
-   deploy is verified in `docs/RELEASE.md`.
+   deploy is verified in `docs/RELEASE.md`. Production deploy was not asked
+   for and was not run.
 
 ## Open and known limits
 
